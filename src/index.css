@@ -4,33 +4,46 @@
 
 :root {
   --radius: 0.625rem;
-  --background: #2a2c38;
-  --foreground: #ffffff;
-  --card: #474951;
-  --card-foreground: #ffffff;
-  --popover: #474951;
-  --popover-foreground: #ffffff;
-  --primary: #ff6a3d;
-  --primary-foreground: #ffffff;
-  --secondary: #474951;
-  --secondary-foreground: #ffffff;
-  --muted: #474951;
-  --muted-foreground: #d5d5d5;
-  --accent: #ff6a3d;
-  --accent-foreground: #ffffff;
-  --destructive: #ef4444;
-  --border: #474951;
-  --input: #474951;
-  --ring: #ff6a3d;
+  --background: 230 15% 19%;
+  --foreground: 0 0% 100%;
+  --card: 233 7% 30%;
+  --card-foreground: 0 0% 100%;
+  --popover: 233 7% 30%;
+  --popover-foreground: 0 0% 100%;
+  --primary: 16 100% 62%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 233 7% 30%;
+  --secondary-foreground: 0 0% 100%;
+  --muted: 233 7% 30%;
+  --muted-foreground: 0 0% 84%;
+  --accent: 16 100% 62%;
+  --accent-foreground: 0 0% 100%;
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 233 7% 30%;
+  --input: 233 7% 30%;
+  --ring: 16 100% 62%;
 }
 
 @layer base {
   * {
     @apply border-border;
   }
+  html,
+  body,
+  #root {
+    width: 100%;
+    overflow-x: hidden;
+  }
   body {
     @apply bg-background text-foreground;
     font-family: 'Inter', sans-serif;
+  }
+
+  select,
+  option {
+    color: #fff;
+    background-color: #1f2129;
   }
 }
 

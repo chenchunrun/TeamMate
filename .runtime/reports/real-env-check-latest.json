@@ -1,0 +1,80 @@
+{
+  "generatedAt": "2026-03-18T03:31:19.464Z",
+  "envPath": "/Users/newmba/Downloads/TeamWork/server/.env",
+  "result": "failed",
+  "note": "",
+  "total": 14,
+  "failed": 2,
+  "checks": [
+    {
+      "name": "模式检查(HARBOR_PROVIDER)",
+      "passed": true,
+      "detail": "current=real, expected=real"
+    },
+    {
+      "name": "模式检查(K8S_PROVIDER)",
+      "passed": true,
+      "detail": "current=real, expected=real"
+    },
+    {
+      "name": "模式检查(IMAGE_PUSH_PROVIDER)",
+      "passed": true,
+      "detail": "current=docker-cli, expected=docker-cli|real"
+    },
+    {
+      "name": "配置项(HARBOR_API_BASE_URL)",
+      "passed": true,
+      "detail": "已配置"
+    },
+    {
+      "name": "配置项(HARBOR_UI_BASE_URL)",
+      "passed": true,
+      "detail": "已配置"
+    },
+    {
+      "name": "配置项(HARBOR_USERNAME)",
+      "passed": true,
+      "detail": "已配置"
+    },
+    {
+      "name": "配置项(HARBOR_PASSWORD)",
+      "passed": true,
+      "detail": "已配置"
+    },
+    {
+      "name": "配置项(KUBECONFIG)",
+      "passed": true,
+      "detail": "已配置"
+    },
+    {
+      "name": "配置项(OFFICE_INGRESS_DOMAIN)",
+      "passed": true,
+      "detail": "已配置"
+    },
+    {
+      "name": "配置项(OFFICE_INGRESS_CLASS)",
+      "passed": true,
+      "detail": "已配置"
+    },
+    {
+      "name": "配置项(OFFICE_NETWORK_CIDRS)",
+      "passed": true,
+      "detail": "已配置"
+    },
+    {
+      "name": "文件检查(KUBECONFIG)",
+      "passed": true,
+      "detail": "path=/Users/newmba/.kube/config"
+    },
+    {
+      "name": "网络检查(Harbor DNS)",
+      "passed": false,
+      "detail": "harbor.company.local - getaddrinfo ENOTFOUND harbor.company.local"
+    },
+    {
+      "name": "网络检查(Harbor TCP)",
+      "passed": false,
+      "detail": "timeout harbor.company.local:443"
+    }
+  ]
+}

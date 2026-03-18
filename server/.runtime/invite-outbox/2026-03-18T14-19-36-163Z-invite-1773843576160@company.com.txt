@@ -1,0 +1,12 @@
+From: teamwork-noreply@local
+To: invite-1773843576160@company.com
+Subject: [TeamWork] 项目邀请: AI平台组
+
+你好，受邀成员-1773843576160：
+
+张三 邀请你加入 TeamWork 项目「AI平台组」。
+平台角色：开发者
+
+请通过以下地址完成加入：http://127.0.0.1:62499/?inviteToken=6aad9c6f-bdf8-4303-9a95-1a291cc96829
+
+此邮件由 TeamWork 平台自动发送。

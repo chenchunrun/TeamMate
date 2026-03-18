@@ -1,5 +1,6 @@
 import { useStore } from '@/hooks/useStore';
 import { cn } from '@/lib/utils';
+import { api } from '@/lib/api';
 import {
   Bell,
   Search,
@@ -17,12 +18,42 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { useState, useEffect } from 'react';
 
 export function Header() {
-  const { currentUser, notifications, sidebarCollapsed, markNotificationAsRead, clearNotifications } = useStore();
+  const {
+    currentUser,
+    notifications,
+    sidebarCollapsed,
+    markNotificationAsRead,
+    clearNotifications,
+    setActiveModule,
+    setFocusedDeploymentId,
+    setFocusedPlatformRollbackApprovalId,
+    setCurrentUser,
+    users,
+    setUsers,
+  } = useStore();
   const [searchFocused, setSearchFocused] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileSubmitting, setProfileSubmitting] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileName, setProfileName] = useState('');
+  const [profileEmail, setProfileEmail] = useState('');
+  const [profileAvatar, setProfileAvatar] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [notificationFilter, setNotificationFilter] = useState<'all' | 'rollback-remind'>('all');
 
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
@@ -30,6 +61,11 @@ export function Header() {
   }, []);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const filteredNotifications = notifications.filter((notification) =>
+    notificationFilter === 'all'
+      ? true
+      : notification.id.startsWith('platform-rollback-remind-') || notification.id.startsWith('platform-rollback-approval-sla-')
+  );
 
   const getNotificationIcon = (type: string) => {
     switch (type) {
@@ -44,19 +80,81 @@ export function Header() {
     }
   };
 
+  const handleNotificationClick = (notification: typeof notifications[number]) => {
+    markNotificationAsRead(notification.id);
+
+    if (notification.targetModule) {
+      setActiveModule(notification.targetModule);
+    }
+
+    if (notification.targetModule === 'deployments' && notification.targetResourceId) {
+      setFocusedDeploymentId(notification.targetResourceId);
+    }
+    if (notification.targetModule === 'platform' && notification.targetResourceId) {
+      setFocusedPlatformRollbackApprovalId(notification.targetResourceId);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } finally {
+      setCurrentUser(null);
+      setActiveModule('dashboard');
+      setFocusedDeploymentId(null);
+      setFocusedPlatformRollbackApprovalId(null);
+      window.location.reload();
+    }
+  };
+
+  const handleOpenProfile = () => {
+    setProfileName(currentUser?.name || '');
+    setProfileEmail(currentUser?.email || '');
+    setProfileAvatar(currentUser?.avatar || '');
+    setCurrentPassword('');
+    setNewPassword('');
+    setProfileError(null);
+    setProfileOpen(true);
+  };
+
+  const handleSaveProfile = async () => {
+    if (!currentUser) {
+      return;
+    }
+    try {
+      setProfileSubmitting(true);
+      const updated = await api.updateCurrentUserProfile({
+        name: profileName.trim() || undefined,
+        email: profileEmail.trim() || undefined,
+        avatar: profileAvatar.trim() || undefined,
+        currentPassword: currentPassword || undefined,
+        newPassword: newPassword || undefined,
+      });
+      setCurrentUser(updated);
+      setUsers(users.map((user) => (user.id === updated.id ? updated : user)));
+      setProfileOpen(false);
+      setProfileError(null);
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : '更新个人信息失败');
+    } finally {
+      setProfileSubmitting(false);
+    }
+  };
+
   return (
-    <header
-      className={cn(
-        'fixed top-0 right-0 h-16 bg-[#2a2c38]/80 backdrop-blur-xl border-b border-[#474951] z-40 transition-all duration-500',
-        sidebarCollapsed ? 'left-20' : 'left-64'
-      )}
-      style={{
-        transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
-      }}
-    >
-      <div className="h-full flex items-center justify-between px-6">
+    <>
+      <header
+        className={cn(
+          'fixed top-0 right-0 h-16 bg-[#2a2c38]/80 backdrop-blur-xl border-b border-[#474951] z-40 transition-all duration-500',
+          sidebarCollapsed ? 'left-20' : 'left-64'
+        )}
+        style={{
+          transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
+        }}
+      >
+        <div className="h-full flex items-center justify-between px-6">
         {/* Search Bar */}
-        <div className="relative w-96">
+        <div className="relative w-40 sm:w-72 lg:w-96">
           <Search
             className={cn(
               'absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 transition-colors duration-300',
@@ -114,20 +212,44 @@ export function Header() {
                   </button>
                 )}
               </div>
+              <div className="flex items-center gap-2 px-3 py-2 border-b border-[#474951]">
+                <button
+                  onClick={() => setNotificationFilter('all')}
+                  className={cn(
+                    'rounded border px-2 py-0.5 text-xs',
+                    notificationFilter === 'all'
+                      ? 'border-[#ff6a3d]/40 bg-[#ff6a3d]/10 text-[#ffb49e]'
+                      : 'border-[#474951] text-[#d5d5d5]'
+                  )}
+                >
+                  全部
+                </button>
+                <button
+                  onClick={() => setNotificationFilter('rollback-remind')}
+                  className={cn(
+                    'rounded border px-2 py-0.5 text-xs',
+                    notificationFilter === 'rollback-remind'
+                      ? 'border-[#ff6a3d]/40 bg-[#ff6a3d]/10 text-[#ffb49e]'
+                      : 'border-[#474951] text-[#d5d5d5]'
+                  )}
+                >
+                  回滚审批催办
+                </button>
+              </div>
               <div className="max-h-64 overflow-y-auto">
-                {notifications.length === 0 ? (
+                {filteredNotifications.length === 0 ? (
                   <div className="px-3 py-4 text-center text-[#d5d5d5] text-sm">
-                    暂无通知
+                    {notificationFilter === 'all' ? '暂无通知' : '暂无回滚审批催办通知'}
                   </div>
                 ) : (
-                  notifications.map((notification) => (
+                  filteredNotifications.map((notification) => (
                     <DropdownMenuItem
                       key={notification.id}
                       className={cn(
                         'flex items-start gap-3 px-3 py-3 cursor-pointer hover:bg-[#474951]',
                         !notification.read && 'bg-[#474951]/30'
                       )}
-                      onClick={() => markNotificationAsRead(notification.id)}
+                      onClick={() => handleNotificationClick(notification)}
                     >
                       {getNotificationIcon(notification.type)}
                       <div className="flex-1 min-w-0">
@@ -137,6 +259,11 @@ export function Header() {
                         <p className="text-xs text-[#d5d5d5] line-clamp-2">
                           {notification.message}
                         </p>
+                        {notification.hint ? (
+                          <p className="mt-1 text-xs text-[#ffb093] line-clamp-2">
+                            处置提示: {notification.hint}
+                          </p>
+                        ) : null}
                         <p className="text-xs text-[#d5d5d5]/60 mt-1">
                           {new Date(notification.timestamp).toLocaleString('zh-CN')}
                         </p>
@@ -177,7 +304,7 @@ export function Header() {
               align="end"
               className="w-48 bg-[#1f2129] border-[#474951] text-white"
             >
-              <DropdownMenuItem className="cursor-pointer hover:bg-[#474951]">
+              <DropdownMenuItem className="cursor-pointer hover:bg-[#474951]" onClick={handleOpenProfile}>
                 <User className="w-4 h-4 mr-2" />
                 个人资料
               </DropdownMenuItem>
@@ -186,14 +313,71 @@ export function Header() {
                 账号设置
               </DropdownMenuItem>
               <DropdownMenuSeparator className="bg-[#474951]" />
-              <DropdownMenuItem className="cursor-pointer hover:bg-[#474951] text-red-400">
+              <DropdownMenuItem
+                className="cursor-pointer hover:bg-[#474951] text-red-400"
+                onClick={() => void handleLogout()}
+              >
                 <LogOut className="w-4 h-4 mr-2" />
                 退出登录
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-      </div>
-    </header>
+        </div>
+      </header>
+      <Dialog open={profileOpen} onOpenChange={setProfileOpen}>
+        <DialogContent className="sm:max-w-lg bg-[#1f2129] border-[#474951] text-white">
+          <DialogHeader>
+            <DialogTitle>个人资料</DialogTitle>
+            <DialogDescription className="text-[#d5d5d5]">
+              维护管理员账号信息，必要时可修改登录密码。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-xs text-[#d5d5d5]">姓名</label>
+              <Input value={profileName} onChange={(event) => setProfileName(event.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs text-[#d5d5d5]">邮箱</label>
+              <Input type="email" value={profileEmail} onChange={(event) => setProfileEmail(event.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs text-[#d5d5d5]">头像地址</label>
+              <Input value={profileAvatar} onChange={(event) => setProfileAvatar(event.target.value)} />
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label className="text-xs text-[#d5d5d5]">当前密码（可选）</label>
+                <Input
+                  type="password"
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  placeholder="不改密码可留空"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-[#d5d5d5]">新密码（可选）</label>
+                <Input
+                  type="password"
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  placeholder="至少 6 位"
+                />
+              </div>
+            </div>
+            {profileError ? <p className="text-xs text-red-400">{profileError}</p> : null}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setProfileOpen(false)} className="border-[#474951] text-[#d5d5d5]">
+              取消
+            </Button>
+            <Button onClick={() => void handleSaveProfile()} disabled={profileSubmitting}>
+              {profileSubmitting ? '保存中...' : '保存'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

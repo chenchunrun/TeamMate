@@ -1,4 +1,14 @@
 import { useStore } from '@/hooks/useStore';
+import { api } from '@/lib/api';
+import { canManagePlatform, isAdmin, WRITE_PERMISSION_HINT } from '@/lib/permissions';
+import { formatActionError } from '@/lib/errorHints';
+import type {
+  HarborDiagnostics,
+  HarborRepository,
+  ImagePushApprovalRequest,
+  ImagePushPrecheckReport,
+  ImagePushTask,
+} from '@/types';
 import {
   Container,
   Search,
@@ -14,6 +24,9 @@ import {
   Tag,
   Copy,
   ExternalLink,
+  Boxes,
+  Layers3,
+  ServerCog,
 } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -78,13 +91,34 @@ function formatDate(dateString: string): string {
 }
 
 export function ImageManager() {
-  const { images, harborProjects, deleteImage } = useStore();
+  const { images, harborProjects, platformProfile, currentUser, deleteImage, setImages } = useStore();
   const sectionRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedProject, setSelectedProject] = useState('all');
   const [selectedImage, setSelectedImage] = useState<typeof images[0] | null>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showPushDialog, setShowPushDialog] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [repositoryError, setRepositoryError] = useState<string | null>(null);
+  const [repositoriesLoading, setRepositoriesLoading] = useState(false);
+  const [repositories, setRepositories] = useState<HarborRepository[]>([]);
+  const [diagnostics, setDiagnostics] = useState<HarborDiagnostics | null>(null);
+  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+  const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
+  const [pushForm, setPushForm] = useState({
+    sourceImage: '',
+    targetProject: '',
+    targetName: '',
+    targetTag: '',
+    reason: '',
+  });
+  const [pushTasks, setPushTasks] = useState<ImagePushTask[]>([]);
+  const [pushRequests, setPushRequests] = useState<ImagePushApprovalRequest[]>([]);
+  const [pushPrecheck, setPushPrecheck] = useState<ImagePushPrecheckReport | null>(null);
+  const [precheckLoading, setPrecheckLoading] = useState(false);
+  const canManage = canManagePlatform(currentUser);
+  const isCurrentAdmin = isAdmin(currentUser);
 
   useEffect(() => {
     if (sectionRef.current) {
@@ -102,6 +136,51 @@ export function ImageManager() {
     }
   }, []);
 
+  useEffect(() => {
+    api.getImagePushTasks()
+      .then(setPushTasks)
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    api.getImagePushRequests()
+      .then(setPushRequests)
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    setDiagnosticsLoading(true);
+    api.getHarborDiagnostics()
+      .then((data) => {
+        setDiagnostics(data);
+        setDiagnosticsError(null);
+      })
+      .catch((err) => {
+        setDiagnosticsError(err instanceof Error ? err.message : '读取 Harbor 诊断信息失败');
+      })
+      .finally(() => setDiagnosticsLoading(false));
+  }, []);
+
+  useEffect(() => {
+    if (selectedProject === 'all') {
+      setRepositories([]);
+      setRepositoryError(null);
+      return;
+    }
+
+    setRepositoriesLoading(true);
+    api.getHarborRepositories(selectedProject)
+      .then((data) => {
+        setRepositories(data);
+        setRepositoryError(null);
+      })
+      .catch((err) => {
+        setRepositoryError(err instanceof Error ? err.message : '读取 Harbor 仓库失败');
+        setRepositories([]);
+      })
+      .finally(() => setRepositoriesLoading(false));
+  }, [selectedProject]);
+
   const filteredImages = images.filter((image) => {
     const matchesSearch =
       image.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -113,10 +192,174 @@ export function ImageManager() {
   });
 
   const handleDelete = () => {
-    if (selectedImage) {
-      deleteImage(selectedImage.id);
-      setShowDeleteDialog(false);
-      setSelectedImage(null);
+    if (!selectedImage) return;
+    if (!canManage) {
+      setError(WRITE_PERMISSION_HINT);
+      return;
+    }
+
+    setSubmitting(true);
+    setError(null);
+    api.deleteImage(selectedImage.id)
+      .then(() => {
+        deleteImage(selectedImage.id);
+        setShowDeleteDialog(false);
+        setSelectedImage(null);
+      })
+      .catch((err) => setError(formatActionError(err, '删除镜像失败')))
+      .finally(() => setSubmitting(false));
+  };
+
+  const handleRefresh = async () => {
+    try {
+      setError(null);
+      const nextImages = await api.getImages();
+      setImages(nextImages);
+    } catch (err) {
+      setError(formatActionError(err, '刷新镜像失败'));
+    }
+  };
+
+  const handlePush = async () => {
+    if (!canManage) {
+      setError(WRITE_PERMISSION_HINT);
+      return;
+    }
+    if (!pushForm.sourceImage || !pushForm.targetProject || !pushForm.targetName || !pushForm.targetTag) {
+      setError('请完整填写镜像推送信息');
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+      setError(null);
+      const report = await api.runImagePushPrecheck(pushForm);
+      setPushPrecheck(report);
+      if (!report.passed) {
+        const firstFailed = report.checks.find((item) => item.status === 'failed');
+        setError(firstFailed?.detail || '推送前校验失败，请先修复');
+        return;
+      }
+      if (isCurrentAdmin) {
+        const task = await api.createImagePushTask(pushForm);
+        setPushTasks((current) => [task, ...current.filter((item) => item.id !== task.id)].slice(0, 10));
+      } else {
+        const requestEntry = await api.createImagePushRequest(pushForm);
+        setPushRequests((current) => [requestEntry, ...current.filter((item) => item.id !== requestEntry.id)].slice(0, 20));
+        if (requestEntry.status === 'executed' && requestEntry.taskId) {
+          void pollPushTask(requestEntry.taskId);
+        }
+      }
+      setShowPushDialog(false);
+      setPushForm({ sourceImage: '', targetProject: '', targetName: '', targetTag: '', reason: '' });
+      setPushPrecheck(null);
+      if (isCurrentAdmin) {
+        const tasks = await api.getImagePushTasks();
+        setPushTasks(tasks);
+      } else {
+        const requests = await api.getImagePushRequests();
+        setPushRequests(requests);
+      }
+    } catch (err) {
+      setError(formatActionError(err, '推送镜像失败', 'image-push'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleApprovePushRequest = async (requestId: string) => {
+    if (!isCurrentAdmin) {
+      setError(WRITE_PERMISSION_HINT);
+      return;
+    }
+    try {
+      setError(null);
+      const result = await api.approveImagePushRequest(requestId, { comment: '审批通过并执行推送' });
+      setPushRequests((current) =>
+        current.map((item) => (item.id === requestId ? result.request : item))
+      );
+      setPushTasks((current) => [result.task, ...current.filter((item) => item.id !== result.task.id)].slice(0, 10));
+      void pollPushTask(result.task.id);
+    } catch (err) {
+      setError(formatActionError(err, '审批并执行推送失败', 'image-push'));
+    }
+  };
+
+  const handleRejectPushRequest = async (requestId: string) => {
+    if (!isCurrentAdmin) {
+      setError(WRITE_PERMISSION_HINT);
+      return;
+    }
+    try {
+      setError(null);
+      const updated = await api.rejectImagePushRequest(requestId, { comment: '审批驳回' });
+      setPushRequests((current) =>
+        current.map((item) => (item.id === requestId ? updated : item))
+      );
+    } catch (err) {
+      setError(formatActionError(err, '驳回推送审批失败', 'image-push'));
+    }
+  };
+
+  const handlePushPrecheck = async () => {
+    if (!pushForm.sourceImage || !pushForm.targetProject || !pushForm.targetName || !pushForm.targetTag) {
+      setError('请先填写完整推送参数再执行校验');
+      return;
+    }
+    try {
+      setPrecheckLoading(true);
+      setError(null);
+      const report = await api.runImagePushPrecheck(pushForm);
+      setPushPrecheck(report);
+    } catch (err) {
+      setError(formatActionError(err, '推送前校验失败', 'image-push'));
+    } finally {
+      setPrecheckLoading(false);
+    }
+  };
+
+  const pollPushTask = async (taskId: string) => {
+    let attempts = 0;
+
+    const poll = async (): Promise<void> => {
+      attempts += 1;
+      const task = await api.getImagePushTask(taskId);
+      setPushTasks((current) => [task, ...current.filter((item) => item.id !== task.id)].slice(0, 10));
+
+      if (task.status === 'succeeded') {
+        const nextImages = await api.getImages();
+        setImages(nextImages);
+        return;
+      }
+
+      if (task.status === 'failed' || attempts >= 20) {
+        return;
+      }
+
+      window.setTimeout(() => {
+        void poll();
+      }, 800);
+    };
+
+    try {
+      await poll();
+    } catch (err) {
+      setError(formatActionError(err, '读取推送任务状态失败', 'image-push'));
+    }
+  };
+
+  const getPushTaskBadge = (task: ImagePushTask) => {
+    switch (task.status) {
+      case 'queued':
+        return <Badge className="border-0 bg-white/10 text-[#d5d5d5]">排队中</Badge>;
+      case 'running':
+        return <Badge className="border-0 bg-blue-500/20 text-blue-300">执行中</Badge>;
+      case 'succeeded':
+        return <Badge className="border-0 bg-green-500/20 text-green-300">成功</Badge>;
+      case 'failed':
+        return <Badge className="border-0 bg-red-500/20 text-red-300">失败</Badge>;
+      default:
+        return <Badge variant="outline">{task.status}</Badge>;
     }
   };
 
@@ -151,6 +394,18 @@ export function ImageManager() {
     );
   };
 
+  const harborPortalUrl =
+    diagnostics?.runtime.portalUrl ||
+    `${platformProfile.registry.trustMode === 'http-insecure' ? 'http' : 'https'}://${platformProfile.registry.endpoint}`;
+
+  const openHarborLink = (path = '') => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    window.open(`${harborPortalUrl}${path}`, '_blank', 'noopener,noreferrer');
+  };
+
   return (
     <div ref={sectionRef} className="p-6 space-y-6">
       {/* Page Title */}
@@ -160,10 +415,20 @@ export function ImageManager() {
           <p className="text-[#d5d5d5] mt-1">
             对接 Harbor 镜像库，管理 AI 应用镜像的推送、查看和删除
           </p>
+          {!canManage ? <p className="mt-2 text-xs text-amber-300">{WRITE_PERMISSION_HINT}</p> : null}
         </div>
-        <Dialog open={showPushDialog} onOpenChange={setShowPushDialog}>
+        <Dialog
+          open={showPushDialog}
+          onOpenChange={(open) => {
+            setShowPushDialog(open);
+            if (!open) {
+              setPushPrecheck(null);
+              setError(null);
+            }
+          }}
+        >
           <DialogTrigger asChild>
-            <Button className="bg-[#ff6a3d] hover:bg-[#ff6a3d]/90 text-white">
+            <Button disabled={!canManage} className="bg-[#ff6a3d] hover:bg-[#ff6a3d]/90 text-white">
               <Upload className="w-4 h-4 mr-2" />
               推送镜像
             </Button>
@@ -177,21 +442,20 @@ export function ImageManager() {
             </DialogHeader>
             <div className="space-y-4 mt-4">
               <div>
-                <label className="text-sm text-[#d5d5d5] mb-2 block">选择本地镜像</label>
-                <Select>
-                  <SelectTrigger className="bg-[#2a2c38] border-[#474951] text-white">
-                    <SelectValue placeholder="选择镜像" />
-                  </SelectTrigger>
-                  <SelectContent className="bg-[#1f2129] border-[#474951]">
-                    <SelectItem value="local1">ai-model-server:local</SelectItem>
-                    <SelectItem value="local2">data-pipeline:dev</SelectItem>
-                    <SelectItem value="local3">jupyter-gpu:test</SelectItem>
-                  </SelectContent>
-                </Select>
+                <label className="text-sm text-[#d5d5d5] mb-2 block">源镜像</label>
+                <Input
+                  placeholder="例如: my-local-app:latest"
+                  value={pushForm.sourceImage}
+                  onChange={(e) => setPushForm((prev) => ({ ...prev, sourceImage: e.target.value }))}
+                  className="bg-[#2a2c38] border-[#474951] text-white"
+                />
               </div>
               <div>
                 <label className="text-sm text-[#d5d5d5] mb-2 block">目标项目</label>
-                <Select>
+                <Select
+                  value={pushForm.targetProject}
+                  onValueChange={(value) => setPushForm((prev) => ({ ...prev, targetProject: value }))}
+                >
                   <SelectTrigger className="bg-[#2a2c38] border-[#474951] text-white">
                     <SelectValue placeholder="选择项目" />
                   </SelectTrigger>
@@ -208,6 +472,8 @@ export function ImageManager() {
                 <label className="text-sm text-[#d5d5d5] mb-2 block">镜像名称</label>
                 <Input
                   placeholder="输入镜像名称"
+                  value={pushForm.targetName}
+                  onChange={(e) => setPushForm((prev) => ({ ...prev, targetName: e.target.value }))}
                   className="bg-[#2a2c38] border-[#474951] text-white"
                 />
               </div>
@@ -215,9 +481,61 @@ export function ImageManager() {
                 <label className="text-sm text-[#d5d5d5] mb-2 block">标签</label>
                 <Input
                   placeholder="例如: v1.0.0"
+                  value={pushForm.targetTag}
+                  onChange={(e) => setPushForm((prev) => ({ ...prev, targetTag: e.target.value }))}
                   className="bg-[#2a2c38] border-[#474951] text-white"
                 />
               </div>
+              {!isCurrentAdmin ? (
+                <div>
+                  <label className="text-sm text-[#d5d5d5] mb-2 block">申请原因（可选）</label>
+                  <Input
+                    placeholder="例如：发布新版本修复线上问题"
+                    value={pushForm.reason}
+                    onChange={(e) => setPushForm((prev) => ({ ...prev, reason: e.target.value }))}
+                    className="bg-[#2a2c38] border-[#474951] text-white"
+                  />
+                </div>
+              ) : null}
+              <div className="rounded-xl border border-white/10 bg-[#151621] p-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm text-[#d5d5d5]">推送前校验</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handlePushPrecheck}
+                    disabled={precheckLoading || !canManage}
+                    className="border-[#474951] text-[#d5d5d5] hover:text-white"
+                  >
+                    <RefreshCw className={`w-4 h-4 mr-1 ${precheckLoading ? 'animate-spin' : ''}`} />
+                    {precheckLoading ? '校验中' : '执行校验'}
+                  </Button>
+                </div>
+                {pushPrecheck ? (
+                  <div className="mt-3 space-y-2 text-xs">
+                    {pushPrecheck.checks.map((check) => (
+                      <div key={check.id} className="rounded-lg bg-[#1f2129] px-2 py-1.5">
+                        <p className="text-white">{check.name}</p>
+                        <p
+                          className={
+                            check.status === 'failed'
+                              ? 'text-red-300'
+                              : check.status === 'warning'
+                              ? 'text-yellow-300'
+                              : 'text-green-300'
+                          }
+                        >
+                          {check.detail}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-xs text-[#9aa0b5]">建议先执行校验，再发起推送。</p>
+                )}
+              </div>
+              {error && <p className="text-sm text-red-400">{error}</p>}
             </div>
             <DialogFooter className="mt-6">
               <Button
@@ -227,9 +545,13 @@ export function ImageManager() {
               >
                 取消
               </Button>
-              <Button className="bg-[#ff6a3d] hover:bg-[#ff6a3d]/90 text-white">
+              <Button
+                onClick={handlePush}
+                disabled={submitting || !canManage}
+                className="bg-[#ff6a3d] hover:bg-[#ff6a3d]/90 text-white"
+              >
                 <Upload className="w-4 h-4 mr-2" />
-                开始推送
+                {isCurrentAdmin ? '开始推送' : '提交审批'}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -263,6 +585,7 @@ export function ImageManager() {
         </Select>
         <Button
           variant="outline"
+          onClick={handleRefresh}
           className="border-[#474951] text-[#d5d5d5] hover:text-white"
         >
           <RefreshCw className="w-4 h-4 mr-2" />
@@ -270,7 +593,358 @@ export function ImageManager() {
         </Button>
       </div>
 
+      <Card className="animate-section bg-[#474951]/40 border-[#474951]">
+        <CardContent className="p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-white">最近推送任务</h2>
+              <p className="mt-1 text-sm text-[#d5d5d5]">跟踪镜像推送执行状态，定位失败原因。</p>
+            </div>
+            <Button
+              variant="outline"
+              onClick={async () => {
+                try {
+                  const tasks = await api.getImagePushTasks();
+                  setPushTasks(tasks);
+                } catch (err) {
+                  setError(formatActionError(err, '读取推送任务失败', 'image-push'));
+                }
+              }}
+              className="border-[#474951] text-[#d5d5d5] hover:text-white"
+            >
+              <RefreshCw className="mr-2 h-4 w-4" />
+              刷新任务
+            </Button>
+          </div>
+
+          {pushTasks.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-white/10 bg-[#1f2129]/50 p-4 text-sm text-[#d5d5d5]">
+              当前还没有镜像推送任务。
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+              {pushTasks.slice(0, 6).map((task) => (
+                <div key={task.id} className="rounded-2xl border border-white/10 bg-[#1f2129]/80 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-white">{task.targetImage}</p>
+                      <p className="mt-1 truncate text-xs text-[#d5d5d5]">源镜像: {task.sourceImage}</p>
+                    </div>
+                    {getPushTaskBadge(task)}
+                  </div>
+                  <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
+                    <div className="rounded-xl bg-[#262935] p-3">
+                      <p className="text-[#d5d5d5]">Provider</p>
+                      <p className="mt-2 text-white">{task.provider}</p>
+                    </div>
+                    <div className="rounded-xl bg-[#262935] p-3">
+                      <p className="text-[#d5d5d5]">提交人</p>
+                      <p className="mt-2 text-white">{task.createdBy}</p>
+                    </div>
+                  </div>
+                  <div className="mt-3 rounded-xl bg-[#262935] p-3 text-xs text-[#d5d5d5]">
+                    <p>最新日志: {task.logs[task.logs.length - 1] || '暂无'}</p>
+                    {task.error ? <p className="mt-2 text-red-300">失败原因: {task.error}</p> : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="animate-section bg-[#474951]/40 border-[#474951]">
+        <CardContent className="p-5 space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-white">镜像推送审批队列</h2>
+              <p className="mt-1 text-sm text-[#d5d5d5]">
+                {isCurrentAdmin ? '管理员审批后执行推送任务。' : '你提交的镜像推送申请会在管理员审批后执行。'}
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              onClick={async () => {
+                try {
+                  const requests = await api.getImagePushRequests();
+                  setPushRequests(requests);
+                } catch (err) {
+                  setError(formatActionError(err, '读取推送审批队列失败', 'image-push'));
+                }
+              }}
+              className="border-[#474951] text-[#d5d5d5] hover:text-white"
+            >
+              <RefreshCw className="mr-2 h-4 w-4" />
+              刷新审批
+            </Button>
+          </div>
+          {pushRequests.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-white/10 bg-[#1f2129]/50 p-4 text-sm text-[#d5d5d5]">
+              当前没有镜像推送审批申请。
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {pushRequests.slice(0, 10).map((requestItem) => (
+                <div key={requestItem.id} className="rounded-2xl border border-white/10 bg-[#1f2129]/80 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm font-medium text-white">
+                      {requestItem.sourceImage} {' -> '} {requestItem.targetName}:{requestItem.targetTag}
+                    </p>
+                    <Badge className="border-0 bg-white/10 text-[#d5d5d5]">{requestItem.status}</Badge>
+                  </div>
+                  <p className="mt-1 text-xs text-[#d5d5d5]">
+                    申请人 {requestItem.requestedBy.name} · {new Date(requestItem.requestedAt).toLocaleString('zh-CN')}
+                  </p>
+                  {requestItem.reviewComment ? (
+                    <p className="mt-1 text-xs text-[#d5d5d5]">审批意见：{requestItem.reviewComment}</p>
+                  ) : null}
+                  {requestItem.error ? (
+                    <p className="mt-1 text-xs text-red-300">失败：{requestItem.error}</p>
+                  ) : null}
+                  {isCurrentAdmin && requestItem.status === 'pending' ? (
+                    <div className="mt-3 flex gap-2">
+                      <Button size="sm" onClick={() => void handleApprovePushRequest(requestItem.id)}>
+                        审批并执行
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="border-red-500/40 text-red-300 hover:bg-red-500/10"
+                        onClick={() => void handleRejectPushRequest(requestItem.id)}
+                      >
+                        驳回
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="animate-section bg-[#474951]/40 border-[#474951]">
+        <CardContent className="p-5 space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+                <ServerCog className="w-5 h-5 text-[#ff6a3d]" />
+                Harbor 联调诊断
+              </h2>
+              <p className="mt-1 text-sm text-[#d5d5d5]">
+                用于核对当前 provider、Harbor Portal 地址以及项目级仓库统计。
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  try {
+                    setDiagnosticsLoading(true);
+                    const data = await api.getHarborDiagnostics();
+                    setDiagnostics(data);
+                    setDiagnosticsError(null);
+                  } catch (err) {
+                    setDiagnosticsError(err instanceof Error ? err.message : '读取 Harbor 诊断信息失败');
+                  } finally {
+                    setDiagnosticsLoading(false);
+                  }
+                }}
+                className="border-[#474951] text-[#d5d5d5] hover:text-white"
+              >
+                <RefreshCw className={`w-4 h-4 mr-2 ${diagnosticsLoading ? 'animate-spin' : ''}`} />
+                刷新诊断
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => openHarborLink()}
+                className="border-[#474951] text-[#d5d5d5] hover:text-white"
+              >
+                <ExternalLink className="w-4 h-4 mr-2" />
+                打开 Harbor
+              </Button>
+            </div>
+          </div>
+
+          {diagnosticsError ? (
+            <div className="rounded-2xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300">
+              {diagnosticsError}
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <div className="rounded-2xl bg-[#1f2129]/80 p-4">
+              <p className="text-xs text-[#d5d5d5]">Provider</p>
+              <p className="mt-2 text-lg font-semibold text-white">
+                {diagnostics?.runtime.provider?.toUpperCase() || (diagnosticsLoading ? '加载中' : '未知')}
+              </p>
+            </div>
+            <div className="rounded-2xl bg-[#1f2129]/80 p-4">
+              <p className="text-xs text-[#d5d5d5]">项目数</p>
+              <p className="mt-2 text-lg font-semibold text-white">{diagnostics?.summary.projectCount ?? '-'}</p>
+            </div>
+            <div className="rounded-2xl bg-[#1f2129]/80 p-4">
+              <p className="text-xs text-[#d5d5d5]">仓库数</p>
+              <p className="mt-2 text-lg font-semibold text-white">{diagnostics?.summary.repositoryCount ?? '-'}</p>
+            </div>
+            <div className="rounded-2xl bg-[#1f2129]/80 p-4">
+              <p className="text-xs text-[#d5d5d5]">Tag 总数</p>
+              <p className="mt-2 text-lg font-semibold text-white">{diagnostics?.summary.tagCount ?? '-'}</p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-[#1f2129]/80 p-4 text-sm text-[#d5d5d5]">
+            <p>Portal: {harborPortalUrl}</p>
+            <p className="mt-2">Endpoint: {diagnostics?.runtime.endpoint || platformProfile.registry.endpoint}</p>
+            {diagnostics?.runtime.configured === false && diagnostics.runtime.missingConfig?.length ? (
+              <p className="mt-2 text-amber-300">
+                缺失配置: {diagnostics.runtime.missingConfig.join(', ')}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+            {diagnostics?.projects?.length ? diagnostics.projects.map((project) => (
+              <div key={project.projectId} className="rounded-2xl border border-white/10 bg-[#1f2129]/80 p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="font-medium text-white">{project.projectName}</p>
+                    <p className="mt-1 text-xs text-[#d5d5d5]">
+                      最近更新: {project.latestUpdateTime ? formatDate(project.latestUpdateTime) : '暂无'}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => openHarborLink(`/harbor/projects/${project.projectName}/repositories`)}
+                    className="text-[#d5d5d5] hover:text-white"
+                  >
+                    <ExternalLink className="w-4 h-4 mr-2" />
+                    查看
+                  </Button>
+                </div>
+                <div className="mt-4 grid grid-cols-3 gap-3 text-sm">
+                  <div className="rounded-xl bg-[#262935] p-3">
+                    <p className="text-[#d5d5d5]">仓库</p>
+                    <p className="mt-2 text-white">{project.repositoryCount}</p>
+                  </div>
+                  <div className="rounded-xl bg-[#262935] p-3">
+                    <p className="text-[#d5d5d5]">Tags</p>
+                    <p className="mt-2 text-white">{project.tagCount}</p>
+                  </div>
+                  <div className="rounded-xl bg-[#262935] p-3">
+                    <p className="text-[#d5d5d5]">容量</p>
+                    <p className="mt-2 text-white">{formatSize(project.totalSize)}</p>
+                  </div>
+                </div>
+              </div>
+            )) : (
+              <div className="rounded-2xl border border-dashed border-white/10 bg-[#1f2129]/50 p-4 text-sm text-[#d5d5d5] xl:col-span-2">
+                {diagnosticsLoading ? '正在读取 Harbor 诊断信息...' : '当前暂无 Harbor 项目诊断数据。'}
+              </div>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card className="animate-section bg-[#474951]/40 border-[#474951]">
+        <CardContent className="p-5 space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+                <Boxes className="w-5 h-5 text-[#ff6a3d]" />
+                Harbor 仓库浏览
+              </h2>
+              <p className="mt-1 text-sm text-[#d5d5d5]">
+                选择单个项目后可查看该项目下的仓库、标签数量和最近推送时间。
+              </p>
+            </div>
+            {selectedProject !== 'all' && (
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  try {
+                    setRepositoriesLoading(true);
+                    const data = await api.getHarborRepositories(selectedProject);
+                    setRepositories(data);
+                    setRepositoryError(null);
+                  } catch (err) {
+                    setRepositoryError(err instanceof Error ? err.message : '读取 Harbor 仓库失败');
+                  } finally {
+                    setRepositoriesLoading(false);
+                  }
+                }}
+                className="border-[#474951] text-[#d5d5d5] hover:text-white"
+              >
+                <RefreshCw className={`w-4 h-4 mr-2 ${repositoriesLoading ? 'animate-spin' : ''}`} />
+                刷新仓库
+              </Button>
+            )}
+          </div>
+
+          {selectedProject === 'all' ? (
+            <div className="rounded-2xl border border-dashed border-white/10 bg-[#1f2129]/50 p-4 text-sm text-[#d5d5d5]">
+              请先在上方筛选中选择一个 Harbor 项目，再查看仓库摘要。
+            </div>
+          ) : repositoryError ? (
+            <div className="rounded-2xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300">
+              {repositoryError}
+            </div>
+          ) : repositories.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-white/10 bg-[#1f2129]/50 p-4 text-sm text-[#d5d5d5]">
+              {repositoriesLoading ? '正在读取 Harbor 仓库...' : '当前项目暂无仓库数据。'}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+              {repositories.map((repository) => (
+                <div
+                  key={repository.id}
+                  className="rounded-2xl border border-white/10 bg-[#1f2129]/80 p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-white">{repository.name}</p>
+                      <p className="mt-1 truncate text-xs text-[#d5d5d5]">{repository.fullName}</p>
+                    </div>
+                    <Badge className="bg-[#ff6a3d]/15 text-[#ffb199] border-0">
+                      {repository.tagCount} Tags
+                    </Badge>
+                  </div>
+                  <div className="mt-4 grid grid-cols-3 gap-3 text-sm">
+                    <div className="rounded-xl bg-[#262935] p-3">
+                      <p className="text-[#d5d5d5]">制品数</p>
+                      <p className="mt-2 text-white">{repository.artifactCount}</p>
+                    </div>
+                    <div className="rounded-xl bg-[#262935] p-3">
+                      <p className="text-[#d5d5d5]">总大小</p>
+                      <p className="mt-2 text-white">{formatSize(repository.totalSize)}</p>
+                    </div>
+                    <div className="rounded-xl bg-[#262935] p-3">
+                      <p className="text-[#d5d5d5]">最近更新</p>
+                      <p className="mt-2 text-white">{formatDate(repository.updateTime)}</p>
+                    </div>
+                  </div>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <Badge className="bg-white/10 text-[#d5d5d5] border-0">
+                      <Layers3 className="w-3 h-3 mr-1" />
+                      {repository.tags.slice(0, 3).join(', ')}
+                    </Badge>
+                    {repository.tags.length > 3 && (
+                      <Badge className="bg-white/10 text-[#d5d5d5] border-0">
+                        +{repository.tags.length - 3}
+                      </Badge>
+                    )}
+                    {getVulnerabilityBadge(repository.vulnerabilities)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Images Grid */}
+      {error && <div className="animate-section text-sm text-red-400">{error}</div>}
       <div className="animate-section grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
         {filteredImages.map((image, index) => (
           <Card
@@ -311,12 +985,20 @@ export function ImageManager() {
                       <Copy className="w-4 h-4 mr-2" />
                       复制完整名称
                     </DropdownMenuItem>
-                    <DropdownMenuItem className="text-white hover:bg-[#474951] cursor-pointer">
+                    <DropdownMenuItem
+                      className="text-white hover:bg-[#474951] cursor-pointer"
+                      onClick={() =>
+                        openHarborLink(
+                          `/harbor/projects/${harborProjects.find((project) => project.id === image.projectId)?.name || image.projectId}/repositories/${image.name}`
+                        )
+                      }
+                    >
                       <ExternalLink className="w-4 h-4 mr-2" />
                       在 Harbor 中查看
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       className="text-red-400 hover:bg-red-500/10 cursor-pointer"
+                      disabled={!canManage}
                       onClick={() => {
                         setSelectedImage(image);
                         setShowDeleteDialog(true);
@@ -429,6 +1111,7 @@ export function ImageManager() {
             </Button>
             <Button
               onClick={handleDelete}
+              disabled={submitting || !canManage}
               className="bg-red-500 hover:bg-red-600 text-white"
             >
               <Trash2 className="w-4 h-4 mr-2" />

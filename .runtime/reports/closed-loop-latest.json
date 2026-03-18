@@ -1,0 +1,113 @@
+{
+  "generatedAt": "2026-03-18T08:32:17.499Z",
+  "apiBase": "http://127.0.0.1:3001/api",
+  "result": "passed",
+  "error": null,
+  "total": 18,
+  "failed": 0,
+  "warning": 1,
+  "machineBindings": [
+    {
+      "owner": "admin",
+      "deviceName": "agent-10-202-17-74",
+      "ipAddress": "10.202.17.74"
+    },
+    {
+      "owner": "developer",
+      "deviceName": "agent-10-202-17-239",
+      "ipAddress": "10.202.17.239"
+    }
+  ],
+  "steps": [
+    {
+      "name": "登录(admin)",
+      "status": "passed",
+      "detail": "zhangsan@company.com"
+    },
+    {
+      "name": "登录(developer)",
+      "status": "passed",
+      "detail": "lisi@company.com"
+    },
+    {
+      "name": "读取平台运行态",
+      "status": "passed",
+      "detail": "harbor=real, k8s=real"
+    },
+    {
+      "name": "读取团队项目",
+      "status": "passed",
+      "detail": "AI平台组(1)"
+    },
+    {
+      "name": "管理员邀请成员",
+      "status": "passed",
+      "detail": "closed-loop-576216@company.com"
+    },
+    {
+      "name": "受邀成员激活账号",
+      "status": "passed",
+      "detail": "closed-loop-576216@company.com"
+    },
+    {
+      "name": "开发机注册(admin)",
+      "status": "passed",
+      "detail": "agent-10-202-17-74 -> b8279a00-194a-4f83-a074-8e8e1f38ea02"
+    },
+    {
+      "name": "开发机心跳(admin)",
+      "status": "passed",
+      "detail": "agent-10-202-17-74 heartbeat ok"
+    },
+    {
+      "name": "开发机注册(developer)",
+      "status": "passed",
+      "detail": "agent-10-202-17-239 -> ee9e8618-8913-478d-8fd5-b2634df98089"
+    },
+    {
+      "name": "开发机心跳(developer)",
+      "status": "passed",
+      "detail": "agent-10-202-17-239 heartbeat ok"
+    },
+    {
+      "name": "镜像推送审批",
+      "status": "passed",
+      "detail": "cb9657b0-a5f3-40bc-ae02-4f640207be14 -> task=40719e32-04a8-4782-9edd-a5466346c86b"
+    },
+    {
+      "name": "创建部署",
+      "status": "passed",
+      "detail": "closed-loop-deploy-576216(cec3f3ab-709f-493e-b510-2296b8ae6419)"
+    },
+    {
+      "name": "重启部署",
+      "status": "passed",
+      "detail": "cec3f3ab-709f-493e-b510-2296b8ae6419"
+    },
+    {
+      "name": "停止部署",
+      "status": "passed",
+      "detail": "cec3f3ab-709f-493e-b510-2296b8ae6419"
+    },
+    {
+      "name": "发布审批流",
+      "status": "warning",
+      "detail": "Release rollout verification failed, deployment rolled back"
+    },
+    {
+      "name": "清理部署",
+      "status": "passed",
+      "detail": "cec3f3ab-709f-493e-b510-2296b8ae6419"
+    },
+    {
+      "name": "清理开发机绑定",
+      "status": "passed",
+      "detail": "b8279a00-194a-4f83-a074-8e8e1f38ea02"
+    },
+    {
+      "name": "清理开发机绑定",
+      "status": "passed",
+      "detail": "ee9e8618-8913-478d-8fd5-b2634df98089"
+    }
+  ]
+}

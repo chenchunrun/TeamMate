@@ -1,154 +1,142 @@
+import { Suspense, lazy, useEffect, useRef } from 'react';
 import { useStore } from '@/hooks/useStore';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Header } from '@/components/layout/Header';
-import { Dashboard } from '@/components/dashboard/Dashboard';
-import { DevEnvironmentModule } from '@/components/environment/DevEnvironment';
-import { ImageManager } from '@/components/image/ImageManager';
-import { DeploymentManager } from '@/components/deployment/DeploymentManager';
-import { MonitorModule } from '@/components/monitor/MonitorModule';
-import { PermissionManager } from '@/components/permission/PermissionManager';
-import { cn } from '@/lib/utils';
-import { useEffect, useRef } from 'react';
-import * as THREE from 'three';
+import { LoginScreen } from '@/components/auth/LoginScreen';
+import { usePlatformBootstrap } from '@/hooks/usePlatformBootstrap';
+
+const Dashboard = lazy(() =>
+  import('@/components/dashboard/Dashboard').then((module) => ({ default: module.Dashboard }))
+);
+const DevEnvironmentModule = lazy(() =>
+  import('@/components/environment/DevEnvironment').then((module) => ({
+    default: module.DevEnvironmentModule,
+  }))
+);
+const ImageManager = lazy(() =>
+  import('@/components/image/ImageManager').then((module) => ({ default: module.ImageManager }))
+);
+const DeploymentManager = lazy(() =>
+  import('@/components/deployment/DeploymentManager').then((module) => ({
+    default: module.DeploymentManager,
+  }))
+);
+const MonitorModule = lazy(() =>
+  import('@/components/monitor/MonitorModule').then((module) => ({ default: module.MonitorModule }))
+);
+const PermissionManager = lazy(() =>
+  import('@/components/permission/PermissionManager').then((module) => ({
+    default: module.PermissionManager,
+  }))
+);
+const PlatformSettings = lazy(() =>
+  import('@/components/platform/PlatformSettings').then((module) => ({
+    default: module.PlatformSettings,
+  }))
+);
 
 // Particle Background Component
 function ParticleBackground() {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const mouseRef = useRef({ x: 0, y: 0 });
 
   useEffect(() => {
-    if (!containerRef.current) return;
+    if (!canvasRef.current) return;
 
-    const container = containerRef.current;
-    const width = container.clientWidth;
-    const height = container.clientHeight;
+    const canvas = canvasRef.current;
+    const context = canvas.getContext('2d');
+    if (!context) return;
 
-    // Scene setup
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 1000);
-    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-    
-    renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    container.appendChild(renderer.domElement);
+    const particles = Array.from({ length: 72 }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      z: Math.random(),
+      vx: (Math.random() - 0.5) * 0.0008,
+      vy: (Math.random() - 0.5) * 0.0008,
+      radius: Math.random() * 2 + 0.8,
+    }));
 
-    // Particles
-    const particleCount = 80;
-    const positions = new Float32Array(particleCount * 3);
-    const velocities: { x: number; y: number; z: number }[] = [];
-
-    for (let i = 0; i < particleCount; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 20;
-      positions[i * 3 + 1] = (Math.random() - 0.5) * 20;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 10;
-      
-      velocities.push({
-        x: (Math.random() - 0.5) * 0.01,
-        y: (Math.random() - 0.5) * 0.01,
-        z: (Math.random() - 0.5) * 0.005,
-      });
-    }
-
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-
-    const material = new THREE.PointsMaterial({
-      color: 0xff6a3d,
-      size: 0.05,
-      transparent: true,
-      opacity: 0.6,
-    });
-
-    const particles = new THREE.Points(geometry, material);
-    scene.add(particles);
-
-    // Lines between particles
-    const lineMaterial = new THREE.LineBasicMaterial({
-      color: 0xff6a3d,
-      transparent: true,
-      opacity: 0.1,
-    });
-
-    camera.position.z = 10;
-
-    // Mouse tracking
-    const handleMouseMove = (event: MouseEvent) => {
-      const rect = container.getBoundingClientRect();
-      mouseRef.current.x = ((event.clientX - rect.left) / width) * 2 - 1;
-      mouseRef.current.y = -((event.clientY - rect.top) / height) * 2 + 1;
+    const resize = () => {
+      const { innerWidth, innerHeight, devicePixelRatio } = window;
+      const dpr = Math.min(devicePixelRatio || 1, 2);
+      canvas.width = innerWidth * dpr;
+      canvas.height = innerHeight * dpr;
+      canvas.style.width = `${innerWidth}px`;
+      canvas.style.height = `${innerHeight}px`;
+      context.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
-    container.addEventListener('mousemove', handleMouseMove);
+    const handleMouseMove = (event: MouseEvent) => {
+      mouseRef.current.x = event.clientX / window.innerWidth;
+      mouseRef.current.y = event.clientY / window.innerHeight;
+    };
 
-    // Animation
-    let animationId: number;
-    const animate = () => {
-      animationId = requestAnimationFrame(animate);
+    resize();
+    window.addEventListener('resize', resize);
+    window.addEventListener('mousemove', handleMouseMove);
 
-      const positionArray = geometry.attributes.position.array as Float32Array;
+    let animationId = 0;
+    const draw = () => {
+      animationId = requestAnimationFrame(draw);
 
-      for (let i = 0; i < particleCount; i++) {
-        // Update positions
-        positionArray[i * 3] += velocities[i].x;
-        positionArray[i * 3 + 1] += velocities[i].y;
-        positionArray[i * 3 + 2] += velocities[i].z;
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      context.clearRect(0, 0, width, height);
 
-        // Boundary check
-        if (Math.abs(positionArray[i * 3]) > 10) velocities[i].x *= -1;
-        if (Math.abs(positionArray[i * 3 + 1]) > 10) velocities[i].y *= -1;
-        if (Math.abs(positionArray[i * 3 + 2]) > 5) velocities[i].z *= -1;
+      particles.forEach((particle) => {
+        particle.x += particle.vx + (mouseRef.current.x - 0.5) * 0.00008 * particle.z;
+        particle.y += particle.vy + (mouseRef.current.y - 0.5) * 0.00008 * particle.z;
 
-        // Mouse interaction
-        const dx = positionArray[i * 3] - mouseRef.current.x * 5;
-        const dy = positionArray[i * 3 + 1] - mouseRef.current.y * 5;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        
-        if (dist < 2) {
-          positionArray[i * 3] += dx * 0.01;
-          positionArray[i * 3 + 1] += dy * 0.01;
+        if (particle.x < 0 || particle.x > 1) particle.vx *= -1;
+        if (particle.y < 0 || particle.y > 1) particle.vy *= -1;
+
+        particle.x = Math.max(0, Math.min(1, particle.x));
+        particle.y = Math.max(0, Math.min(1, particle.y));
+      });
+
+      for (let i = 0; i < particles.length; i++) {
+        for (let j = i + 1; j < particles.length; j++) {
+          const a = particles[i];
+          const b = particles[j];
+          const dx = (a.x - b.x) * width;
+          const dy = (a.y - b.y) * height;
+          const distance = Math.sqrt(dx * dx + dy * dy);
+
+          if (distance < 130) {
+            context.strokeStyle = `rgba(255, 106, 61, ${0.11 - distance / 1600})`;
+            context.lineWidth = 1;
+            context.beginPath();
+            context.moveTo(a.x * width, a.y * height);
+            context.lineTo(b.x * width, b.y * height);
+            context.stroke();
+          }
         }
       }
 
-      geometry.attributes.position.needsUpdate = true;
+      particles.forEach((particle) => {
+        const x = particle.x * width;
+        const y = particle.y * height;
+        const radius = particle.radius + particle.z * 1.4;
 
-      // Rotate particles slowly
-      particles.rotation.y += 0.0005;
-      particles.rotation.x += 0.0002;
-
-      renderer.render(scene, camera);
+        context.fillStyle = `rgba(255, 106, 61, ${0.32 + particle.z * 0.25})`;
+        context.beginPath();
+        context.arc(x, y, radius, 0, Math.PI * 2);
+        context.fill();
+      });
     };
 
-    animate();
-
-    // Resize handler
-    const handleResize = () => {
-      const newWidth = container.clientWidth;
-      const newHeight = container.clientHeight;
-      
-      camera.aspect = newWidth / newHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(newWidth, newHeight);
-    };
-
-    window.addEventListener('resize', handleResize);
+    draw();
 
     return () => {
       cancelAnimationFrame(animationId);
-      container.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('resize', handleResize);
-      renderer.dispose();
-      geometry.dispose();
-      material.dispose();
-      lineMaterial.dispose();
-      if (container.contains(renderer.domElement)) {
-        container.removeChild(renderer.domElement);
-      }
+      window.removeEventListener('resize', resize);
+      window.removeEventListener('mousemove', handleMouseMove);
     };
   }, []);
 
   return (
-    <div
-      ref={containerRef}
+    <canvas
+      ref={canvasRef}
       className="fixed inset-0 pointer-events-auto"
       style={{ zIndex: 0 }}
     />
@@ -158,6 +146,7 @@ function ParticleBackground() {
 // Main Content Component
 function MainContent() {
   const { activeModule, sidebarCollapsed } = useStore();
+  const sidebarWidth = sidebarCollapsed ? 80 : 256;
 
   const renderModule = () => {
     switch (activeModule) {
@@ -173,6 +162,8 @@ function MainContent() {
         return <MonitorModule />;
       case 'permissions':
         return <PermissionManager />;
+      case 'platform':
+        return <PlatformSettings />;
       default:
         return <Dashboard />;
     }
@@ -180,16 +171,25 @@ function MainContent() {
 
   return (
     <main
-      className={cn(
-        'min-h-screen transition-all duration-500 relative',
-        sidebarCollapsed ? 'ml-20' : 'ml-64'
-      )}
+      className="min-h-screen transition-all duration-500 relative overflow-x-hidden"
       style={{
+        marginLeft: `${sidebarWidth}px`,
+        width: `calc(100% - ${sidebarWidth}px)`,
         transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
       }}
     >
       <div className="pt-16 relative z-10">
-        {renderModule()}
+        <Suspense
+          fallback={
+            <div className="p-6">
+              <div className="rounded-2xl border border-[#474951] bg-[#1f2129]/80 p-6 text-sm text-[#d5d5d5]">
+                正在加载模块...
+              </div>
+            </div>
+          }
+        >
+          {renderModule()}
+        </Suspense>
       </div>
     </main>
   );
@@ -197,8 +197,11 @@ function MainContent() {
 
 // App Component
 function App() {
+  const { isBootstrapping, bootstrapError } = usePlatformBootstrap();
+  const { currentUser } = useStore();
+
   return (
-    <div className="min-h-screen bg-[#2a2c38] grid-pattern relative overflow-hidden">
+    <div className="min-h-screen bg-[#2a2c38] grid-pattern relative overflow-x-hidden">
       {/* Particle Background */}
       <ParticleBackground />
       
@@ -213,6 +216,22 @@ function App() {
       
       {/* Main Content */}
       <MainContent />
+
+      {isBootstrapping && (
+        <div className="fixed bottom-6 right-6 z-[60] rounded-xl border border-[#474951] bg-[#1f2129]/95 px-4 py-3 text-sm text-white shadow-2xl">
+          正在同步平台数据...
+        </div>
+      )}
+
+      {bootstrapError && (
+        <div className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 rounded-xl border border-red-500/40 bg-[#1f2129]/95 px-4 py-3 text-sm text-red-300 shadow-2xl">
+          平台初始化失败：{bootstrapError}
+        </div>
+      )}
+
+      {!isBootstrapping && !currentUser ? (
+        <LoginScreen onLoginSuccess={() => window.location.reload()} />
+      ) : null}
     </div>
   );
 }

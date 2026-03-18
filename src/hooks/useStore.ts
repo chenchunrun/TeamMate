@@ -11,6 +11,7 @@ import type {
   Notification,
   K8sCluster,
   HarborProject,
+  PlatformProfile,
 } from '@/types';
 import {
   mockUsers,
@@ -24,6 +25,7 @@ import {
   mockNotifications,
   mockK8sCluster,
   mockHarborProjects,
+  mockPlatformProfile,
 } from '@/data/mockData';
 
 interface AppState {
@@ -31,21 +33,26 @@ interface AppState {
   currentUser: User | null;
   users: User[];
   setCurrentUser: (user: User | null) => void;
+  setUsers: (users: User[]) => void;
   
   // Team Projects
   teamProjects: TeamProject[];
+  setTeamProjects: (projects: TeamProject[]) => void;
   
   // Dev Environments
   devEnvironments: DevEnvironment[];
+  setDevEnvironments: (environments: DevEnvironment[]) => void;
   updateDevEnvironment: (env: DevEnvironment) => void;
   
   // Images
   images: Image[];
+  setImages: (images: Image[]) => void;
   deleteImage: (id: string) => void;
   pushImage: (image: Image) => void;
   
   // Deployments
   deployments: Deployment[];
+  setDeployments: (deployments: Deployment[]) => void;
   createDeployment: (deployment: Deployment) => void;
   updateDeployment: (deployment: Deployment) => void;
   deleteDeployment: (id: string) => void;
@@ -54,30 +61,60 @@ interface AppState {
   
   // Metrics
   appMetrics: AppMetrics[];
+  setAppMetrics: (metrics: AppMetrics[]) => void;
   
   // Activity Logs
   activityLogs: ActivityLog[];
+  setActivityLogs: (logs: ActivityLog[]) => void;
   addActivityLog: (log: ActivityLog) => void;
   
   // Dashboard
   dashboardStats: DashboardStats;
+  setDashboardStats: (stats: DashboardStats) => void;
   
   // Notifications
   notifications: Notification[];
+  setNotifications: (notifications: Notification[]) => void;
   markNotificationAsRead: (id: string) => void;
   clearNotifications: () => void;
   
   // Cluster
   k8sCluster: K8sCluster;
+  setK8sCluster: (cluster: K8sCluster) => void;
   
   // Harbor
   harborProjects: HarborProject[];
+  setHarborProjects: (projects: HarborProject[]) => void;
+
+  // Platform
+  platformProfile: PlatformProfile;
+  setPlatformProfile: (profile: PlatformProfile) => void;
   
   // UI State
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
   activeModule: string;
   setActiveModule: (module: string) => void;
+  focusedDeploymentId: string | null;
+  setFocusedDeploymentId: (deploymentId: string | null) => void;
+  focusedPlatformRollbackApprovalId: string | null;
+  setFocusedPlatformRollbackApprovalId: (approvalId: string | null) => void;
+  deploymentStatusFilter: 'all' | 'running' | 'pending' | 'stopped' | 'failed' | 'warning';
+  setDeploymentStatusFilter: (filter: 'all' | 'running' | 'pending' | 'stopped' | 'failed' | 'warning') => void;
+  monitorContext: {
+    source: 'platform-ingress-timeout' | 'manual';
+    namespace: string;
+    appName: string;
+    ingressHost?: string;
+    createdAt: string;
+  } | null;
+  setMonitorContext: (context: {
+    source: 'platform-ingress-timeout' | 'manual';
+    namespace: string;
+    appName: string;
+    ingressHost?: string;
+    createdAt: string;
+  } | null) => void;
 }
 
 export const useStore = create<AppState>((set) => ({
@@ -85,12 +122,15 @@ export const useStore = create<AppState>((set) => ({
   currentUser: mockUsers[0],
   users: mockUsers,
   setCurrentUser: (user) => set({ currentUser: user }),
+  setUsers: (users) => set({ users }),
   
   // Team Projects
   teamProjects: mockTeamProjects,
+  setTeamProjects: (teamProjects) => set({ teamProjects }),
   
   // Dev Environments
   devEnvironments: mockDevEnvironments,
+  setDevEnvironments: (devEnvironments) => set({ devEnvironments }),
   updateDevEnvironment: (env) =>
     set((state) => ({
       devEnvironments: state.devEnvironments.map((e) =>
@@ -100,6 +140,7 @@ export const useStore = create<AppState>((set) => ({
   
   // Images
   images: mockImages,
+  setImages: (images) => set({ images }),
   deleteImage: (id) =>
     set((state) => ({
       images: state.images.filter((img) => img.id !== id),
@@ -119,6 +160,7 @@ export const useStore = create<AppState>((set) => ({
   
   // Deployments
   deployments: mockDeployments,
+  setDeployments: (deployments) => set({ deployments }),
   createDeployment: (deployment) =>
     set((state) => ({
       deployments: [deployment, ...state.deployments],
@@ -160,9 +202,11 @@ export const useStore = create<AppState>((set) => ({
   
   // Metrics
   appMetrics: mockAppMetrics,
+  setAppMetrics: (appMetrics) => set({ appMetrics }),
   
   // Activity Logs
   activityLogs: mockActivityLogs,
+  setActivityLogs: (activityLogs) => set({ activityLogs }),
   addActivityLog: (log) =>
     set((state) => ({
       activityLogs: [log, ...state.activityLogs],
@@ -174,9 +218,11 @@ export const useStore = create<AppState>((set) => ({
   
   // Dashboard
   dashboardStats: mockDashboardStats,
+  setDashboardStats: (dashboardStats) => set({ dashboardStats }),
   
   // Notifications
   notifications: mockNotifications,
+  setNotifications: (notifications) => set({ notifications }),
   markNotificationAsRead: (id) =>
     set((state) => ({
       notifications: state.notifications.map((n) =>
@@ -187,9 +233,15 @@ export const useStore = create<AppState>((set) => ({
   
   // Cluster
   k8sCluster: mockK8sCluster,
+  setK8sCluster: (k8sCluster) => set({ k8sCluster }),
   
   // Harbor
   harborProjects: mockHarborProjects,
+  setHarborProjects: (harborProjects) => set({ harborProjects }),
+
+  // Platform
+  platformProfile: mockPlatformProfile,
+  setPlatformProfile: (platformProfile) => set({ platformProfile }),
   
   // UI State
   sidebarCollapsed: false,
@@ -197,4 +249,12 @@ export const useStore = create<AppState>((set) => ({
     set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
   activeModule: 'dashboard',
   setActiveModule: (module) => set({ activeModule: module }),
+  focusedDeploymentId: null,
+  setFocusedDeploymentId: (focusedDeploymentId) => set({ focusedDeploymentId }),
+  focusedPlatformRollbackApprovalId: null,
+  setFocusedPlatformRollbackApprovalId: (focusedPlatformRollbackApprovalId) => set({ focusedPlatformRollbackApprovalId }),
+  deploymentStatusFilter: 'all',
+  setDeploymentStatusFilter: (deploymentStatusFilter) => set({ deploymentStatusFilter }),
+  monitorContext: null,
+  setMonitorContext: (monitorContext) => set({ monitorContext }),
 }));

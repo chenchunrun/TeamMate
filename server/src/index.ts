@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -5,7 +6,6 @@ import compression from 'compression';
 import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
-import dotenv from 'dotenv';
 import { createServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { fileURLToPath } from 'url';
@@ -15,24 +15,31 @@ import { dirname, join } from 'path';
 import authRoutes from './routes/auth';
 import userRoutes from './routes/users';
 import environmentRoutes from './routes/environments';
+import environmentPublicRoutes from './routes/environmentPublic';
 import imageRoutes from './routes/images';
 import deploymentRoutes from './routes/deployments';
 import monitorRoutes from './routes/monitor';
 import permissionRoutes from './routes/permissions';
 import harborRoutes from './routes/harbor';
 import k8sRoutes from './routes/k8s';
+import platformRoutes from './routes/platform';
+import { harborService } from './services/harbor';
+import { k8sService } from './services/k8s';
+import { monitorService } from './services/monitor';
+import { store } from './services/store';
+import { environmentBindingService } from './services/environmentBinding';
 
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
 import { authMiddleware } from './middleware/auth';
-
-dotenv.config();
 
 const app = express();
 const server = createServer(app);
 const wss = new WebSocketServer({ server });
 
 const PORT = process.env.PORT || 3001;
+const ENVIRONMENT_STATUS_SWEEP_INTERVAL_MS = 60 * 1000;
+let environmentStatusSweepTimer: NodeJS.Timeout | undefined;
 
 // Security middleware
 app.use(helmet({
@@ -46,10 +53,12 @@ app.use(helmet({
   },
 }));
 
-// Rate limiting
+// Rate limiting (configurable, with safer defaults for dashboard polling /联调)
+const rateLimitWindowMs = Number(process.env.API_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000);
+const rateLimitMax = Number(process.env.API_RATE_LIMIT_MAX || 600);
 const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // limit each IP to 100 requests per windowMs
+  windowMs: Number.isFinite(rateLimitWindowMs) && rateLimitWindowMs > 0 ? rateLimitWindowMs : 15 * 60 * 1000,
+  max: Number.isFinite(rateLimitMax) && rateLimitMax > 0 ? rateLimitMax : 600,
   message: { error: 'Too many requests, please try again later.' },
 });
 app.use('/api/', limiter);
@@ -83,6 +92,7 @@ app.get('/health', (req, res) => {
 
 // API routes
 app.use('/api/auth', authRoutes);
+app.use('/api/environments', environmentPublicRoutes);
 app.use('/api/users', authMiddleware, userRoutes);
 app.use('/api/environments', authMiddleware, environmentRoutes);
 app.use('/api/images', authMiddleware, imageRoutes);
@@ -91,12 +101,19 @@ app.use('/api/monitor', authMiddleware, monitorRoutes);
 app.use('/api/permissions', authMiddleware, permissionRoutes);
 app.use('/api/harbor', authMiddleware, harborRoutes);
 app.use('/api/k8s', authMiddleware, k8sRoutes);
+app.use('/api/platform', authMiddleware, platformRoutes);
 
 // WebSocket connection for real-time updates
 interface WSClient {
   ws: WebSocket;
   userId?: string;
   subscriptions: Set<string>;
+  agentSession?: {
+    environmentId: string;
+    token: string;
+    clientType?: string;
+    userAgent?: string;
+  };
 }
 
 const clients = new Set<WSClient>();
@@ -125,6 +142,109 @@ wss.on('connection', (ws) => {
         case 'auth':
           client.userId = data.userId;
           break;
+        case 'agent_auth': {
+          const environmentId = typeof data.environmentId === 'string' ? data.environmentId : '';
+          const token = typeof data.token === 'string' ? data.token : '';
+          const ipAddress = typeof data.ipAddress === 'string' ? data.ipAddress : undefined;
+          const clientType = typeof data.clientType === 'string' ? data.clientType : undefined;
+          const userAgent = typeof data.userAgent === 'string' ? data.userAgent : undefined;
+
+          if (!environmentId || !token) {
+            ws.send(
+              JSON.stringify({
+                type: 'agent_auth_result',
+                ok: false,
+                error: 'environmentId and token are required',
+                timestamp: new Date().toISOString(),
+              })
+            );
+            break;
+          }
+
+          try {
+            const environment = environmentBindingService.heartbeatViaSession({
+              environmentId,
+              token,
+              ipAddress,
+              clientType,
+              userAgent,
+            });
+            client.agentSession = {
+              environmentId,
+              token,
+              clientType,
+              userAgent,
+            };
+            ws.send(
+              JSON.stringify({
+                type: 'agent_auth_result',
+                ok: true,
+                data: {
+                  environmentId: environment.id,
+                  status: environment.status,
+                  deviceName: environment.deviceName,
+                },
+                timestamp: new Date().toISOString(),
+              })
+            );
+          } catch (error) {
+            ws.send(
+              JSON.stringify({
+                type: 'agent_auth_result',
+                ok: false,
+                error: error instanceof Error ? error.message : 'agent auth failed',
+                timestamp: new Date().toISOString(),
+              })
+            );
+          }
+          break;
+        }
+        case 'agent_ping': {
+          if (!client.agentSession) {
+            ws.send(
+              JSON.stringify({
+                type: 'agent_pong',
+                ok: false,
+                error: 'agent not authenticated',
+                timestamp: new Date().toISOString(),
+              })
+            );
+            break;
+          }
+
+          const ipAddress = typeof data.ipAddress === 'string' ? data.ipAddress : undefined;
+          try {
+            const environment = environmentBindingService.heartbeatViaSession({
+              environmentId: client.agentSession.environmentId,
+              token: client.agentSession.token,
+              ipAddress,
+              clientType: client.agentSession.clientType,
+              userAgent: client.agentSession.userAgent,
+            });
+            ws.send(
+              JSON.stringify({
+                type: 'agent_pong',
+                ok: true,
+                data: {
+                  environmentId: environment.id,
+                  status: environment.status,
+                  at: environment.lastConnected,
+                },
+                timestamp: new Date().toISOString(),
+              })
+            );
+          } catch (error) {
+            ws.send(
+              JSON.stringify({
+                type: 'agent_pong',
+                ok: false,
+                error: error instanceof Error ? error.message : 'heartbeat failed',
+                timestamp: new Date().toISOString(),
+              })
+            );
+          }
+          break;
+        }
       }
     } catch (error) {
       console.error('WebSocket message error:', error);
@@ -150,6 +270,28 @@ export function broadcast(channel: string, data: any) {
   });
 }
 
+export async function shutdownServer() {
+  if (environmentStatusSweepTimer) {
+    clearInterval(environmentStatusSweepTimer);
+    environmentStatusSweepTimer = undefined;
+  }
+
+  clients.forEach((client) => {
+    try {
+      client.ws.close();
+    } catch {
+      // Ignore close errors during test teardown.
+    }
+  });
+  clients.clear();
+
+  await new Promise<void>((resolve) => {
+    wss.close(() => {
+      server.close(() => resolve());
+    });
+  });
+}
+
 // Error handling middleware
 app.use(errorHandler);
 
@@ -160,10 +302,20 @@ app.use((req, res) => {
 
 // Start server only if not in test mode
 if (process.env.NODE_ENV !== 'test') {
+  environmentStatusSweepTimer = setInterval(() => {
+    const transitions = store.sweepDevEnvironmentStatuses();
+    if (transitions.length > 0) {
+      console.log(`[environment] status transitions: ${transitions.length}`);
+    }
+  }, ENVIRONMENT_STATUS_SWEEP_INTERVAL_MS);
+
   server.listen(PORT, () => {
     console.log(`🚀 Server running on port ${PORT}`);
     console.log(`📡 WebSocket server ready`);
     console.log(`🏥 Health check: http://localhost:${PORT}/health`);
+    console.log(
+      `⚙️ Providers: harbor=${harborService.getRuntimeStatus().provider}, k8s=${k8sService.getRuntimeStatus().provider}, monitor=${monitorService.getRuntimeStatus().provider}`
+    );
   });
 }
 

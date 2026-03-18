@@ -1,48 +1,84 @@
 import { Router, Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
-import { store } from '../services/store';
 import { ApiResponse } from '../types';
+import { harborService } from '../services/harbor';
+import { store } from '../services/store';
 
 const router = Router();
 
 // Get Harbor projects
 router.get('/projects', (req: AuthRequest, res: Response) => {
-  try {
-    const projects = store.getHarborProjects();
+  harborService.listProjects().then((projects) => {
     res.json({
       success: true,
       data: projects,
     } as ApiResponse);
-  } catch (error) {
+  }).catch(() => {
     res.status(500).json({
       success: false,
       error: 'Failed to fetch Harbor projects',
     } as ApiResponse);
-  }
+  });
 });
 
 // Get repositories in a project
 router.get('/projects/:id/repositories', (req: AuthRequest, res: Response) => {
-  try {
-    const images = store.getImages().filter(i => i.projectId === req.params.id);
-    const repositories = images.map(img => ({
-      id: img.id,
-      name: img.name,
-      tag: img.tag,
-      fullName: img.fullName,
-      size: img.size,
-      pushedAt: img.pushedAt,
-      vulnerabilities: img.vulnerabilities,
-    }));
-
+  harborService.listRepositories(req.params.id).then((repositories) => {
     res.json({
       success: true,
       data: repositories,
     } as ApiResponse);
+  }).catch((error) => {
+    res.status(error instanceof Error && error.message === 'Harbor project not found' ? 404 : 500).json({
+      success: false,
+      error: error instanceof Error && error.message === 'Harbor project not found'
+        ? error.message
+        : 'Failed to fetch repositories',
+    } as ApiResponse);
+  });
+});
+
+router.get('/diagnostics', async (_req: AuthRequest, res: Response) => {
+  try {
+    const runtime = harborService.getRuntimeStatus();
+    const projects = await harborService.listProjects();
+    const repositoryGroups = await Promise.all(
+      projects.map(async (project) => ({
+        projectId: project.id,
+        projectName: project.name,
+        repositories: await harborService.listRepositories(project.id),
+      }))
+    );
+
+    const summaries = repositoryGroups.map((group) => ({
+      projectId: group.projectId,
+      projectName: group.projectName,
+      repositoryCount: group.repositories.length,
+      tagCount: group.repositories.reduce((sum, repository) => sum + repository.tagCount, 0),
+      totalSize: group.repositories.reduce((sum, repository) => sum + repository.totalSize, 0),
+      latestUpdateTime:
+        group.repositories
+          .map((repository) => repository.updateTime)
+          .sort((left, right) => new Date(right).getTime() - new Date(left).getTime())[0] || null,
+    }));
+
+    res.json({
+      success: true,
+      data: {
+        runtime,
+        summary: {
+          projectCount: projects.length,
+          repositoryCount: summaries.reduce((sum, item) => sum + item.repositoryCount, 0),
+          tagCount: summaries.reduce((sum, item) => sum + item.tagCount, 0),
+          totalSize: summaries.reduce((sum, item) => sum + item.totalSize, 0),
+        },
+        projects: summaries,
+      },
+    } as ApiResponse);
   } catch (error) {
     res.status(500).json({
       success: false,
-      error: 'Failed to fetch repositories',
+      error: error instanceof Error ? error.message : 'Failed to fetch Harbor diagnostics',
     } as ApiResponse);
   }
 });
@@ -58,17 +94,18 @@ router.post('/scan/:imageId', (req: AuthRequest, res: Response) => {
       } as ApiResponse);
     }
 
-    // Simulate scanning
-    res.json({
-      success: true,
-      data: {
-        imageId: image.id,
-        scanStatus: 'completed',
-        vulnerabilities: image.vulnerabilities,
-        scannedAt: new Date().toISOString(),
-      },
-      message: 'Image scan completed',
-    } as ApiResponse);
+    harborService.scanImage(image).then((scanResult) => {
+      res.json({
+        success: true,
+        data: scanResult,
+        message: 'Image scan completed',
+      } as ApiResponse);
+    }).catch(() => {
+      res.status(500).json({
+        success: false,
+        error: 'Failed to scan image',
+      } as ApiResponse);
+    });
   } catch (error) {
     res.status(500).json({
       success: false,

@@ -13,6 +13,7 @@ import type {
   K8sCluster,
   Notification,
   PodStatus,
+  PlatformProfile,
 } from '@/types';
 
 // Mock Users
@@ -109,28 +110,7 @@ export const mockDevTools: DevTool[] = [
 
 // Mock Dev Environments
 export const mockDevEnvironments: DevEnvironment[] = [
-  {
-    id: '1',
-    userId: '1',
-    deviceName: 'MacBook-Pro-zhangsan',
-    ipAddress: '192.168.1.100',
-    dockerConfigured: true,
-    harborTrusted: true,
-    associatedTools: mockDevTools.filter(t => t.configured),
-    lastConnected: '2024-12-18T09:30:00Z',
-    status: 'online',
-  },
-  {
-    id: '2',
-    userId: '2',
-    deviceName: 'DESKTOP-LISI',
-    ipAddress: '192.168.1.101',
-    dockerConfigured: true,
-    harborTrusted: false,
-    associatedTools: mockDevTools.slice(0, 2),
-    lastConnected: '2024-12-17T18:00:00Z',
-    status: 'offline',
-  },
+  // Intentionally empty: real machine binding must be registered through platform flow.
 ];
 
 // Mock Images
@@ -514,10 +494,24 @@ export const mockDashboardStats: DashboardStats = {
   totalDeployments: mockDeployments.length,
   runningPods: mockPodStatuses.filter(p => p.status === 'Running').length,
   totalUsers: mockUsers.length,
+  alerts: {
+    pendingDeployments: mockDeployments.filter((deployment) => deployment.status === 'pending').length,
+    failedDeployments: mockDeployments.filter((deployment) => deployment.status === 'failed').length,
+    warningEvents: mockDeployments.filter((deployment) => deployment.status === 'pending' || deployment.status === 'failed').length + 1,
+  },
   recentActivities: mockActivityLogs.slice(0, 5),
   systemHealth: {
-    status: 'healthy',
-    message: '所有系统运行正常',
+    status: 'warning',
+    message: '存在待处理部署告警，请优先检查 staging 应用',
+  },
+  governance: {
+    digestVerificationTotal24h: 8,
+    digestVerificationFailed24h: 2,
+    digestConsecutiveFailureThreshold: 3,
+    digestConsecutiveFailureAlerts: 0,
+    digestConsecutiveFailureOpenAlerts: 0,
+    digestConsecutiveFailureHandledAlerts: 0,
+    maxDigestConsecutiveFailure: 1,
   },
 };
 
@@ -596,15 +590,118 @@ export const mockK8sCluster: K8sCluster = {
   totalIngresses: 12,
 };
 
+export const mockPlatformProfile: PlatformProfile = {
+  name: '团队级 AI 编码与发布平台',
+  mode: 'air-gapped',
+  region: '办公区内网',
+  description: '面向小团队的可视化 AI 应用开发、镜像发布、K8s 部署与运维平台。',
+  topology: {
+    controlPlane: {
+      id: 'master-1',
+      name: 'master-1',
+      role: 'master',
+      ipAddress: '10.10.0.10',
+      responsibilities: ['K8s 控制面', 'Harbor 镜像库', '平台 Web/API'],
+      status: 'healthy',
+    },
+    workerNodes: [
+      {
+        id: 'worker-1',
+        name: 'worker-1',
+        role: 'worker',
+        ipAddress: '10.10.0.21',
+        responsibilities: ['应用部署', '推理服务'],
+        status: 'healthy',
+      },
+      {
+        id: 'worker-2',
+        name: 'worker-2',
+        role: 'worker',
+        ipAddress: '10.10.0.22',
+        responsibilities: ['应用部署', '训练任务'],
+        status: 'healthy',
+      },
+      {
+        id: 'worker-3',
+        name: 'worker-3',
+        role: 'worker',
+        ipAddress: '10.10.0.23',
+        responsibilities: ['应用部署', '监控负载'],
+        status: 'healthy',
+      },
+    ],
+    officeIngress: {
+      domain: 'ai-platform.office.local',
+      protocol: 'https',
+      exposure: 'office-network',
+      description: '通过办公网 Ingress 暴露平台与已发布应用，不对公网开放。',
+    },
+  },
+  registry: {
+    type: 'harbor',
+    endpoint: 'harbor.company.local',
+    projectStrategy: '按团队项目隔离镜像仓库，并映射平台内权限范围。',
+    trustMode: 'http-insecure',
+    retentionPolicy: '保留最近 20 个版本，基础镜像进入公共 library 项目。',
+  },
+  networkPolicy: {
+    workspaceClosure: true,
+    outboundInternetAccess: 'disabled',
+    externalDataExchange: 'blocked',
+    officeAccess: '仅办公网可访问平台入口与业务 Ingress，工作区内部流量闭环。',
+    notes: [
+      '平台自身不主动向外部系统发送数据。',
+      '应用默认仅访问集群内部服务与 Harbor。',
+      '外部依赖接入需经过人工审批并做白名单登记。',
+    ],
+  },
+  deploymentPolicy: {
+    namespaceStrategy: '按团队或环境划分命名空间，如 production、staging、training。',
+    ingressStrategy: '启用 Ingress 时自动生成办公网可访问域名并绑定服务端口。',
+    defaultReplicaRange: [1, 5],
+    defaultServiceType: 'ClusterIP',
+    deliveryFlow: ['开发环境绑定', '镜像推送 Harbor', '选择镜像部署', '自动生成 K8s 配置', '监控与运维'],
+  },
+  supportedTools: [
+    {
+      name: 'VS Code',
+      category: 'editor',
+      status: 'ready',
+      integration: '提供 Docker/Harbor 配置指引，可绑定镜像推送流程。',
+    },
+    {
+      name: 'PyCharm',
+      category: 'editor',
+      status: 'ready',
+      integration: '提供远程解释器与 Docker 镜像发布配置。',
+    },
+    {
+      name: 'JupyterLab',
+      category: 'notebook',
+      status: 'guide-only',
+      integration: '提供 Notebook 服务容器化和发布说明。',
+    },
+    {
+      name: 'Docker Desktop',
+      category: 'container',
+      status: 'ready',
+      integration: '自动下发 Harbor 信任与 insecure registry 配置说明。',
+    },
+  ],
+};
+
 // Mock Notifications
 export const mockNotifications: Notification[] = [
   {
     id: '1',
     title: '部署成功',
     message: 'ai-model-prod 已成功更新到 v2.1.0',
+    hint: '当前无额外处置动作，建议继续观察 Pod 和探针状态。',
     type: 'success',
     timestamp: '2024-12-18T08:05:00Z',
     read: false,
+    targetModule: 'deployments',
+    targetResourceId: '1',
   },
   {
     id: '2',
@@ -618,16 +715,22 @@ export const mockNotifications: Notification[] = [
     id: '3',
     title: 'Pod 重启警告',
     message: 'ai-model-prod-7d9f4b8c5-m8w2q 已重启 1 次',
+    hint: '建议先查看容器启动日志、环境变量和健康检查探针。',
     type: 'warning',
     timestamp: '2024-12-17T20:30:00Z',
     read: true,
+    targetModule: 'deployments',
+    targetResourceId: '1',
   },
   {
     id: '4',
     title: '新部署待处理',
     message: 'inference-api-staging 正在等待资源',
+    hint: '建议检查镜像拉取状态、节点可用资源和最近 Deployment 事件。',
     type: 'info',
     timestamp: '2024-12-18T10:00:00Z',
     read: false,
+    targetModule: 'deployments',
+    targetResourceId: '5',
   },
 ];

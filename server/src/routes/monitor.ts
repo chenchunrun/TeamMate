@@ -2,29 +2,28 @@ import { Router, Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { store } from '../services/store';
 import { ApiResponse } from '../types';
+import { monitorService } from '../services/monitor';
 
 const router = Router();
 
 // Get dashboard stats
 router.get('/dashboard', (req: AuthRequest, res: Response) => {
-  try {
-    const stats = store.getDashboardStats();
+  monitorService.getDashboardStats().then((stats) => {
     res.json({
       success: true,
       data: stats,
     } as ApiResponse);
-  } catch (error) {
+  }).catch(() => {
     res.status(500).json({
       success: false,
       error: 'Failed to fetch dashboard stats',
     } as ApiResponse);
-  }
+  });
 });
 
 // Get app metrics
 router.get('/metrics/:deploymentId', (req: AuthRequest, res: Response) => {
-  try {
-    const metrics = store.getAppMetrics(req.params.deploymentId);
+  monitorService.getDeploymentMetrics(req.params.deploymentId).then((metrics) => {
     if (!metrics) {
       return res.status(404).json({
         success: false,
@@ -35,19 +34,54 @@ router.get('/metrics/:deploymentId', (req: AuthRequest, res: Response) => {
       success: true,
       data: metrics,
     } as ApiResponse);
-  } catch (error) {
+  }).catch(() => {
     res.status(500).json({
       success: false,
       error: 'Failed to fetch metrics',
     } as ApiResponse);
-  }
+  });
+});
+
+router.get('/anomalies/:deploymentId', (req: AuthRequest, res: Response) => {
+  monitorService.getDeploymentAnomalyReport(req.params.deploymentId).then((report) => {
+    if (!report) {
+      return res.status(404).json({
+        success: false,
+        error: 'Deployment not found',
+      } as ApiResponse);
+    }
+    return res.json({
+      success: true,
+      data: report,
+    } as ApiResponse);
+  }).catch(() => {
+    res.status(500).json({
+      success: false,
+      error: 'Failed to evaluate deployment anomalies',
+    } as ApiResponse);
+  });
 });
 
 // Get activity logs
 router.get('/activities', (req: AuthRequest, res: Response) => {
   try {
     const limit = parseInt(req.query.limit as string) || 20;
-    const logs = store.getActivityLogs(limit);
+    const resource = typeof req.query.resource === 'string' ? req.query.resource : undefined;
+    const resourceId = typeof req.query.resourceId === 'string' ? req.query.resourceId : undefined;
+    const type = req.query.type;
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+    const userId = typeof req.query.userId === 'string' ? req.query.userId : undefined;
+    const logs = store.getActivityLogs(limit, {
+      resource,
+      resourceId,
+      type: type === 'info' || type === 'success' || type === 'warning' || type === 'error'
+        ? type
+        : undefined,
+      from,
+      to,
+      userId,
+    });
     res.json({
       success: true,
       data: logs,
@@ -60,20 +94,331 @@ router.get('/activities', (req: AuthRequest, res: Response) => {
   }
 });
 
+router.post('/activities', (req: AuthRequest, res: Response) => {
+  try {
+    const action = typeof req.body?.action === 'string' ? req.body.action.trim() : '';
+    const resource = typeof req.body?.resource === 'string' ? req.body.resource.trim() : '';
+    const resourceId = typeof req.body?.resourceId === 'string' ? req.body.resourceId.trim() : '';
+    const details = typeof req.body?.details === 'string' ? req.body.details.trim() : '';
+    const type = req.body?.type;
+    if (!action || !resource || !resourceId || !details) {
+      return res.status(400).json({
+        success: false,
+        error: 'action/resource/resourceId/details 不能为空',
+      } as ApiResponse);
+    }
+
+    if (type && !['info', 'success', 'warning', 'error'].includes(type)) {
+      return res.status(400).json({
+        success: false,
+        error: 'type 仅支持 info/success/warning/error',
+      } as ApiResponse);
+    }
+
+    const activity = store.addActivityLog({
+      userId: req.user?.id || 'unknown',
+      userName: req.user?.name || '未知用户',
+      action,
+      resource,
+      resourceId,
+      details,
+      type: (type || 'info') as 'info' | 'success' | 'warning' | 'error',
+    });
+
+    return res.status(201).json({
+      success: true,
+      data: activity,
+    } as ApiResponse);
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to create activity log',
+    } as ApiResponse);
+  }
+});
+
 // Get notifications
 router.get('/notifications', (req: AuthRequest, res: Response) => {
-  try {
-    const notifications = store.getNotifications();
+  monitorService.getNotifications().then((notifications) => {
     res.json({
       success: true,
       data: notifications,
     } as ApiResponse);
-  } catch (error) {
+  }).catch(() => {
     res.status(500).json({
       success: false,
       error: 'Failed to fetch notifications',
     } as ApiResponse);
-  }
+  });
+});
+
+router.get('/release-alerts', (req: AuthRequest, res: Response) => {
+  const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 10;
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 10;
+  monitorService.getReleaseRollbackAlerts(limit).then((alerts) => {
+    res.json({
+      success: true,
+      data: alerts,
+    } as ApiResponse);
+  }).catch(() => {
+    res.status(500).json({
+      success: false,
+      error: 'Failed to fetch release rollback alerts',
+    } as ApiResponse);
+  });
+});
+
+router.get('/ops-audits', (req: AuthRequest, res: Response) => {
+  const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
+  const actionType =
+    req.query.actionType === 'restart' || req.query.actionType === 'stop' || req.query.actionType === 'rollback'
+      ? req.query.actionType
+      : req.query.actionType === 'all'
+      ? 'all'
+      : undefined;
+  const operator = typeof req.query.operator === 'string' ? req.query.operator : undefined;
+  const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+  const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+  const pageRaw = typeof req.query.page === 'string' ? Number(req.query.page) : 1;
+  const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 10;
+  const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 10;
+
+  monitorService.getOpsAuditPage({
+    deploymentId,
+    actionType,
+    operator,
+    from,
+    to,
+    page,
+    limit,
+  }).then((payload) => {
+    res.json({
+      success: true,
+      data: payload,
+    } as ApiResponse);
+  }).catch(() => {
+    res.status(500).json({
+      success: false,
+      error: 'Failed to fetch operation audits',
+    } as ApiResponse);
+  });
+});
+
+router.get('/ops-audits/export', (req: AuthRequest, res: Response) => {
+  const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
+  const actionType =
+    req.query.actionType === 'restart' || req.query.actionType === 'stop' || req.query.actionType === 'rollback'
+      ? req.query.actionType
+      : req.query.actionType === 'all'
+      ? 'all'
+      : undefined;
+  const operator = typeof req.query.operator === 'string' ? req.query.operator : undefined;
+  const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+  const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+
+  monitorService.exportOpsAuditCsv({
+    deploymentId,
+    actionType,
+    operator,
+    from,
+    to,
+  }).then((content) => {
+    store.addActivityLog({
+      userId: req.user?.id || 'unknown',
+      userName: req.user?.name || '未知用户',
+      action: '导出运维联动审计',
+      resource: '部署',
+      resourceId: deploymentId || 'all',
+      details: '导出重启/停止/回滚运维动作审计清单',
+      type: 'info',
+    });
+    const filename = `ops-audit-${new Date().toISOString().replace(/[:.]/g, '-')}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.status(200).send(content);
+  }).catch(() => {
+    res.status(500).json({
+      success: false,
+      error: 'Failed to export operation audits',
+    } as ApiResponse);
+  });
+});
+
+router.get('/audit-digest-verifications', (req: AuthRequest, res: Response) => {
+  const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
+  const result =
+    req.query.result === 'passed' ||
+    req.query.result === 'failed' ||
+    req.query.result === 'error' ||
+    req.query.result === 'missing_digest'
+      ? req.query.result
+      : req.query.result === 'all'
+      ? 'all'
+      : undefined;
+  const taskId = typeof req.query.taskId === 'string' ? req.query.taskId : undefined;
+  const operator = typeof req.query.operator === 'string' ? req.query.operator : undefined;
+  const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+  const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+  const pageRaw = typeof req.query.page === 'string' ? Number(req.query.page) : 1;
+  const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 10;
+  const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 10;
+
+  monitorService.getAuditDigestVerificationPage({
+    deploymentId,
+    result,
+    taskId,
+    operator,
+    from,
+    to,
+    page,
+    limit,
+  }).then((payload) => {
+    res.json({
+      success: true,
+      data: payload,
+    } as ApiResponse);
+  }).catch(() => {
+    res.status(500).json({
+      success: false,
+      error: 'Failed to fetch audit digest verifications',
+    } as ApiResponse);
+  });
+});
+
+router.get('/audit-digest-verifications/export', (req: AuthRequest, res: Response) => {
+  const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
+  const result =
+    req.query.result === 'passed' ||
+    req.query.result === 'failed' ||
+    req.query.result === 'error' ||
+    req.query.result === 'missing_digest'
+      ? req.query.result
+      : req.query.result === 'all'
+      ? 'all'
+      : undefined;
+  const taskId = typeof req.query.taskId === 'string' ? req.query.taskId : undefined;
+  const operator = typeof req.query.operator === 'string' ? req.query.operator : undefined;
+  const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+  const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+
+  monitorService.exportAuditDigestVerificationCsv({
+    deploymentId,
+    result,
+    taskId,
+    operator,
+    from,
+    to,
+  }).then((content) => {
+    store.addActivityLog({
+      userId: req.user?.id || 'unknown',
+      userName: req.user?.name || '未知用户',
+      action: '导出摘要校验审计',
+      resource: '部署',
+      resourceId: deploymentId || 'all',
+      details: '导出审计摘要校验记录清单',
+      type: 'info',
+    });
+    const filename = `audit-digest-verifications-${new Date().toISOString().replace(/[:.]/g, '-')}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.status(200).send(content);
+  }).catch(() => {
+    res.status(500).json({
+      success: false,
+      error: 'Failed to export audit digest verifications',
+    } as ApiResponse);
+  });
+});
+
+router.get('/audit-digest-alerts', (req: AuthRequest, res: Response) => {
+  const status =
+    req.query.status === 'open' || req.query.status === 'handled'
+      ? req.query.status
+      : req.query.status === 'all'
+      ? 'all'
+      : undefined;
+  const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
+  const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 20;
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 20;
+
+  monitorService.getAuditDigestGovernanceAlerts({
+    status,
+    deploymentId,
+    limit,
+  }).then((payload) => {
+    res.json({
+      success: true,
+      data: payload,
+    } as ApiResponse);
+  }).catch(() => {
+    res.status(500).json({
+      success: false,
+      error: 'Failed to fetch audit digest governance alerts',
+    } as ApiResponse);
+  });
+});
+
+router.post('/audit-digest-alerts/:id/handle', (req: AuthRequest, res: Response) => {
+  monitorService.markAuditDigestGovernanceAlertHandled(req.params.id, {
+    id: req.user?.id || 'unknown',
+    name: req.user?.name || '未知用户',
+  }).then((alert) => {
+    if (!alert) {
+      return res.status(404).json({
+        success: false,
+        error: 'Alert not found',
+      } as ApiResponse);
+    }
+    store.addActivityLog({
+      userId: req.user?.id || 'unknown',
+      userName: req.user?.name || '未知用户',
+      action: '确认摘要连败告警',
+      resource: '部署',
+      resourceId: alert.deploymentId,
+      details: `告警 ${alert.id} 已确认处理`,
+      type: 'info',
+    });
+    return res.status(200).json({
+      success: true,
+      data: alert,
+    } as ApiResponse);
+  }).catch(() => {
+    res.status(500).json({
+      success: false,
+      error: 'Failed to handle audit digest governance alert',
+    } as ApiResponse);
+  });
+});
+
+router.post('/audit-digest-alerts/:id/reopen', (req: AuthRequest, res: Response) => {
+  monitorService.reopenAuditDigestGovernanceAlert(req.params.id).then((alert) => {
+    if (!alert) {
+      return res.status(404).json({
+        success: false,
+        error: 'Alert not found',
+      } as ApiResponse);
+    }
+    store.addActivityLog({
+      userId: req.user?.id || 'unknown',
+      userName: req.user?.name || '未知用户',
+      action: '重新打开摘要连败告警',
+      resource: '部署',
+      resourceId: alert.deploymentId,
+      details: `告警 ${alert.id} 已重新打开`,
+      type: 'warning',
+    });
+    return res.status(200).json({
+      success: true,
+      data: alert,
+    } as ApiResponse);
+  }).catch(() => {
+    res.status(500).json({
+      success: false,
+      error: 'Failed to reopen audit digest governance alert',
+    } as ApiResponse);
+  });
 });
 
 // Mark notification as read

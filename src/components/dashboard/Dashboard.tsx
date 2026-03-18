@@ -1,14 +1,20 @@
 import { useStore } from '@/hooks/useStore';
 import { cn } from '@/lib/utils';
+import { api } from '@/lib/api';
+import type { AuditDigestGovernanceAlert, PlatformPreflightTicketSlaReport, PlatformRollbackApprovalSlaReport } from '@/types';
 import {
   Container,
   Rocket,
   Box,
   Users,
   Activity,
+  AlertTriangle,
+  Siren,
   TrendingUp,
   TrendingDown,
   Clock,
+  CheckCircle2,
+  RotateCcw,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -23,7 +29,7 @@ import {
   AreaChart,
   Area,
 } from 'recharts';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 
 interface StatCardProps {
@@ -119,8 +125,20 @@ const deploymentData = [
 ];
 
 export function Dashboard() {
-  const { dashboardStats, activityLogs, k8sCluster } = useStore();
+  const {
+    dashboardStats,
+    activityLogs,
+    k8sCluster,
+    setActiveModule,
+    setDeploymentStatusFilter,
+    setFocusedPlatformRollbackApprovalId,
+  } = useStore();
   const sectionRef = useRef<HTMLDivElement>(null);
+  const [ticketSla, setTicketSla] = useState<PlatformPreflightTicketSlaReport | null>(null);
+  const [rollbackApprovalSla, setRollbackApprovalSla] = useState<PlatformRollbackApprovalSlaReport | null>(null);
+  const [digestAlerts, setDigestAlerts] = useState<AuditDigestGovernanceAlert[]>([]);
+  const [digestAlertsLoading, setDigestAlertsLoading] = useState(false);
+  const [digestAlertActionId, setDigestAlertActionId] = useState<string | null>(null);
 
   useEffect(() => {
     if (sectionRef.current) {
@@ -136,6 +154,64 @@ export function Dashboard() {
         }
       );
     }
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadTicketSla = async () => {
+      try {
+        const report = await api.getPlatformPreflightTicketSla();
+        if (mounted) {
+          setTicketSla(report);
+        }
+      } catch {
+        if (mounted) {
+          setTicketSla(null);
+        }
+      }
+    };
+    void loadTicketSla();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadRollbackApprovalSla = async () => {
+      try {
+        const report = await api.getPlatformRollbackApprovalSla();
+        if (mounted) {
+          setRollbackApprovalSla(report);
+        }
+      } catch {
+        if (mounted) {
+          setRollbackApprovalSla(null);
+        }
+      }
+    };
+    void loadRollbackApprovalSla();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    setDigestAlertsLoading(true);
+    api.getAuditDigestGovernanceAlerts({ status: 'all', limit: 6 }).then((items) => {
+      if (!mounted) return;
+      setDigestAlerts(items);
+    }).catch(() => {
+      if (!mounted) return;
+      setDigestAlerts([]);
+    }).finally(() => {
+      if (!mounted) return;
+      setDigestAlertsLoading(false);
+    });
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   const getActivityIcon = (type: string) => {
@@ -157,6 +233,39 @@ export function Dashboard() {
     if (action.includes('删除')) return 'text-red-400';
     if (action.includes('停止')) return 'text-yellow-400';
     return 'text-[#d5d5d5]';
+  };
+
+  const openDeploymentAlerts = (filter: 'pending' | 'failed' | 'warning') => {
+    setDeploymentStatusFilter(filter);
+    setActiveModule('deployments');
+  };
+
+  const openPlatformTickets = () => {
+    setActiveModule('platform');
+  };
+
+  const openPlatformRollbackApproval = (approvalId?: string) => {
+    setFocusedPlatformRollbackApprovalId(approvalId || null);
+    setActiveModule('platform');
+  };
+
+  const openDigestGovernance = () => {
+    setActiveModule('monitor');
+  };
+
+  const handleDigestAlert = async (alert: AuditDigestGovernanceAlert) => {
+    try {
+      setDigestAlertActionId(alert.id);
+      const updated =
+        alert.status === 'open'
+          ? await api.handleAuditDigestGovernanceAlert(alert.id)
+          : await api.reopenAuditDigestGovernanceAlert(alert.id);
+      setDigestAlerts((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      const refreshed = await api.getDashboard();
+      useStore.getState().setDashboardStats(refreshed);
+    } finally {
+      setDigestAlertActionId(null);
+    }
   };
 
   return (
@@ -246,6 +355,288 @@ export function Dashboard() {
           delay={0.4}
         />
       </div>
+
+      {/* Preflight SLA Alerts */}
+      <Card className="animate-section bg-[#474951]/50 border-[#474951]">
+        <CardHeader className="flex flex-row items-center justify-between gap-4">
+          <div>
+            <CardTitle className="text-white text-lg">整改工单 SLA</CardTitle>
+            <p className="mt-1 text-sm text-[#d5d5d5]">预检失败项工单逾期与临期风险</p>
+          </div>
+          <button
+            onClick={openPlatformTickets}
+            className="rounded-lg border border-[#ff6a3d]/40 bg-[#ff6a3d]/10 px-3 py-1.5 text-xs text-[#ffb49e] hover:bg-[#ff6a3d]/20"
+          >
+            前往工单看板
+          </button>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {ticketSla ? (
+            <>
+              <div className="grid gap-3 md:grid-cols-3">
+                <button
+                  onClick={openPlatformTickets}
+                  className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-left"
+                >
+                  <div className="flex items-center gap-2 text-amber-300">
+                    <AlertTriangle className="h-4 w-4" />
+                    逾期工单
+                  </div>
+                  <p className="mt-2 text-2xl font-semibold text-white">{ticketSla.summary.overdue}</p>
+                </button>
+                <button
+                  onClick={openPlatformTickets}
+                  className="rounded-xl border border-yellow-500/30 bg-yellow-500/10 p-3 text-left"
+                >
+                  <div className="flex items-center gap-2 text-yellow-300">
+                    <Clock className="h-4 w-4" />
+                    3日内到期
+                  </div>
+                  <p className="mt-2 text-2xl font-semibold text-white">{ticketSla.summary.dueSoon}</p>
+                </button>
+                <div className="rounded-xl border border-white/10 bg-[#1f2129]/80 p-3 text-sm text-[#d5d5d5]">
+                  <p className="text-white">高风险负责人</p>
+                  {ticketSla.byAssignee.length ? (
+                    <p className="mt-2">
+                      {ticketSla.byAssignee[0].assignee} · 逾期 {ticketSla.byAssignee[0].overdue}
+                    </p>
+                  ) : (
+                    <p className="mt-2 text-emerald-300">暂无风险</p>
+                  )}
+                </div>
+              </div>
+              {ticketSla.topOverdue.length ? (
+                <div className="rounded-xl border border-white/10 bg-[#1f2129]/80 p-3 text-sm text-[#d5d5d5]">
+                  <p className="text-white">最久逾期：{ticketSla.topOverdue[0].summary}</p>
+                  <p className="mt-1">负责人 {ticketSla.topOverdue[0].assignee} · 逾期 {ticketSla.topOverdue[0].overdueDays} 天</p>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <div className="rounded-xl border border-dashed border-white/10 bg-[#1f2129]/50 p-3 text-sm text-[#d5d5d5]">
+              暂无工单 SLA 数据。
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="animate-section bg-[#474951]/50 border-[#474951]">
+        <CardHeader className="flex flex-row items-center justify-between gap-4">
+          <div>
+            <CardTitle className="text-white text-lg">回滚审批 SLA</CardTitle>
+            <p className="mt-1 text-sm text-[#d5d5d5]">平台配置回滚审批单处理时效</p>
+          </div>
+          <button
+            onClick={() => openPlatformRollbackApproval()}
+            className="rounded-lg border border-[#ff6a3d]/40 bg-[#ff6a3d]/10 px-3 py-1.5 text-xs text-[#ffb49e] hover:bg-[#ff6a3d]/20"
+          >
+            前往审批看板
+          </button>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {rollbackApprovalSla ? (
+            <>
+              <div className="grid gap-3 md:grid-cols-4">
+                <button
+                  onClick={() => openPlatformRollbackApproval()}
+                  className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-left"
+                >
+                  <div className="flex items-center gap-2 text-rose-300">
+                    <Siren className="h-4 w-4" />
+                    严重超时
+                  </div>
+                  <p className="mt-2 text-2xl font-semibold text-white">{rollbackApprovalSla.summary.criticalOverdue}</p>
+                </button>
+                <button
+                  onClick={() => openPlatformRollbackApproval()}
+                  className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-left"
+                >
+                  <div className="flex items-center gap-2 text-red-300">
+                    <AlertTriangle className="h-4 w-4" />
+                    超时待审批
+                  </div>
+                  <p className="mt-2 text-2xl font-semibold text-white">{rollbackApprovalSla.summary.overdue}</p>
+                </button>
+                <button
+                  onClick={() => openPlatformRollbackApproval()}
+                  className="rounded-xl border border-yellow-500/30 bg-yellow-500/10 p-3 text-left"
+                >
+                  <div className="flex items-center gap-2 text-yellow-300">
+                    <Clock className="h-4 w-4" />
+                    即将超时
+                  </div>
+                  <p className="mt-2 text-2xl font-semibold text-white">{rollbackApprovalSla.summary.dueSoon}</p>
+                </button>
+                <div className="rounded-xl border border-white/10 bg-[#1f2129]/80 p-3 text-sm text-[#d5d5d5]">
+                  <p className="text-white">当前待审批</p>
+                  <p className="mt-2 text-2xl font-semibold text-white">{rollbackApprovalSla.summary.pending}</p>
+                  <p className="mt-2 text-xs text-[#d5d5d5]">
+                    SLA {rollbackApprovalSla.thresholds.overdueMinutes} 分钟
+                  </p>
+                </div>
+              </div>
+              {rollbackApprovalSla.topOverdue.length ? (
+                <div className="rounded-xl border border-white/10 bg-[#1f2129]/80 p-3 text-sm text-[#d5d5d5]">
+                  <p className="text-white">超时最长审批单</p>
+                  <div className="mt-2 space-y-2">
+                    {rollbackApprovalSla.topOverdue.slice(0, 3).map((item) => (
+                      <button
+                        key={item.id}
+                        onClick={() => openPlatformRollbackApproval(item.id)}
+                        className="w-full rounded-lg border border-white/10 bg-[#0f1117]/80 px-3 py-2 text-left hover:bg-[#0f1117]"
+                      >
+                        <p className="text-white">
+                          {item.id} · 目标版本 {item.recordId}
+                        </p>
+                        <p className="mt-1 text-xs text-[#d5d5d5]">
+                          申请人 {item.requestedBy.name} · 已等待 {item.elapsedMinutes} 分钟
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-white/10 bg-[#1f2129]/50 p-3 text-sm text-emerald-300">
+                  暂无超时审批单。
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="rounded-xl border border-dashed border-white/10 bg-[#1f2129]/50 p-3 text-sm text-[#d5d5d5]">
+              暂无回滚审批 SLA 数据。
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="animate-section bg-[#474951]/50 border-[#474951]">
+        <CardHeader className="flex flex-row items-center justify-between gap-4">
+          <div>
+            <CardTitle className="text-white text-lg">待处理告警</CardTitle>
+            <p className="mt-1 text-sm text-[#d5d5d5]">汇总部署等待、失败与最新 Warning 事件</p>
+          </div>
+          <div className="flex items-center gap-2 rounded-full border border-[#ff6a3d]/30 bg-[#ff6a3d]/10 px-3 py-1 text-sm text-[#ffb093]">
+            <Siren className="w-4 h-4" />
+            共 {dashboardStats.alerts.pendingDeployments + dashboardStats.alerts.failedDeployments + dashboardStats.alerts.warningEvents} 项
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <button
+              type="button"
+              onClick={() => openDeploymentAlerts('pending')}
+              className="rounded-2xl border border-yellow-500/20 bg-yellow-500/10 p-4 text-left transition-colors hover:bg-yellow-500/15"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-yellow-200">待调度部署</span>
+                <Clock className="w-4 h-4 text-yellow-400" />
+              </div>
+              <div className="mt-3 text-3xl font-bold text-white">
+                {dashboardStats.alerts.pendingDeployments}
+              </div>
+              <p className="mt-2 text-xs text-yellow-100/80">等待资源、镜像拉取或副本就绪</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openDeploymentAlerts('failed')}
+              className="rounded-2xl border border-red-500/20 bg-red-500/10 p-4 text-left transition-colors hover:bg-red-500/15"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-red-200">失败部署</span>
+                <AlertTriangle className="w-4 h-4 text-red-400" />
+              </div>
+              <div className="mt-3 text-3xl font-bold text-white">
+                {dashboardStats.alerts.failedDeployments}
+              </div>
+              <p className="mt-2 text-xs text-red-100/80">需要优先查看事件与容器日志</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openDeploymentAlerts('warning')}
+              className="rounded-2xl border border-[#ff6a3d]/20 bg-[#ff6a3d]/10 p-4 text-left transition-colors hover:bg-[#ff6a3d]/15"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-[#ffd2c4]">Warning 事件</span>
+                <Siren className="w-4 h-4 text-[#ff6a3d]" />
+              </div>
+              <div className="mt-3 text-3xl font-bold text-white">
+                {dashboardStats.alerts.warningEvents}
+              </div>
+              <p className="mt-2 text-xs text-[#ffd2c4]/80">来自 Deployment 与相关 Pod 的最近告警</p>
+            </button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card className="animate-section bg-[#474951]/50 border-[#474951]">
+        <CardHeader className="flex flex-row items-center justify-between gap-4">
+          <div>
+            <CardTitle className="text-white text-lg">审计摘要治理</CardTitle>
+            <p className="mt-1 text-sm text-[#d5d5d5]">24 小时校验质量与连续失败阈值告警</p>
+          </div>
+          <button
+            onClick={openDigestGovernance}
+            className="rounded-lg border border-[#ff6a3d]/40 bg-[#ff6a3d]/10 px-3 py-1.5 text-xs text-[#ffb49e] hover:bg-[#ff6a3d]/20"
+          >
+            前往监控
+          </button>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="rounded-2xl border border-white/10 bg-[#1f2129]/80 p-4">
+              <p className="text-sm text-[#d5d5d5]">24h 校验总数</p>
+              <p className="mt-3 text-3xl font-bold text-white">{dashboardStats.governance.digestVerificationTotal24h}</p>
+            </div>
+            <div className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4">
+              <p className="text-sm text-amber-200">24h 失败/异常</p>
+              <p className="mt-3 text-3xl font-bold text-white">{dashboardStats.governance.digestVerificationFailed24h}</p>
+            </div>
+            <div className="rounded-2xl border border-red-500/20 bg-red-500/10 p-4">
+              <p className="text-sm text-red-200">连续失败告警</p>
+              <p className="mt-3 text-3xl font-bold text-white">{dashboardStats.governance.digestConsecutiveFailureAlerts}</p>
+              <p className="mt-2 text-xs text-red-100/80">
+                阈值 {dashboardStats.governance.digestConsecutiveFailureThreshold} 次，最高连败 {dashboardStats.governance.maxDigestConsecutiveFailure} 次
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 rounded-xl border border-white/10 bg-[#1f2129]/70 p-3">
+            <p className="text-sm text-white">
+              告警状态: 打开 {dashboardStats.governance.digestConsecutiveFailureOpenAlerts} · 已处理 {dashboardStats.governance.digestConsecutiveFailureHandledAlerts}
+            </p>
+            {digestAlertsLoading ? (
+              <p className="mt-2 text-xs text-[#d5d5d5]">正在加载连败告警...</p>
+            ) : digestAlerts.length > 0 ? (
+              <div className="mt-2 space-y-2">
+                {digestAlerts.map((alert) => (
+                  <div key={alert.id} className="rounded-lg border border-white/10 bg-[#0f1117]/80 p-2 text-xs text-[#d5d5d5]">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-white">{alert.deploymentName} · 连败 {alert.currentConsecutiveFailures} 次</p>
+                      <button
+                        onClick={() => void handleDigestAlert(alert)}
+                        disabled={digestAlertActionId === alert.id}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded border px-2 py-1',
+                          alert.status === 'open'
+                            ? 'border-green-500/40 text-green-300 hover:bg-green-500/10'
+                            : 'border-amber-500/40 text-amber-200 hover:bg-amber-500/10'
+                        )}
+                      >
+                        {alert.status === 'open' ? <CheckCircle2 className="h-3 w-3" /> : <RotateCcw className="h-3 w-3" />}
+                        {digestAlertActionId === alert.id ? '处理中...' : alert.status === 'open' ? '确认处理' : '重新打开'}
+                      </button>
+                    </div>
+                    <p className="mt-1">{alert.summary}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-emerald-300">暂无连续失败告警。</p>
+            )}
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

@@ -7,7 +7,24 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "workflow-smoke": "node tools/e2e-workflow-smoke.mjs",
+    "workflow:closed-loop": "node tools/e2e-closed-loop.mjs",
+    "workflow-smoke:strict": "E2E_STRICT_INGRESS=true node tools/e2e-workflow-smoke.mjs",
+    "workflow-smoke:local": "node tools/workflow-smoke-local.mjs",
+    "workflow-smoke:local:strict": "node tools/workflow-smoke-local.mjs --strict",
+    "workflow-smoke:compare": "node tools/workflow-smoke-compare.mjs",
+    "acceptance:local": "node tools/acceptance-gate-local.mjs",
+    "acceptance:local:strict": "node tools/acceptance-gate-local.mjs --strict-ingress",
+    "acceptance:local:strict:hard": "ACCEPTANCE_FAIL_ON_WARNING=true node tools/acceptance-gate-local.mjs --strict-ingress",
+    "acceptance:real-ready": "node tools/acceptance-real-ready.mjs",
+    "acceptance:real-ready:harbor-bypass": "ACCEPTANCE_ALLOW_HARBOR_FAILURE=true node tools/acceptance-real-ready.mjs",
+    "acceptance:real-ready:hard": "HARBOR_DIAG_STRICT=true npm run acceptance:harbor-diagnose && ACCEPTANCE_STRICT_FAIL_ON_WARNING=true node tools/acceptance-real-ready.mjs",
+    "acceptance:real-env-check": "node tools/real-env-check.mjs",
+    "acceptance:real-env-bootstrap": "node tools/real-env-bootstrap.mjs",
+    "acceptance:harbor-diagnose": "node tools/harbor-diagnose.mjs",
+    "acceptance:harbor-diagnose:strict": "HARBOR_DIAG_STRICT=true node tools/harbor-diagnose.mjs",
+    "acceptance:harbor-hosts-bootstrap": "node tools/harbor-hosts-bootstrap.mjs"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",
@@ -38,8 +55,6 @@
     "@radix-ui/react-toggle": "^1.1.10",
     "@radix-ui/react-toggle-group": "^1.1.11",
     "@radix-ui/react-tooltip": "^1.2.8",
-    "@react-three/drei": "^10.7.7",
-    "@react-three/fiber": "^9.5.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
@@ -57,9 +72,9 @@
     "recharts": "^2.15.4",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.4.0",
-    "three": "^0.183.2",
     "vaul": "^1.1.2",
-    "zod": "^4.3.5"
+    "zod": "^4.3.5",
+    "zustand": "^5.0.12"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

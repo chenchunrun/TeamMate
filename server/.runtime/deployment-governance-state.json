@@ -1,0 +1,2786 @@
+{
+  "version": 1,
+  "releaseRequests": [
+    {
+      "id": "921a28c6-fb02-4a28-a073-0f8c639eb764",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "targetImage": "10.202.17.201:8088/ai-platform/workflow-e2e-899563:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:40:22.738Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-03-18T21:40:22.738Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "8d86f5eb-1dd0-490a-8aa4-e3a3dcea67d2",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:38:19.788Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-03-18T21:38:19.788Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "83ac06d3-d1b9-488d-80f7-7ecaeea94430",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:35:49.006Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-03-18T21:35:49.006Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "2f8414f5-c6f4-4c9c-acee-220f4285cc81",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:31:39.260Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-03-18T21:31:39.260Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "174fb475-525b-439d-981e-2a613a7de2bb",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/ai-platform/workflow-e2e-145856:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:29:13.063Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-03-18T21:29:13.063Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "cfbaf82c-1a75-424e-b9d5-633aeb7ce1f2",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "targetImage": "10.202.17.201:8088/ai-platform/workflow-e2e-977819:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:25:46.060Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-03-18T21:25:46.060Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "21cc9935-ad84-4b4c-8e40-1dc545e5ca93",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:22:58.030Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-03-18T21:22:58.030Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "0dee9882-111e-4e57-a659-0e5a10b30d4e",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:17:45.744Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-03-18T21:17:45.744Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "48e046ac-cd37-4656-98f9-110d15d2431a",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:11:41.755Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-03-18T21:11:41.755Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "d509be7a-6dde-4bbb-8afe-adccb759c91e",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/ai-platform/workflow-e2e-100574:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:09:09.870Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-03-18T21:09:09.870Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "67d1ca77-84c0-4f0d-8f8d-5d11fe88693f",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "targetImage": "10.202.17.201:8088/ai-platform/workflow-e2e-688817:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:04:00.345Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T21:04:00.345Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "a8608cbc-6a68-4fb8-b635-7ddd0af286ae",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/ai-platform/workflow-e2e-484255:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:01:29.019Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T21:01:29.019Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "f03526ef-f530-462a-abc5-25a60b1f3d40",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "targetImage": "10.202.17.201:8088/ai-platform/workflow-e2e-248038:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T20:58:04.459Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T20:58:04.460Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "23cc78ab-d3ac-4341-89f1-da07771e8aa6",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/ai-platform/workflow-e2e-075186:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T20:54:08.245Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T20:54:08.246Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "ad37cc71-730f-47fd-8533-9bd41b215842",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/workflow-e2e-875381:v1.0.0",
+      "targetImage": "10.202.17.201:8088/ai-platform/workflow-e2e-010737:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T20:51:15.386Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T20:51:15.386Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "296d44bf-005b-468f-8251-1080420cb1e0",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "targetImage": "10.202.17.201:8088/ai-platform/workflow-e2e-875381:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T20:50:10.938Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T20:50:10.938Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "7d8c8b18-d1e6-4690-a5cb-960c51b8d451",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T20:47:55.596Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T20:47:55.596Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "74846291-69cb-40b2-ba40-4d6dbc3b61f9",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T20:41:42.570Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T20:41:42.571Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "fd13df98-3c05-46a4-9541-ca470d015613",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T20:37:37.351Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T20:37:37.352Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "0d6013e5-fc0b-45a4-9d4e-2caafb4b1c5b",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T20:30:09.344Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T20:30:09.345Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "9e5117d7-7159-49ba-bfc2-e3fa85996fc0",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "targetImage": "10.202.17.201:8088/ai-platform/workflow-e2e-038333:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T16:26:35.287Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T16:26:35.287Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "dfceeb9f-5bf3-4db8-9d19-6bb2ae0c07da",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T16:23:58.554Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T16:23:58.555Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "64622931-d4d1-44be-ac3d-3fdd8f29c292",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T16:12:45.537Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T16:12:45.538Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "af882653-2f14-4aca-afff-5cc15f6fa082",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T16:04:00.878Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T16:04:00.879Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "3fee86ca-221b-4e26-8e60-78aefa8c85c4",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T15:55:26.435Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T15:55:26.436Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "bfc7ff33-938e-4ce4-95d2-eee20c66e27e",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T15:50:56.853Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T15:50:56.854Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "dff31992-4893-47c9-9b99-edef75205187",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T15:43:21.104Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T15:43:21.105Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "a1024d03-49ec-4665-9860-530fa1f85f34",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T15:39:28.717Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T15:39:28.717Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "47361120-8f6e-455e-91c5-fb80d787357e",
+      "deploymentId": "44767139-9f64-4e46-a4c7-bfee0b8966ad",
+      "deploymentName": "closed-loop-deploy-050463",
+      "namespace": "default",
+      "currentImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "closed loop release",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T08:31:01.947Z",
+      "status": "rejected",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T08:32:17.462Z",
+      "reviewComment": "发布后健康校验失败，已自动回滚: 发布超时，当前 image=harbor.company.local/data-science/data-pipeline:v1.5.2，就绪副本 0/0"
+    },
+    {
+      "id": "a07f90e2-4196-4364-9570-18629ecbd7b1",
+      "deploymentId": "44767139-9f64-4e46-a4c7-bfee0b8966ad",
+      "deploymentName": "closed-loop-deploy-050463",
+      "namespace": "default",
+      "currentImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "closed loop release",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T08:25:35.014Z",
+      "status": "rejected",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T08:26:50.548Z",
+      "reviewComment": "发布后健康校验失败，已自动回滚: 发布超时，当前 image=harbor.company.local/data-science/data-pipeline:v1.5.2，就绪副本 0/0"
+    },
+    {
+      "id": "37bb14e1-8330-425b-99fd-fae3c758354e",
+      "deploymentId": "44767139-9f64-4e46-a4c7-bfee0b8966ad",
+      "deploymentName": "closed-loop-deploy-050463",
+      "namespace": "default",
+      "currentImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "closed loop release",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T08:22:06.144Z",
+      "status": "rejected",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T08:23:21.668Z",
+      "reviewComment": "发布后健康校验失败，已自动回滚: 发布超时，当前 image=harbor.company.local/data-science/data-pipeline:v1.5.2，就绪副本 0/0"
+    },
+    {
+      "id": "ba864d8d-7e92-4e91-ad54-c7f06333bbc8",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "targetImage": "harbor.company.local/ai-platform/workflow-e2e-646922:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T03:14:59.390Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T03:14:59.391Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "04375b5c-7435-4b5d-bba2-81f9b8dd78f0",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "harbor.company.local/ai-platform/workflow-e2e-366122:v1.0.0",
+      "targetImage": "harbor.company.local/ai-platform/workflow-e2e-573430:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T03:14:07.122Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T03:14:07.122Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "fc6646f2-5b26-4979-b45c-88b1b373e65d",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "harbor.company.local/ai-platform/workflow-e2e-015261:v1.0.0",
+      "targetImage": "harbor.company.local/ai-platform/workflow-e2e-366122:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T03:12:53.631Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T03:12:53.631Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "14df9c27-180b-4fce-9434-2ff485320993",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "targetImage": "harbor.company.local/ai-platform/workflow-e2e-258155:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T03:09:26.325Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T03:09:26.326Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "74db3364-fef8-4b75-8277-39c75757030e",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "harbor.company.local/ai-platform/workflow-e2e-183761:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T03:07:38.357Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T03:07:38.358Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "7b1362e5-1657-4194-b8da-cc80b3291506",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "harbor.company.local/ai-platform/workflow-e2e-050143:v1.0.0",
+      "targetImage": "harbor.company.local/ai-platform/workflow-e2e-124966:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T03:06:23.964Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T03:06:23.965Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "108e7c5a-4e27-4b87-a14e-01697aab93c0",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "harbor.company.local/ai-platform/workflow-e2e-015261:v1.0.0",
+      "targetImage": "harbor.company.local/ai-platform/workflow-e2e-050143:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T03:05:25.167Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T03:05:25.168Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "31850b58-5249-422a-86c0-382a1ba93f94",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "harbor.company.local/ai-platform/workflow-e2e-009283:v1.0.0",
+      "targetImage": "harbor.company.local/ai-platform/workflow-e2e-015261:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T03:04:10.341Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T03:04:10.341Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "1b714dc2-4584-4bd5-9533-6d9b99ecc6d2",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "harbor.company.local/ai-platform/workflow-e2e-886754:v1.0.0",
+      "targetImage": "harbor.company.local/ai-platform/workflow-e2e-009283:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T03:03:35.461Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T03:03:35.462Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "cb4563f3-ae6a-4416-b734-1f900b8203c9",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "targetImage": "harbor.company.local/ai-platform/workflow-e2e-886754:v1.0.0",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T03:03:29.508Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T03:03:29.509Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "ca6fa0e2-55c0-414c-8309-227a01d0b08a",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T03:01:27.010Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-18T03:01:27.011Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "2168d1ce-d277-4681-b302-921b52095fd1",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "currentImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "targetImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "升级镜像版本",
+      "requestedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "requestedAt": "2026-03-17T22:36:16.972Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-17T22:36:24.155Z",
+      "reviewComment": "审批通过"
+    },
+    {
+      "id": "8ffe1270-5b03-4014-bc7a-ee134e2da6cf",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "currentImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "targetImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "reason": "persistence-check",
+      "requestedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "requestedAt": "2026-03-17T21:52:45.757Z",
+      "status": "rejected",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-03-17T21:53:20.904Z",
+      "reviewComment": "cleanup"
+    }
+  ],
+  "changeRecords": [
+    {
+      "id": "d275e88e-fdcb-4390-9a40-ace54e03a548",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "toImage": "10.202.17.201:8088/ai-platform/workflow-e2e-899563:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T21:40:22.738Z",
+      "relatedRequestId": "921a28c6-fb02-4a28-a073-0f8c639eb764"
+    },
+    {
+      "id": "bb9479bc-a5f7-4dee-8ef5-82388fb000f5",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T21:38:19.788Z",
+      "relatedRequestId": "8d86f5eb-1dd0-490a-8aa4-e3a3dcea67d2"
+    },
+    {
+      "id": "354af252-790d-4510-a970-e70c81c1f9df",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T21:35:49.006Z",
+      "relatedRequestId": "83ac06d3-d1b9-488d-80f7-7ecaeea94430"
+    },
+    {
+      "id": "00aa6926-7d4b-461c-9b6b-8056f522d202",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T21:31:39.260Z",
+      "relatedRequestId": "2f8414f5-c6f4-4c9c-acee-220f4285cc81"
+    },
+    {
+      "id": "fc0c7d96-d5e7-4b84-a66a-1ca8acd2feb5",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/ai-platform/workflow-e2e-145856:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T21:29:13.063Z",
+      "relatedRequestId": "174fb475-525b-439d-981e-2a613a7de2bb"
+    },
+    {
+      "id": "be8c1198-80bc-4519-9cd6-7537f11e4b78",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "rollback",
+      "fromImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "toImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T21:27:58.043Z",
+      "relatedRequestId": "21cc9935-ad84-4b4c-8e40-1dc545e5ca93"
+    },
+    {
+      "id": "08ec1f15-3632-4672-a6e0-1f85d7f03d30",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "toImage": "10.202.17.201:8088/ai-platform/workflow-e2e-977819:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T21:25:46.060Z",
+      "relatedRequestId": "cfbaf82c-1a75-424e-b9d5-633aeb7ce1f2"
+    },
+    {
+      "id": "9a691cb0-a7db-483c-883f-8789d1782053",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T21:22:58.030Z",
+      "relatedRequestId": "21cc9935-ad84-4b4c-8e40-1dc545e5ca93"
+    },
+    {
+      "id": "3ea076e1-a5da-423b-a667-3acbe7deffe3",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T21:17:45.744Z",
+      "relatedRequestId": "0dee9882-111e-4e57-a659-0e5a10b30d4e"
+    },
+    {
+      "id": "c0199f1a-9fdd-479b-8bc0-67ca67b33df9",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T21:11:41.755Z",
+      "relatedRequestId": "48e046ac-cd37-4656-98f9-110d15d2431a"
+    },
+    {
+      "id": "1c2568e5-d91d-4db4-81ab-d3a666713435",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/ai-platform/workflow-e2e-100574:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T21:09:09.870Z",
+      "relatedRequestId": "d509be7a-6dde-4bbb-8afe-adccb759c91e"
+    },
+    {
+      "id": "d6aaba9f-5b19-4a06-b2c3-dcf0d37f58f4",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "rollback",
+      "fromImage": "10.202.17.201:8088/ai-platform/workflow-e2e-484255:v1.0.0",
+      "toImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T21:06:29.022Z",
+      "relatedRequestId": "a8608cbc-6a68-4fb8-b635-7ddd0af286ae"
+    },
+    {
+      "id": "e9efede6-bad8-47e8-b9f9-b35a688a431c",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "toImage": "10.202.17.201:8088/ai-platform/workflow-e2e-688817:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T21:04:00.345Z",
+      "relatedRequestId": "67d1ca77-84c0-4f0d-8f8d-5d11fe88693f"
+    },
+    {
+      "id": "22dd9491-7cc7-4c39-a444-a3e5e4adada8",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "rollback",
+      "fromImage": "10.202.17.201:8088/ai-platform/workflow-e2e-248038:v1.0.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T21:03:04.460Z",
+      "relatedRequestId": "f03526ef-f530-462a-abc5-25a60b1f3d40"
+    },
+    {
+      "id": "5c6e8f9d-0305-483e-986f-9bb456a3037d",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/ai-platform/workflow-e2e-484255:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T21:01:29.019Z",
+      "relatedRequestId": "a8608cbc-6a68-4fb8-b635-7ddd0af286ae"
+    },
+    {
+      "id": "26983cfc-e95c-4611-bf24-f70db8a8c611",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "rollback",
+      "fromImage": "10.202.17.201:8088/ai-platform/workflow-e2e-075186:v1.0.0",
+      "toImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T20:59:08.245Z",
+      "relatedRequestId": "23cc78ab-d3ac-4341-89f1-da07771e8aa6"
+    },
+    {
+      "id": "a818cdb3-4d5c-4d97-ada0-97d61e60293c",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "toImage": "10.202.17.201:8088/ai-platform/workflow-e2e-248038:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T20:58:04.460Z",
+      "relatedRequestId": "f03526ef-f530-462a-abc5-25a60b1f3d40"
+    },
+    {
+      "id": "01a8b2c3-5df8-4c1f-9e4b-6f9693fd7b34",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "rollback",
+      "fromImage": "10.202.17.201:8088/ai-platform/workflow-e2e-875381:v1.0.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T20:55:10.942Z",
+      "relatedRequestId": "296d44bf-005b-468f-8251-1080420cb1e0"
+    },
+    {
+      "id": "f4d947af-c1e1-4918-aaed-a54221778b15",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/ai-platform/workflow-e2e-075186:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T20:54:08.246Z",
+      "relatedRequestId": "23cc78ab-d3ac-4341-89f1-da07771e8aa6"
+    },
+    {
+      "id": "a8996a34-629b-4c77-b339-08ba19676af6",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "rollback",
+      "fromImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "toImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T20:52:55.600Z",
+      "relatedRequestId": "7d8c8b18-d1e6-4690-a5cb-960c51b8d451"
+    },
+    {
+      "id": "f1fc1b44-6105-492f-b221-af569a655cd7",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/workflow-e2e-875381:v1.0.0",
+      "toImage": "10.202.17.201:8088/ai-platform/workflow-e2e-010737:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T20:51:15.386Z",
+      "relatedRequestId": "ad37cc71-730f-47fd-8533-9bd41b215842"
+    },
+    {
+      "id": "da4c3a8a-8b03-45be-b655-76b58b206cc1",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "toImage": "10.202.17.201:8088/ai-platform/workflow-e2e-875381:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T20:50:10.938Z",
+      "relatedRequestId": "296d44bf-005b-468f-8251-1080420cb1e0"
+    },
+    {
+      "id": "800f9529-1dc9-4095-bc53-1ea5cc083ac0",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T20:47:55.596Z",
+      "relatedRequestId": "7d8c8b18-d1e6-4690-a5cb-960c51b8d451"
+    },
+    {
+      "id": "a3d0b613-3663-4d9a-ba10-571f03eb6b02",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T20:41:42.571Z",
+      "relatedRequestId": "74846291-69cb-40b2-ba40-4d6dbc3b61f9"
+    },
+    {
+      "id": "d1831d95-a96c-4ec1-8ea6-db57ca679db5",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T20:37:37.352Z",
+      "relatedRequestId": "fd13df98-3c05-46a4-9541-ca470d015613"
+    },
+    {
+      "id": "50c245df-936e-4814-ae40-fc984985df0e",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T20:30:09.345Z",
+      "relatedRequestId": "0d6013e5-fc0b-45a4-9d4e-2caafb4b1c5b"
+    },
+    {
+      "id": "5869d1d2-53b2-409c-a09f-e52830631593",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "rollback",
+      "fromImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "toImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T16:28:58.559Z",
+      "relatedRequestId": "dfceeb9f-5bf3-4db8-9d19-6bb2ae0c07da"
+    },
+    {
+      "id": "b9b60f6e-fd1d-4d20-9e47-f7f93d3f8322",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "toImage": "10.202.17.201:8088/ai-platform/workflow-e2e-038333:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T16:26:35.287Z",
+      "relatedRequestId": "9e5117d7-7159-49ba-bfc2-e3fa85996fc0"
+    },
+    {
+      "id": "f85bc81c-93ea-4d69-a1ca-7e8045e694aa",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T16:23:58.555Z",
+      "relatedRequestId": "dfceeb9f-5bf3-4db8-9d19-6bb2ae0c07da"
+    },
+    {
+      "id": "9e7b2955-24b0-4fcf-a538-c5377594d1c0",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T16:12:45.538Z",
+      "relatedRequestId": "64622931-d4d1-44be-ac3d-3fdd8f29c292"
+    },
+    {
+      "id": "74c2b8a8-4448-4ce3-899a-a70657c0c569",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T16:04:00.879Z",
+      "relatedRequestId": "af882653-2f14-4aca-afff-5cc15f6fa082"
+    },
+    {
+      "id": "50c0a6de-1a6a-4817-8091-98fbf0a90392",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T15:55:26.436Z",
+      "relatedRequestId": "3fee86ca-221b-4e26-8e60-78aefa8c85c4"
+    },
+    {
+      "id": "d008ef52-a4d0-4f5d-abfd-780a8ebaad58",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T15:50:56.854Z",
+      "relatedRequestId": "bfc7ff33-938e-4ce4-95d2-eee20c66e27e"
+    },
+    {
+      "id": "f5d09bd9-c698-4879-b54c-80f468143742",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T15:43:21.105Z",
+      "relatedRequestId": "dff31992-4893-47c9-9b99-edef75205187"
+    },
+    {
+      "id": "e6e8fc6c-0813-442a-ae0a-b7ba066ab765",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "10.202.17.201:8088/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T15:39:28.717Z",
+      "relatedRequestId": "a1024d03-49ec-4665-9860-530fa1f85f34"
+    },
+    {
+      "id": "62ac1eab-4081-40ea-9b05-08b3679a1381",
+      "deploymentId": "8f6d5be6-4875-48e2-a733-30be73d39ccd",
+      "deploymentName": "realfinal-220029",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "10.202.17.201:8088/library/realfinal-220029:v1",
+      "reason": "创建部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T14:00:37.630Z"
+    },
+    {
+      "id": "a89a8766-9de7-4a27-bf01-2dff9eddc432",
+      "deploymentId": "8f6d5be6-4875-48e2-a733-30be73d39ccd",
+      "deploymentName": "realfinal-220029",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "10.202.17.201:8088/library/realfinal-220029:v1",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "2",
+        "name": "用户-2"
+      },
+      "createdAt": "Wed Mar 18 2026 22:00:37 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "9815c866-73be-49c7-b88c-99711dcce2ab",
+      "deploymentId": "7a2580f3-b238-4243-bcf7-c1e6d226e1c2",
+      "deploymentName": "realok-214317",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "127.0.0.1:8088/library/realok-214317:v1",
+      "reason": "创建部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T13:49:48.062Z"
+    },
+    {
+      "id": "695e8476-990f-49a5-b391-4e05779d8df2",
+      "deploymentId": "7a2580f3-b238-4243-bcf7-c1e6d226e1c2",
+      "deploymentName": "realok-214317",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "127.0.0.1:8088/library/realok-214317:v1",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "2",
+        "name": "用户-2"
+      },
+      "createdAt": "Wed Mar 18 2026 21:49:48 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "0840759d-8339-4381-9758-d0c2d77b88be",
+      "deploymentId": "f1b7cfda-ca2c-492d-abaf-f1f7fa9c0340",
+      "deploymentName": "realflow-214147",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "127.0.0.1:8088/library/realflow-214147:v1",
+      "reason": "创建部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T13:42:04.620Z"
+    },
+    {
+      "id": "79f643dc-d0c1-451b-95ca-e8935554f5a3",
+      "deploymentId": "f1b7cfda-ca2c-492d-abaf-f1f7fa9c0340",
+      "deploymentName": "realflow-214147",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "127.0.0.1:8088/library/realflow-214147:v1",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "2",
+        "name": "用户-2"
+      },
+      "createdAt": "Wed Mar 18 2026 21:42:04 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "c41058bf-7639-4473-8014-1120714387cd",
+      "deploymentId": "3d6f6c20-7411-4527-a6ee-718bf376e192",
+      "deploymentName": "closedloop-193434",
+      "namespace": "default",
+      "type": "restart",
+      "fromImage": "harbor.company.local/ai-platform/closedloop-193434:v1",
+      "toImage": "harbor.company.local/ai-platform/closedloop-193434:v1",
+      "reason": "重启部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T11:35:03.105Z"
+    },
+    {
+      "id": "c0e7f458-f2ad-4edc-be3f-cb8a17aeebdd",
+      "deploymentId": "3d6f6c20-7411-4527-a6ee-718bf376e192",
+      "deploymentName": "closedloop-193434",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/closedloop-193434:v1",
+      "reason": "创建部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T11:34:50.771Z"
+    },
+    {
+      "id": "ca41346c-0a54-40b9-bf49-1bff9f1e1750",
+      "deploymentId": "3d6f6c20-7411-4527-a6ee-718bf376e192",
+      "deploymentName": "closedloop-193434",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/closedloop-193434:v1",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "2",
+        "name": "用户-2"
+      },
+      "createdAt": "2026-03-18T11:34:50.771Z"
+    },
+    {
+      "id": "15e7e855-966f-4587-b296-541d9f4208d6",
+      "deploymentId": "420991ce-1b15-4219-abbb-7fdc58412812",
+      "deploymentName": "app-closed-loop-ing-191849",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/platform-upload-test:v0-1",
+      "reason": "创建部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T11:18:49.704Z"
+    },
+    {
+      "id": "3f8d58a6-e3d0-488d-a582-0e8a0027136d",
+      "deploymentId": "420991ce-1b15-4219-abbb-7fdc58412812",
+      "deploymentName": "app-closed-loop-ing-191849",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/platform-upload-test:v0-1",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "2",
+        "name": "用户-2"
+      },
+      "createdAt": "Wed Mar 18 2026 19:18:49 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "1ec22cb2-d47b-429c-bcfc-9d1932775c4a",
+      "deploymentId": "2f87b363-29bd-42bc-b618-ecb87cb0f9c6",
+      "deploymentName": "app-closed-loop-191838",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/platform-upload-test:v0-1",
+      "reason": "创建部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T11:18:38.954Z"
+    },
+    {
+      "id": "f770603c-9fbc-4664-a135-82410adb9905",
+      "deploymentId": "2f87b363-29bd-42bc-b618-ecb87cb0f9c6",
+      "deploymentName": "app-closed-loop-191838",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/platform-upload-test:v0-1",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "2",
+        "name": "用户-2"
+      },
+      "createdAt": "Wed Mar 18 2026 19:18:38 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "b2ae4ca6-aee3-4df8-a096-4101e7dd0321",
+      "deploymentId": "2a513132-a594-42af-a85d-efdf2894dcfc",
+      "deploymentName": "test-deployment-1773825082268",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.com/test/image:latest",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "1",
+        "name": "用户-1"
+      },
+      "createdAt": "Wed Mar 18 2026 17:11:22 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "c2db4d33-15ab-4cac-9df4-423cedae2eae",
+      "deploymentId": "3e682907-07de-400e-88ec-35b8ca20fb00",
+      "deploymentName": "test-deployment",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.com/test/image:latest",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "1",
+        "name": "用户-1"
+      },
+      "createdAt": "Wed Mar 18 2026 17:11:22 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "9579ea28-29a4-4e28-8659-8c2e9e591e74",
+      "deploymentId": "7c4c800f-7947-46d0-86c4-bd68e4453228",
+      "deploymentName": "office-ingress-auto-1773825082167",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.com/test/image:latest",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "1",
+        "name": "用户-1"
+      },
+      "createdAt": "Wed Mar 18 2026 17:11:22 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "29c064af-348f-468c-bdd2-a0f26003f953",
+      "deploymentId": "cec3f3ab-709f-493e-b510-2296b8ae6419",
+      "deploymentName": "closed-loop-deploy-576216",
+      "namespace": "default",
+      "type": "delete",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "删除部署",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T08:32:17.497Z"
+    },
+    {
+      "id": "33acd7af-bb2a-4749-a99b-3f58f4937f92",
+      "deploymentId": "44767139-9f64-4e46-a4c7-bfee0b8966ad",
+      "deploymentName": "closed-loop-deploy-050463",
+      "namespace": "default",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "发布后健康校验失败自动回滚: 发布超时，当前 image=harbor.company.local/data-science/data-pipeline:v1.5.2，就绪副本 0/0",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T08:32:17.462Z",
+      "relatedRequestId": "47361120-8f6e-455e-91c5-fb80d787357e"
+    },
+    {
+      "id": "d3d69824-bb43-4d21-8b8a-d8174bb59176",
+      "deploymentId": "cec3f3ab-709f-493e-b510-2296b8ae6419",
+      "deploymentName": "closed-loop-deploy-576216",
+      "namespace": "default",
+      "type": "stop",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "停止部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T08:30:31.921Z"
+    },
+    {
+      "id": "2bacb559-c7b7-440a-b522-53fc868afd51",
+      "deploymentId": "cec3f3ab-709f-493e-b510-2296b8ae6419",
+      "deploymentName": "closed-loop-deploy-576216",
+      "namespace": "default",
+      "type": "restart",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "重启部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T08:30:31.819Z"
+    },
+    {
+      "id": "2505d832-4670-402f-8a8f-b285f8498cee",
+      "deploymentId": "cec3f3ab-709f-493e-b510-2296b8ae6419",
+      "deploymentName": "closed-loop-deploy-576216",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "创建部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T08:30:31.618Z"
+    },
+    {
+      "id": "9c3e0ff7-18a6-42bc-be1b-5b60ef250f31",
+      "deploymentId": "cec3f3ab-709f-493e-b510-2296b8ae6419",
+      "deploymentName": "closed-loop-deploy-576216",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "2",
+        "name": "用户-2"
+      },
+      "createdAt": "Wed Mar 18 2026 16:30:31 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "8b75c703-8981-4cdd-bbb1-9b48d34d464d",
+      "deploymentId": "d12c2fec-9039-476f-a271-1f9512a9aa9d",
+      "deploymentName": "closed-loop-deploy-249248",
+      "namespace": "default",
+      "type": "delete",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "删除部署",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T08:26:50.593Z"
+    },
+    {
+      "id": "fea340ba-60b2-4b03-a8a0-e076a428931b",
+      "deploymentId": "44767139-9f64-4e46-a4c7-bfee0b8966ad",
+      "deploymentName": "closed-loop-deploy-050463",
+      "namespace": "default",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "发布后健康校验失败自动回滚: 发布超时，当前 image=harbor.company.local/data-science/data-pipeline:v1.5.2，就绪副本 0/0",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T08:26:50.548Z",
+      "relatedRequestId": "a07f90e2-4196-4364-9570-18629ecbd7b1"
+    },
+    {
+      "id": "7149b077-243d-4f6a-95de-c3d72598b6b7",
+      "deploymentId": "d12c2fec-9039-476f-a271-1f9512a9aa9d",
+      "deploymentName": "closed-loop-deploy-249248",
+      "namespace": "default",
+      "type": "stop",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "停止部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T08:25:04.984Z"
+    },
+    {
+      "id": "9a0ee99d-d53d-4cb1-a025-cb2430543bf0",
+      "deploymentId": "d12c2fec-9039-476f-a271-1f9512a9aa9d",
+      "deploymentName": "closed-loop-deploy-249248",
+      "namespace": "default",
+      "type": "restart",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "重启部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T08:25:04.881Z"
+    },
+    {
+      "id": "9f30d355-1bd1-4c82-a30c-326ba8303630",
+      "deploymentId": "d12c2fec-9039-476f-a271-1f9512a9aa9d",
+      "deploymentName": "closed-loop-deploy-249248",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "创建部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T08:25:04.683Z"
+    },
+    {
+      "id": "1368713a-2030-4257-a709-01930b52d764",
+      "deploymentId": "d12c2fec-9039-476f-a271-1f9512a9aa9d",
+      "deploymentName": "closed-loop-deploy-249248",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "2",
+        "name": "用户-2"
+      },
+      "createdAt": "Wed Mar 18 2026 16:25:04 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "416df74f-d5f5-4b07-a8ed-ca9bd422a613",
+      "deploymentId": "44767139-9f64-4e46-a4c7-bfee0b8966ad",
+      "deploymentName": "closed-loop-deploy-050463",
+      "namespace": "default",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "发布后健康校验失败自动回滚: 发布超时，当前 image=harbor.company.local/data-science/data-pipeline:v1.5.2，就绪副本 0/0",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T08:23:21.668Z",
+      "relatedRequestId": "37bb14e1-8330-425b-99fd-fae3c758354e"
+    },
+    {
+      "id": "ffb70c68-0fc5-47ab-9da3-ee4947ea0eca",
+      "deploymentId": "44767139-9f64-4e46-a4c7-bfee0b8966ad",
+      "deploymentName": "closed-loop-deploy-050463",
+      "namespace": "default",
+      "type": "stop",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "停止部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T08:21:36.102Z"
+    },
+    {
+      "id": "686c2921-78fb-473c-a744-022a9a3b3394",
+      "deploymentId": "44767139-9f64-4e46-a4c7-bfee0b8966ad",
+      "deploymentName": "closed-loop-deploy-050463",
+      "namespace": "default",
+      "type": "restart",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "重启部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T08:21:36.000Z"
+    },
+    {
+      "id": "883ea291-3ff1-42c6-b6d5-edb45ca3e872",
+      "deploymentId": "44767139-9f64-4e46-a4c7-bfee0b8966ad",
+      "deploymentName": "closed-loop-deploy-050463",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "创建部署",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-03-18T08:21:35.800Z"
+    },
+    {
+      "id": "98caa116-4c52-42b0-9b31-7994dbb2f565",
+      "deploymentId": "44767139-9f64-4e46-a4c7-bfee0b8966ad",
+      "deploymentName": "closed-loop-deploy-050463",
+      "namespace": "default",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "2",
+        "name": "用户-2"
+      },
+      "createdAt": "Wed Mar 18 2026 16:21:35 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "1e764d20-cbc8-49e7-8770-1413def651b6",
+      "deploymentId": "5d0f5e28-226d-4db0-b45b-414284380529",
+      "deploymentName": "teamwork-platform",
+      "namespace": "teamwork-system",
+      "type": "deploy",
+      "toImage": "teamwork/platform-local:dev2",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Wed Mar 18 2026 11:36:16 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "139b15ca-8338-4c96-93c9-081f46f15af4",
+      "deploymentId": "57d95358-19b1-4d14-a8f6-f46af9400be3",
+      "deploymentName": "local-path-provisioner",
+      "namespace": "local-path-storage",
+      "type": "deploy",
+      "toImage": "docker.io/kindest/local-path-provisioner:v20250214-acbabc1a",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Mon Mar 16 2026 20:10:46 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "2d721d3c-dab7-468b-be81-d15f5eede00d",
+      "deploymentId": "5e8892f3-354d-45fc-9fa1-5de5c337eb76",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "type": "deploy",
+      "toImage": "registry.k8s.io/coredns/coredns:v1.11.3",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Mon Mar 16 2026 20:10:45 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "e9d0ffe7-cef2-4007-9244-cf8e25ad4edc",
+      "deploymentId": "12c8661a-7317-4abc-b8e3-e5ce275e3556",
+      "deploymentName": "hp-ssh-validate-1773672156",
+      "namespace": "honeypot-ssh-smoke",
+      "type": "deploy",
+      "toImage": "smarthoneypot/ssh-linux-v1:dev",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Mon Mar 16 2026 22:42:36 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "45c9c048-5706-4754-afb4-8f460ddab82b",
+      "deploymentId": "190d32b2-60b8-4045-8774-5dc69d361598",
+      "deploymentName": "hp-ssh-validate-1773672092",
+      "namespace": "honeypot-ssh-smoke",
+      "type": "deploy",
+      "toImage": "smarthoneypot/ssh-linux-v1:dev",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Mon Mar 16 2026 22:41:32 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "4f28d3bb-a73a-4f5e-a262-3fd7a05400d2",
+      "deploymentId": "f147e622-bf21-4104-a007-a9963a460616",
+      "deploymentName": "hp-ssh-validate-1773672033",
+      "namespace": "honeypot-ssh-smoke",
+      "type": "deploy",
+      "toImage": "smarthoneypot/ssh-linux-v1:dev",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Mon Mar 16 2026 22:40:35 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "316de6f2-7119-4da8-82da-2b14adc16c7f",
+      "deploymentId": "6f94372c-3e28-403f-a14a-9b2f86e3eef0",
+      "deploymentName": "hp-ssh-validate-1773671872",
+      "namespace": "honeypot-ssh-smoke",
+      "type": "deploy",
+      "toImage": "smarthoneypot/ssh-linux-v1:dev",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Mon Mar 16 2026 22:37:52 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "b8e302b5-193a-4b2b-8765-1d9c373479e2",
+      "deploymentId": "9aa2625c-d148-49a0-ad1c-4cff5f419c25",
+      "deploymentName": "hp-ssh-validate-1773671805",
+      "namespace": "honeypot-ssh-smoke",
+      "type": "deploy",
+      "toImage": "smarthoneypot/ssh-linux-v1:dev",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Mon Mar 16 2026 22:36:45 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "631f2a9b-0c0d-47de-8e95-ea1c38e58dd9",
+      "deploymentId": "616ba454-a391-4ab7-b961-154f87d99c10",
+      "deploymentName": "hp-web-admin-validate-1773663945",
+      "namespace": "honeypot-smoke",
+      "type": "deploy",
+      "toImage": "smarthoneypot/web-admin-v1:dev",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Mon Mar 16 2026 20:25:45 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "c0393987-6090-487b-8efa-6aec1da2b797",
+      "deploymentId": "10f17830-af06-4f0c-bec1-ea7270ffadfd",
+      "deploymentName": "hp-web-admin-validate-1773663746",
+      "namespace": "honeypot-smoke",
+      "type": "deploy",
+      "toImage": "smarthoneypot/web-admin-v1:dev",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Mon Mar 16 2026 20:22:26 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "228ad9ae-a21b-46b2-87a2-1c5829807883",
+      "deploymentId": "b2c62549-f373-4ed9-8116-a64a29a26e0e",
+      "deploymentName": "hp-web-admin-validate-1773663172",
+      "namespace": "honeypot-smoke",
+      "type": "deploy",
+      "toImage": "smarthoneypot/web-admin-v1:dev",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Mon Mar 16 2026 20:12:52 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "c8f79cc2-1b06-42e3-97a5-b29b104e1ebb",
+      "deploymentId": "b4472989-e97b-4182-bea5-eb3310c3ccfa",
+      "deploymentName": "hp-web-admin-validate-1773663101",
+      "namespace": "honeypot-smoke",
+      "type": "deploy",
+      "toImage": "smarthoneypot/web-admin-v1:dev",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Mon Mar 16 2026 20:11:41 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "10522157-3bac-4ad3-88ee-e4de0698eb01",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/ai-platform/workflow-e2e-366122:v1.0.0",
+      "toImage": "harbor.company.local/ai-platform/workflow-e2e-015261:v1.0.0",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:17:53.633Z",
+      "relatedRequestId": "fc6646f2-5b26-4979-b45c-88b1b373e65d"
+    },
+    {
+      "id": "7f44e300-02d9-452b-9cc7-2f80e778863e",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/ai-platform/workflow-e2e-646922:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:14:59.391Z",
+      "relatedRequestId": "ba864d8d-7e92-4e91-ad54-c7f06333bbc8"
+    },
+    {
+      "id": "e2e45af2-0140-4766-8495-5ab6af2e1c7c",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/ai-platform/workflow-e2e-258155:v1.0.0",
+      "toImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:14:26.324Z",
+      "relatedRequestId": "14df9c27-180b-4fce-9434-2ff485320993"
+    },
+    {
+      "id": "94d6cb6e-3304-4cc3-825c-37e88f4aab9f",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "harbor.company.local/ai-platform/workflow-e2e-366122:v1.0.0",
+      "toImage": "harbor.company.local/ai-platform/workflow-e2e-573430:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:14:07.122Z",
+      "relatedRequestId": "04375b5c-7435-4b5d-bba2-81f9b8dd78f0"
+    },
+    {
+      "id": "7707c16c-71cd-4127-a684-afded7c9b476",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "harbor.company.local/ai-platform/workflow-e2e-015261:v1.0.0",
+      "toImage": "harbor.company.local/ai-platform/workflow-e2e-366122:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:12:53.631Z",
+      "relatedRequestId": "fc6646f2-5b26-4979-b45c-88b1b373e65d"
+    },
+    {
+      "id": "3b2ab39c-aa44-43e8-a85a-867c3d03b90b",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/ai-platform/workflow-e2e-050143:v1.0.0",
+      "toImage": "harbor.company.local/ai-platform/workflow-e2e-015261:v1.0.0",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:10:25.171Z",
+      "relatedRequestId": "108e7c5a-4e27-4b87-a14e-01697aab93c0"
+    },
+    {
+      "id": "2a797e7e-a80f-499d-9027-f3ed19de9b20",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/ai-platform/workflow-e2e-258155:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:09:26.326Z",
+      "relatedRequestId": "14df9c27-180b-4fce-9434-2ff485320993"
+    },
+    {
+      "id": "bd247242-7787-4562-bf48-6a5231e7b6ac",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/ai-platform/workflow-e2e-886754:v1.0.0",
+      "toImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:08:29.511Z",
+      "relatedRequestId": "cb4563f3-ae6a-4416-b734-1f900b8203c9"
+    },
+    {
+      "id": "ab409f2e-58e5-4392-a20b-40110c8cdd3b",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "harbor.company.local/ai-platform/workflow-e2e-183761:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:07:38.358Z",
+      "relatedRequestId": "74db3364-fef8-4b75-8277-39c75757030e"
+    },
+    {
+      "id": "4ddb9542-7ee6-4508-b5f3-36187bc05d6d",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:06:27.014Z",
+      "relatedRequestId": "ca6fa0e2-55c0-414c-8309-227a01d0b08a"
+    },
+    {
+      "id": "52065d17-4a8f-41b2-8d6c-8595c9f5685f",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "harbor.company.local/ai-platform/workflow-e2e-050143:v1.0.0",
+      "toImage": "harbor.company.local/ai-platform/workflow-e2e-124966:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:06:23.965Z",
+      "relatedRequestId": "7b1362e5-1657-4194-b8da-cc80b3291506"
+    },
+    {
+      "id": "e67e22dc-630d-4a8a-a755-083a240ed53e",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "harbor.company.local/ai-platform/workflow-e2e-015261:v1.0.0",
+      "toImage": "harbor.company.local/ai-platform/workflow-e2e-050143:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:05:25.168Z",
+      "relatedRequestId": "108e7c5a-4e27-4b87-a14e-01697aab93c0"
+    },
+    {
+      "id": "29400c6f-4ada-4b5e-a322-faaae48c0055",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "harbor.company.local/ai-platform/workflow-e2e-009283:v1.0.0",
+      "toImage": "harbor.company.local/ai-platform/workflow-e2e-015261:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:04:10.341Z",
+      "relatedRequestId": "31850b58-5249-422a-86c0-382a1ba93f94"
+    },
+    {
+      "id": "a9b715ae-cd20-4878-a031-ea68b14e0c9a",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "harbor.company.local/ai-platform/workflow-e2e-886754:v1.0.0",
+      "toImage": "harbor.company.local/ai-platform/workflow-e2e-009283:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:03:35.462Z",
+      "relatedRequestId": "1b714dc2-4584-4bd5-9533-6d9b99ecc6d2"
+    },
+    {
+      "id": "69244312-ffcd-40b1-baf1-daf2681e6255",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/ai-platform/workflow-e2e-886754:v1.0.0",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:03:29.509Z",
+      "relatedRequestId": "cb4563f3-ae6a-4416-b734-1f900b8203c9"
+    },
+    {
+      "id": "54b2e83c-48b0-4737-a50a-97c443ff9fe0",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-18T03:01:27.011Z",
+      "relatedRequestId": "ca6fa0e2-55c0-414c-8309-227a01d0b08a"
+    },
+    {
+      "id": "b79185e8-de00-4b30-8bcf-0c61d030cc34",
+      "deploymentId": "2",
+      "deploymentName": "data-pipeline-worker",
+      "namespace": "data-science",
+      "type": "restart",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "重启部署",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:40:01.123Z"
+    },
+    {
+      "id": "727ab6ef-42b1-46e0-9abc-32d3ada9001f",
+      "deploymentId": "2",
+      "deploymentName": "data-pipeline-worker",
+      "namespace": "data-science",
+      "type": "restart",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "重启部署",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:39:57.941Z"
+    },
+    {
+      "id": "8be0c304-2f7a-4e49-82b5-e7609eb2cef1",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "restart",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "重启部署",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:39:54.957Z"
+    },
+    {
+      "id": "a98de622-34eb-47bd-9ccd-2079d4f496ab",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "restart",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "重启部署",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:39:53.708Z"
+    },
+    {
+      "id": "0382e55d-26dc-4684-8bdd-a549fee5d90d",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "restart",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "重启部署",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:39:52.541Z"
+    },
+    {
+      "id": "26ccd714-37c6-4130-a87d-60d2be1ac69b",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "stop",
+      "fromImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "停止部署",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:39:51.674Z"
+    },
+    {
+      "id": "c1789625-9caf-474c-b6c9-5a52421ef5f5",
+      "deploymentId": "4",
+      "deploymentName": "ml-training-job",
+      "namespace": "training",
+      "type": "stop",
+      "fromImage": "harbor.company.local/ai-platform/ml-training:latest",
+      "toImage": "harbor.company.local/ai-platform/ml-training:latest",
+      "reason": "停止部署",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:39:45.482Z"
+    },
+    {
+      "id": "1b5f9aa7-4748-45a5-a42d-118dc75d10dd",
+      "deploymentId": "4",
+      "deploymentName": "ml-training-job",
+      "namespace": "training",
+      "type": "restart",
+      "fromImage": "harbor.company.local/ai-platform/ml-training:latest",
+      "toImage": "harbor.company.local/ai-platform/ml-training:latest",
+      "reason": "重启部署",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:39:31.658Z"
+    },
+    {
+      "id": "36bab795-7f6e-44c1-bf37-d42479cef288",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "type": "stop",
+      "fromImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "toImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "reason": "停止部署",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:39:00.298Z"
+    },
+    {
+      "id": "fea41509-47da-4d47-99db-e20c74caa923",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "toImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "回滚到 harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:36:38.495Z"
+    },
+    {
+      "id": "a1ee7ccf-0ca6-40b0-93d2-7c4cd79da88b",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "reason": "回滚到 harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:36:38.137Z"
+    },
+    {
+      "id": "6d558f60-4a17-4058-ba05-b8dc420757fc",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "toImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "回滚到 harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:36:37.662Z"
+    },
+    {
+      "id": "ba464465-8a07-4008-85d8-275f42d2e1ef",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "reason": "回滚到 harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:36:36.946Z"
+    },
+    {
+      "id": "17283f80-f652-4485-993c-4ca51f66af7c",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "toImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "回滚到 harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:36:35.887Z"
+    },
+    {
+      "id": "eb0f878d-6e30-4a5d-8c7c-33a69d90180e",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "reason": "回滚到 harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:36:35.196Z"
+    },
+    {
+      "id": "592a8699-0055-492b-9cf9-55741e999fc5",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "toImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "回滚到 harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:36:34.404Z"
+    },
+    {
+      "id": "530900fd-d560-4811-b959-2868e046a7c0",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "reason": "回滚到 harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:36:33.553Z"
+    },
+    {
+      "id": "a649168b-1c86-4d7f-bb77-3a6d90f784a3",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "toImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "回滚到 harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:36:32.579Z"
+    },
+    {
+      "id": "5903625d-66b1-4681-8766-933e6c6d9526",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "type": "rollback",
+      "fromImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "toImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "reason": "回滚到 harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:36:31.137Z"
+    },
+    {
+      "id": "ea5ea1d1-06a0-4092-a6bf-e59fdd461a5d",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "type": "deploy",
+      "fromImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "toImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "升级镜像版本",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-03-17T22:36:24.155Z",
+      "relatedRequestId": "2168d1ce-d277-4681-b302-921b52095fd1"
+    },
+    {
+      "id": "61e9b10d-3bdd-4306-8818-b191b67591d6",
+      "deploymentId": "5",
+      "deploymentName": "inference-api-staging",
+      "namespace": "staging",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/inference-api:v3.0.0",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "2",
+        "name": "用户-2"
+      },
+      "createdAt": "2026-03-17T21:50:31.677Z"
+    },
+    {
+      "id": "1d1862bb-e71e-44be-bb6b-4054bb16d16d",
+      "deploymentId": "4",
+      "deploymentName": "ml-training-job",
+      "namespace": "training",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/ml-training:latest",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "1",
+        "name": "用户-1"
+      },
+      "createdAt": "2024-12-15T08:00:00Z"
+    },
+    {
+      "id": "d61ddf8a-3409-48d6-8afc-8fef09fda73a",
+      "deploymentId": "3",
+      "deploymentName": "jupyter-hub",
+      "namespace": "ai-platform",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/jupyter-gpu:cuda12.1",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "3",
+        "name": "用户-3"
+      },
+      "createdAt": "2024-12-08T10:00:00Z"
+    },
+    {
+      "id": "42143a62-c015-438e-8294-40e0aedc3eab",
+      "deploymentId": "2",
+      "deploymentName": "data-pipeline-worker",
+      "namespace": "data-science",
+      "type": "deploy",
+      "toImage": "harbor.company.local/data-science/data-pipeline:v1.5.2",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "2",
+        "name": "用户-2"
+      },
+      "createdAt": "2024-12-12T14:30:00Z"
+    },
+    {
+      "id": "80df55bb-d5e7-40b2-a9bc-d3a72975c53d",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "type": "deploy",
+      "toImage": "harbor.company.local/ai-platform/ai-model-server:v2.1.0",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "1",
+        "name": "用户-1"
+      },
+      "createdAt": "2024-12-10T09:00:00Z"
+    }
+  ],
+  "auditExportTasks": [],
+  "auditExportArtifacts": {},
+  "releaseObservations": {
+    "1": {
+      "id": "512e7cbb-56fb-4de7-8d87-39a14a22e5ef",
+      "deploymentId": "1",
+      "deploymentName": "ai-model-prod",
+      "namespace": "production",
+      "releaseRequestId": "921a28c6-fb02-4a28-a073-0f8c639eb764",
+      "currentImage": "10.202.17.201:8088/data-science/data-pipeline:v1.5.2",
+      "targetImage": "10.202.17.201:8088/ai-platform/workflow-e2e-899563:v1.0.0",
+      "status": "in_progress",
+      "summary": "发布后观测中，窗口 5 分钟",
+      "startedAt": "2026-03-18T21:40:22.738Z",
+      "windowMinutes": 5,
+      "checks": [
+        {
+          "id": "observation-window",
+          "name": "发布后观测窗口",
+          "status": "warning",
+          "detail": "观测窗口进行中，等待自动判稳"
+        }
+      ]
+    }
+  }
+}

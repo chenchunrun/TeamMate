@@ -1,0 +1,44 @@
+{
+  "generatedAt": "2026-03-18T04:32:41.455Z",
+  "strict": true,
+  "target": {
+    "host": "harbor.company.local",
+    "port": 443
+  },
+  "summary": {
+    "failed": 2,
+    "total": 6
+  },
+  "checks": [
+    {
+      "name": "主机 DNS",
+      "ok": true,
+      "detail": "harbor.company.local -> 10.10.0.10"
+    },
+    {
+      "name": "主机 TCP",
+      "ok": false,
+      "detail": "timeout harbor.company.local:443"
+    },
+    {
+      "name": "K8s 节点容器发现",
+      "ok": true,
+      "detail": "smarthoneypot-control-plane"
+    },
+    {
+      "name": "节点 DNS",
+      "ok": true,
+      "detail": "10.10.0.10      harbor.company.local\n10.10.0.10      harbor.company.local"
+    },
+    {
+      "name": "节点 TCP",
+      "ok": true,
+      "detail": "节点缺少 nc，跳过该项（不计失败）"
+    },
+    {
+      "name": "主机 HTTPS",
+      "ok": false,
+      "detail": "% Total    % Received % Xferd  Average Speed   Time    Time     Time  Current\n                                 Dload  Upload   Total   Spent    Left  Speed\n\r  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0\r  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0\r  0     0    0     0    0     0      0      0 --:--:--  0:00:01 --:--:--     0\r  0     0    0     0    0     0      0      0 --:--:--  0:00:02 --:--:--     0\r  0     0    0     0    0     0      0      0 --:--:--  0:00:03 --:--:--     0\ncurl: (28) Resolving timed out after 3001 milliseconds"
+    }
+  ]
+}

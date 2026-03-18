@@ -1,0 +1,185 @@
+{
+  "version": 1,
+  "requests": [
+    {
+      "id": "e2f66233-eaa5-4cd3-94c0-dc3b90374cd4",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-022469",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:40:22.724Z",
+      "status": "executed",
+      "taskId": "dbaad1ed-6fe0-464e-aa7c-0aebb3d987e0",
+      "reviewComment": "轻审批模式自动执行",
+      "reviewedAt": "2026-03-18T21:40:22.724Z",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      }
+    },
+    {
+      "id": "0e15d910-4489-4f2a-b4a4-da5f75a58792",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-899563",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:38:19.781Z",
+      "status": "executed",
+      "taskId": "1b490161-459d-4359-bd0a-72b78b71afa0",
+      "reviewComment": "轻审批模式自动执行",
+      "reviewedAt": "2026-03-18T21:38:19.782Z",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      }
+    },
+    {
+      "id": "1f777dbd-c26e-4ffb-93e8-3a22408ed099",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-748716",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:35:48.997Z",
+      "status": "executed",
+      "taskId": "96460b22-39a4-4438-b98c-a948e489965f",
+      "reviewComment": "轻审批模式自动执行",
+      "reviewedAt": "2026-03-18T21:35:48.998Z",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      }
+    },
+    {
+      "id": "0a0ec429-7c15-4507-8960-c12c34822502",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-499050",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:31:39.255Z",
+      "status": "executed",
+      "taskId": "c9c73fd9-e716-41d1-9611-96ee26457ff9",
+      "reviewComment": "轻审批模式自动执行",
+      "reviewedAt": "2026-03-18T21:31:39.256Z",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      }
+    },
+    {
+      "id": "5c8b3b18-9f70-4875-a6b5-10e457fbfd6b",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-352859",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:29:13.058Z",
+      "status": "executed",
+      "taskId": "ed057a3c-61a4-489a-b11b-816164b0e2fc",
+      "reviewComment": "轻审批模式自动执行",
+      "reviewedAt": "2026-03-18T21:29:13.058Z",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      }
+    },
+    {
+      "id": "118b5c22-5bde-486c-8d58-d6b8e7102c53",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-145856",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:25:46.056Z",
+      "status": "executed",
+      "taskId": "1ba4281d-4fa6-4cf2-a66a-84026a7a2fde",
+      "reviewComment": "轻审批模式自动执行",
+      "reviewedAt": "2026-03-18T21:25:46.056Z",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      }
+    },
+    {
+      "id": "b394002d-c681-4c47-bb8f-855619600529",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-977819",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:22:58.024Z",
+      "status": "executed",
+      "taskId": "c66eba80-3f67-4b21-9e0c-03dca4b41836",
+      "reviewComment": "轻审批模式自动执行",
+      "reviewedAt": "2026-03-18T21:22:58.025Z",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      }
+    },
+    {
+      "id": "3652efe1-9b0d-4e0f-b13d-8f089a6e2a89",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-665528",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:17:45.738Z",
+      "status": "executed",
+      "taskId": "862f4955-6058-40f4-9996-63004196092c",
+      "reviewComment": "轻审批模式自动执行",
+      "reviewedAt": "2026-03-18T21:17:45.739Z",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      }
+    },
+    {
+      "id": "6b9b70d9-a966-4bb5-aea0-90f93ee773b0",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-301471",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-03-18T21:11:41.743Z",
+      "status": "executed",
+      "taskId": "2fee1002-a502-4d19-b550-0bbc1f2b48fb",
+      "reviewComment": "轻审批模式自动执行",
+      "reviewedAt": "2026-03-18T21:11:41.744Z",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      }
+    }
+  ]
+}

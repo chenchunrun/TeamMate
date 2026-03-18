@@ -1,0 +1,121 @@
+{
+  "name": "团队级 AI 编码与发布平台",
+  "mode": "air-gapped",
+  "region": "办公区内网",
+  "description": "面向小团队的可视化 AI 应用开发、镜像发布、K8s 部署与运维平台。",
+  "topology": {
+    "controlPlane": {
+      "id": "master-1",
+      "name": "master-1",
+      "role": "master",
+      "ipAddress": "10.10.0.10",
+      "responsibilities": [
+        "K8s 控制面",
+        "Harbor 镜像库",
+        "平台 Web/API"
+      ],
+      "status": "healthy"
+    },
+    "workerNodes": [
+      {
+        "id": "worker-1",
+        "name": "worker-1",
+        "role": "worker",
+        "ipAddress": "10.10.0.21",
+        "responsibilities": [
+          "应用部署",
+          "推理服务"
+        ],
+        "status": "healthy"
+      },
+      {
+        "id": "worker-2",
+        "name": "worker-2",
+        "role": "worker",
+        "ipAddress": "10.10.0.22",
+        "responsibilities": [
+          "应用部署",
+          "训练任务"
+        ],
+        "status": "healthy"
+      },
+      {
+        "id": "worker-3",
+        "name": "worker-3",
+        "role": "worker",
+        "ipAddress": "10.10.0.23",
+        "responsibilities": [
+          "应用部署",
+          "监控负载"
+        ],
+        "status": "healthy"
+      }
+    ],
+    "officeIngress": {
+      "domain": "ai-platform.office.local",
+      "protocol": "https",
+      "exposure": "office-network",
+      "description": "通过办公网 Ingress 暴露平台与已发布应用，不对公网开放。"
+    }
+  },
+  "registry": {
+    "type": "harbor",
+    "endpoint": "10.202.17.201:8088",
+    "projectStrategy": "按团队项目隔离镜像仓库，并映射平台内权限范围。",
+    "trustMode": "http-insecure",
+    "retentionPolicy": "保留最近 20 个版本，基础镜像进入公共 library 项目。"
+  },
+  "networkPolicy": {
+    "workspaceClosure": true,
+    "outboundInternetAccess": "disabled",
+    "externalDataExchange": "blocked",
+    "officeAccess": "仅办公网可访问平台入口与业务 Ingress，工作区内部流量闭环。",
+    "notes": [
+      "平台自身不主动向外部系统发送数据。",
+      "应用默认仅访问集群内部服务与 Harbor。",
+      "外部依赖接入需经过人工审批并做白名单登记。"
+    ]
+  },
+  "deploymentPolicy": {
+    "namespaceStrategy": "按团队或环境划分命名空间，如 production、staging、training。",
+    "ingressStrategy": "启用 Ingress 时自动生成办公网可访问域名并绑定服务端口。",
+    "defaultReplicaRange": [
+      1,
+      5
+    ],
+    "defaultServiceType": "ClusterIP",
+    "deliveryFlow": [
+      "开发环境绑定",
+      "镜像推送 Harbor",
+      "选择镜像部署",
+      "自动生成 K8s 配置",
+      "监控与运维"
+    ]
+  },
+  "supportedTools": [
+    {
+      "name": "VS Code",
+      "category": "editor",
+      "status": "ready",
+      "integration": "提供 Docker/Harbor 配置指引，可绑定镜像推送流程。"
+    },
+    {
+      "name": "PyCharm",
+      "category": "editor",
+      "status": "ready",
+      "integration": "提供远程解释器与 Docker 镜像发布配置。"
+    },
+    {
+      "name": "JupyterLab",
+      "category": "notebook",
+      "status": "guide-only",
+      "integration": "提供 Notebook 服务容器化和发布说明。"
+    },
+    {
+      "name": "Docker Desktop",
+      "category": "container",
+      "status": "ready",
+      "integration": "自动下发 Harbor 信任与 insecure registry 配置说明。"
+    }
+  ]
+}

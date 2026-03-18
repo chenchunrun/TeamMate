@@ -1,5 +1,17 @@
 import { useStore } from '@/hooks/useStore';
+import { api } from '@/lib/api';
+import { canManagePlatform, WRITE_PERMISSION_HINT } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
+import type {
+  ActivityLog,
+  AuditDigestVerificationRecord,
+  DeploymentAnomalyReport,
+  DeploymentReleaseObservationReport,
+  OpsAuditRecord,
+  PlatformPreflightRemediationTicket,
+  PlatformPreflightTicketSlaReport,
+  ReleaseRollbackAlert,
+} from '@/types';
 import {
   Activity,
   Cpu,
@@ -15,6 +27,9 @@ import {
   RotateCcw,
   Square,
   Play,
+  Laptop,
+  ArrowRight,
+  ClipboardCheck,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -92,9 +107,22 @@ interface PodStatus {
   memory: { current: number; total: number; unit: string };
 }
 
-function PodStatusRow({ pod }: { pod: PodStatus }) {
-  const [showLogs, setShowLogs] = useState(false);
-
+function PodStatusRow({
+  pod,
+  canOperate,
+  onToggleLogs,
+  logState,
+}: {
+  pod: PodStatus;
+  canOperate: boolean;
+  onToggleLogs: (podName: string) => void;
+  logState?: {
+    open: boolean;
+    loading: boolean;
+    content?: string;
+    error?: string;
+  };
+}) {
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'Running':
@@ -147,22 +175,23 @@ function PodStatusRow({ pod }: { pod: PodStatus }) {
             size="sm"
             variant="ghost"
             className="text-[#ff6a3d] hover:text-[#ff6a3d] hover:bg-[#ff6a3d]/10"
-            onClick={() => setShowLogs(!showLogs)}
+            onClick={() => onToggleLogs(pod.name)}
+            disabled={!canOperate}
           >
             <Terminal className="w-4 h-4 mr-1" />
             日志
           </Button>
         </div>
       </div>
-      {showLogs && (
+      {logState?.open && (
         <div className="mt-2 p-4 rounded-lg bg-[#0d0e12] font-mono text-sm text-[#d5d5d5] overflow-x-auto">
-          <p>[2024-12-18 10:30:15] INFO: Server started on port 8080</p>
-          <p>[2024-12-18 10:30:16] INFO: Connected to database</p>
-          <p>[2024-12-18 10:30:17] INFO: Loading model weights...</p>
-          <p>[2024-12-18 10:30:20] INFO: Model loaded successfully</p>
-          <p>[2024-12-18 10:30:21] INFO: Ready to serve requests</p>
-          <p className="text-yellow-500">[2024-12-18 10:35:42] WARN: High memory usage detected: 78%</p>
-          <p>[2024-12-18 10:36:00] INFO: Garbage collection completed</p>
+          {logState.loading ? (
+            <p>正在加载日志...</p>
+          ) : logState.error ? (
+            <p className="text-red-300">{logState.error}</p>
+          ) : (
+            <pre className="whitespace-pre-wrap break-all">{logState.content || '暂无日志内容'}</pre>
+          )}
         </div>
       )}
     </>
@@ -170,9 +199,55 @@ function PodStatusRow({ pod }: { pod: PodStatus }) {
 }
 
 export function MonitorModule() {
-  const { deployments, appMetrics, restartDeployment, stopDeployment } = useStore();
+  const {
+    deployments,
+    currentUser,
+    appMetrics,
+    setAppMetrics,
+    setDeployments,
+    notifications,
+    setActiveModule,
+    monitorContext,
+    setMonitorContext,
+  } = useStore();
   const sectionRef = useRef<HTMLDivElement>(null);
   const [selectedDeployment, setSelectedDeployment] = useState(deployments[0]?.id || '');
+  const [error, setError] = useState<string | null>(null);
+  const [contextActivities, setContextActivities] = useState<ActivityLog[]>([]);
+  const [contextActivitiesLoading, setContextActivitiesLoading] = useState(false);
+  const [releaseObservation, setReleaseObservation] = useState<DeploymentReleaseObservationReport | null>(null);
+  const [releaseObservationLoading, setReleaseObservationLoading] = useState(false);
+  const [anomalyReport, setAnomalyReport] = useState<DeploymentAnomalyReport | null>(null);
+  const [anomalyLoading, setAnomalyLoading] = useState(false);
+  const [anomalyActionLoading, setAnomalyActionLoading] = useState<string | null>(null);
+  const [releaseRollbackAlerts, setReleaseRollbackAlerts] = useState<ReleaseRollbackAlert[]>([]);
+  const [releaseRollbackAlertsLoading, setReleaseRollbackAlertsLoading] = useState(false);
+  const [opsAudits, setOpsAudits] = useState<OpsAuditRecord[]>([]);
+  const [opsAuditsLoading, setOpsAuditsLoading] = useState(false);
+  const [opsAuditActionFilter, setOpsAuditActionFilter] = useState<'all' | 'restart' | 'stop' | 'rollback'>('all');
+  const [opsAuditOperatorFilter, setOpsAuditOperatorFilter] = useState('');
+  const [opsAuditExporting, setOpsAuditExporting] = useState(false);
+  const [auditDigestVerifications, setAuditDigestVerifications] = useState<AuditDigestVerificationRecord[]>([]);
+  const [auditDigestLoading, setAuditDigestLoading] = useState(false);
+  const [auditDigestResultFilter, setAuditDigestResultFilter] = useState<'all' | 'passed' | 'failed' | 'error' | 'missing_digest'>('all');
+  const [auditDigestTaskIdFilter, setAuditDigestTaskIdFilter] = useState('');
+  const [auditDigestOperatorFilter, setAuditDigestOperatorFilter] = useState('');
+  const [auditDigestExporting, setAuditDigestExporting] = useState(false);
+  const [preflightTickets, setPreflightTickets] = useState<PlatformPreflightRemediationTicket[]>([]);
+  const [loadingPreflightTickets, setLoadingPreflightTickets] = useState(false);
+  const [updatingTicketId, setUpdatingTicketId] = useState<string | null>(null);
+  const [ticketStatusFilter, setTicketStatusFilter] = useState<'all' | 'open' | 'in_progress' | 'done'>('all');
+  const [ticketCommentInputs, setTicketCommentInputs] = useState<Record<string, string>>({});
+  const [commentingTicketId, setCommentingTicketId] = useState<string | null>(null);
+  const [ticketSla, setTicketSla] = useState<PlatformPreflightTicketSlaReport | null>(null);
+  const [expandedTicketIds, setExpandedTicketIds] = useState<Record<string, boolean>>({});
+  const [podLogs, setPodLogs] = useState<Record<string, {
+    open: boolean;
+    loading: boolean;
+    content?: string;
+    error?: string;
+  }>>({});
+  const canOperate = canManagePlatform(currentUser);
 
   useEffect(() => {
     if (sectionRef.current) {
@@ -190,26 +265,518 @@ export function MonitorModule() {
     }
   }, []);
 
-  const currentMetrics = appMetrics.find((m) => m.deploymentId === selectedDeployment);
-  const currentDeployment = deployments.find((d) => d.id === selectedDeployment);
-
-  // Generate mock chart data
-  const generateChartData = (points: number, baseValue: number, variance: number) => {
-    const data = [];
-    const now = new Date();
-    for (let i = points; i >= 0; i--) {
-      const time = new Date(now.getTime() - i * 5 * 60 * 1000);
-      data.push({
-        time: time.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-        value: baseValue + Math.random() * variance - variance / 2,
-      });
+  useEffect(() => {
+    if (!selectedDeployment) {
+      return;
     }
-    return data;
+
+    let mounted = true;
+    api.getMetrics(selectedDeployment)
+      .then((metric) => {
+        if (!mounted) return;
+        const remaining = useStore.getState().appMetrics.filter((item) => item.deploymentId !== selectedDeployment);
+        setAppMetrics([...remaining, metric]);
+        setError(null);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        setError(err instanceof Error ? err.message : '加载监控数据失败');
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [selectedDeployment, setAppMetrics]);
+
+  useEffect(() => {
+    if (!selectedDeployment) {
+      setReleaseObservation(null);
+      setAnomalyReport(null);
+      return;
+    }
+    let mounted = true;
+    setReleaseObservationLoading(true);
+    api.getDeploymentReleaseObservation(selectedDeployment)
+      .then((report) => {
+        if (!mounted) return;
+        setReleaseObservation(report);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        const message = err instanceof Error ? err.message : '';
+        if (message.toLowerCase().includes('not found')) {
+          setReleaseObservation(null);
+        } else {
+          setError(message || '加载发布后观测失败');
+        }
+      })
+      .finally(() => {
+        if (!mounted) return;
+        setReleaseObservationLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [selectedDeployment]);
+
+  useEffect(() => {
+    if (!selectedDeployment) {
+      setAnomalyReport(null);
+      return;
+    }
+    let mounted = true;
+    setAnomalyLoading(true);
+    api.getDeploymentAnomalyReport(selectedDeployment)
+      .then((report) => {
+        if (!mounted) return;
+        setAnomalyReport(report);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        const message = err instanceof Error ? err.message : '';
+        if (message.toLowerCase().includes('not found')) {
+          setAnomalyReport(null);
+        } else {
+          setError(message || '加载异常评估失败');
+        }
+      })
+      .finally(() => {
+        if (!mounted) return;
+        setAnomalyLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [selectedDeployment]);
+
+  useEffect(() => {
+    let mounted = true;
+    setReleaseRollbackAlertsLoading(true);
+    api.getReleaseRollbackAlerts(8)
+      .then((alerts) => {
+        if (!mounted) return;
+        setReleaseRollbackAlerts(alerts);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        setError(err instanceof Error ? err.message : '加载发布异常聚合失败');
+      })
+      .finally(() => {
+        if (!mounted) return;
+        setReleaseRollbackAlertsLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [selectedDeployment]);
+
+  useEffect(() => {
+    void loadPreflightTickets();
+  }, [ticketStatusFilter]);
+
+  useEffect(() => {
+    if (!selectedDeployment) {
+      setOpsAudits([]);
+      return;
+    }
+    let mounted = true;
+    setOpsAuditsLoading(true);
+    api.getOpsAudits({
+      deploymentId: selectedDeployment,
+      actionType: opsAuditActionFilter,
+      operator: opsAuditOperatorFilter || undefined,
+      page: 1,
+      limit: 8,
+    }).then((payload) => {
+      if (!mounted) return;
+      setOpsAudits(payload.items);
+    }).catch((err) => {
+      if (!mounted) return;
+      setError(err instanceof Error ? err.message : '加载联动审计失败');
+    }).finally(() => {
+      if (!mounted) return;
+      setOpsAuditsLoading(false);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [selectedDeployment, opsAuditActionFilter, opsAuditOperatorFilter]);
+
+  useEffect(() => {
+    if (!selectedDeployment) {
+      setAuditDigestVerifications([]);
+      return;
+    }
+    let mounted = true;
+    setAuditDigestLoading(true);
+    api.getAuditDigestVerifications({
+      deploymentId: selectedDeployment,
+      result: auditDigestResultFilter,
+      taskId: auditDigestTaskIdFilter || undefined,
+      operator: auditDigestOperatorFilter || undefined,
+      page: 1,
+      limit: 8,
+    }).then((payload) => {
+      if (!mounted) return;
+      setAuditDigestVerifications(payload.items);
+    }).catch((err) => {
+      if (!mounted) return;
+      setError(err instanceof Error ? err.message : '加载摘要校验审计失败');
+    }).finally(() => {
+      if (!mounted) return;
+      setAuditDigestLoading(false);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [selectedDeployment, auditDigestResultFilter, auditDigestTaskIdFilter, auditDigestOperatorFilter]);
+
+  useEffect(() => {
+    setPodLogs({});
+  }, [selectedDeployment]);
+
+  useEffect(() => {
+    if (!monitorContext) {
+      setContextActivities([]);
+      return;
+    }
+    const matched = deployments.find(
+      (deployment) =>
+        deployment.name === monitorContext.appName &&
+        deployment.namespace === monitorContext.namespace
+    );
+    if (matched) {
+      setSelectedDeployment(matched.id);
+    }
+  }, [monitorContext, deployments]);
+
+  useEffect(() => {
+    if (!monitorContext) {
+      return;
+    }
+    let mounted = true;
+    setContextActivitiesLoading(true);
+    api.getActivities({
+      limit: 10,
+      resource: 'platform-ingress',
+      resourceId: `${monitorContext.namespace}/${monitorContext.appName}`,
+    }).then((logs) => {
+      if (!mounted) return;
+      setContextActivities(logs);
+    }).catch(() => {
+      if (!mounted) return;
+      setContextActivities([]);
+    }).finally(() => {
+      if (!mounted) return;
+      setContextActivitiesLoading(false);
+    });
+
+    return () => {
+      mounted = false;
+    };
+  }, [monitorContext]);
+
+  const handleRefresh = async () => {
+    if (!selectedDeployment) return;
+    try {
+      const [metric, observation, anomaly] = await Promise.all([
+        api.getMetrics(selectedDeployment),
+        api.getDeploymentReleaseObservation(selectedDeployment).catch(() => null),
+        api.getDeploymentAnomalyReport(selectedDeployment).catch(() => null),
+      ]);
+      const remaining = useStore.getState().appMetrics.filter((item) => item.deploymentId !== selectedDeployment);
+      setAppMetrics([...remaining, metric]);
+      setReleaseObservation(observation);
+      setAnomalyReport(anomaly);
+      const alerts = await api.getReleaseRollbackAlerts(8);
+      setReleaseRollbackAlerts(alerts);
+      const audits = await api.getOpsAudits({
+        deploymentId: selectedDeployment,
+        actionType: opsAuditActionFilter,
+        operator: opsAuditOperatorFilter || undefined,
+        page: 1,
+        limit: 8,
+      });
+      setOpsAudits(audits.items);
+      const digestAudits = await api.getAuditDigestVerifications({
+        deploymentId: selectedDeployment,
+        result: auditDigestResultFilter,
+        taskId: auditDigestTaskIdFilter || undefined,
+        operator: auditDigestOperatorFilter || undefined,
+        page: 1,
+        limit: 8,
+      });
+      setAuditDigestVerifications(digestAudits.items);
+      await loadPreflightTickets();
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '刷新监控数据失败');
+    }
   };
 
-  const cpuData = generateChartData(24, 45, 20);
-  const memoryData = generateChartData(24, 60, 15);
-  const networkData = generateChartData(24, 30, 25);
+  const loadPreflightTickets = async () => {
+    try {
+      setLoadingPreflightTickets(true);
+      const [tickets, sla] = await Promise.all([
+        api.getPlatformPreflightTickets({
+          limit: 20,
+          status: ticketStatusFilter,
+        }),
+        api.getPlatformPreflightTicketSla(),
+      ]);
+      setPreflightTickets(tickets);
+      setTicketSla(sla);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '加载整改工单失败');
+    } finally {
+      setLoadingPreflightTickets(false);
+    }
+  };
+
+  const updateTicketStatus = async (ticketId: string, status: 'open' | 'in_progress' | 'done') => {
+    if (!canOperate) {
+      setError(WRITE_PERMISSION_HINT);
+      return;
+    }
+    setUpdatingTicketId(ticketId);
+    try {
+      await api.updatePlatformPreflightTicketStatus(ticketId, status);
+      await loadPreflightTickets();
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '工单状态更新失败');
+    } finally {
+      setUpdatingTicketId(null);
+    }
+  };
+
+  const addTicketComment = async (ticketId: string) => {
+    if (!canOperate) {
+      setError(WRITE_PERMISSION_HINT);
+      return;
+    }
+    const comment = (ticketCommentInputs[ticketId] || '').trim();
+    if (!comment) return;
+    setCommentingTicketId(ticketId);
+    try {
+      await api.addPlatformPreflightTicketComment(ticketId, comment);
+      setTicketCommentInputs((current) => ({
+        ...current,
+        [ticketId]: '',
+      }));
+      await loadPreflightTickets();
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '工单评论失败');
+    } finally {
+      setCommentingTicketId(null);
+    }
+  };
+
+  const toggleTicketExpanded = (ticketId: string) => {
+    setExpandedTicketIds((current) => ({
+      ...current,
+      [ticketId]: !current[ticketId],
+    }));
+  };
+
+  const handleStop = async (id: string) => {
+    if (!canOperate) {
+      setError(WRITE_PERMISSION_HINT);
+      return;
+    }
+    try {
+      const updated = await api.stopDeployment(id);
+      setDeployments(deployments.map((item) => (item.id === id ? updated : item)));
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '停止部署失败');
+    }
+  };
+
+  const handleRestart = async (id: string) => {
+    if (!canOperate) {
+      setError(WRITE_PERMISSION_HINT);
+      return;
+    }
+    try {
+      const updated = await api.restartDeployment(id);
+      setDeployments(deployments.map((item) => (item.id === id ? updated : item)));
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '重启部署失败');
+    }
+  };
+
+  const handleAnomalySuggestedAction = async (action: 'restart' | 'stop' | 'rollback') => {
+    if (!selectedDeployment) return;
+    if (!canOperate) {
+      setError(WRITE_PERMISSION_HINT);
+      return;
+    }
+    try {
+      setAnomalyActionLoading(action);
+      if (action === 'restart') {
+        await handleRestart(selectedDeployment);
+      } else if (action === 'stop') {
+        await handleStop(selectedDeployment);
+      } else {
+        const updated = await api.rollbackDeployment(selectedDeployment, {
+          reason: '监控异常联动处置触发回滚',
+        });
+        setDeployments(deployments.map((item) => (item.id === selectedDeployment ? updated : item)));
+      }
+      await handleRefresh();
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '执行联动处置失败');
+    } finally {
+      setAnomalyActionLoading(null);
+    }
+  };
+
+  const handleTogglePodLog = async (podName: string) => {
+    if (!canOperate) {
+      setError(WRITE_PERMISSION_HINT);
+      return;
+    }
+    if (!currentDeployment) {
+      return;
+    }
+
+    const current = podLogs[podName];
+    const nextOpen = !(current?.open ?? false);
+    if (!nextOpen) {
+      setPodLogs((prev) => ({
+        ...prev,
+        [podName]: {
+          ...prev[podName],
+          open: false,
+          loading: false,
+        },
+      }));
+      return;
+    }
+
+    if (current?.content || current?.loading) {
+      setPodLogs((prev) => ({
+        ...prev,
+        [podName]: {
+          ...prev[podName],
+          open: true,
+        },
+      }));
+      return;
+    }
+
+    setPodLogs((prev) => ({
+      ...prev,
+      [podName]: {
+        open: true,
+        loading: true,
+        content: undefined,
+        error: undefined,
+      },
+    }));
+
+    try {
+      const log = await api.getK8sPodLogs(currentDeployment.namespace, podName, { tailLines: 200 });
+      setPodLogs((prev) => ({
+        ...prev,
+        [podName]: {
+          open: true,
+          loading: false,
+          content: log.content,
+          error: undefined,
+        },
+      }));
+    } catch (err) {
+      setPodLogs((prev) => ({
+        ...prev,
+        [podName]: {
+          open: true,
+          loading: false,
+          content: undefined,
+          error: err instanceof Error ? err.message : '读取 Pod 日志失败',
+        },
+      }));
+    }
+  };
+
+  const downloadTextFile = (filename: string, content: string) => {
+    const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportOpsAudits = async () => {
+    if (!selectedDeployment) {
+      return;
+    }
+    try {
+      setOpsAuditExporting(true);
+      const content = await api.downloadOpsAudits({
+        deploymentId: selectedDeployment,
+        actionType: opsAuditActionFilter,
+        operator: opsAuditOperatorFilter || undefined,
+      });
+      downloadTextFile(`ops-audit-${new Date().toISOString().replace(/[:.]/g, '-')}.csv`, content);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '导出联动审计失败');
+    } finally {
+      setOpsAuditExporting(false);
+    }
+  };
+
+  const handleExportDigestAudits = async () => {
+    if (!selectedDeployment) {
+      return;
+    }
+    try {
+      setAuditDigestExporting(true);
+      const content = await api.downloadAuditDigestVerifications({
+        deploymentId: selectedDeployment,
+        result: auditDigestResultFilter,
+        taskId: auditDigestTaskIdFilter || undefined,
+        operator: auditDigestOperatorFilter || undefined,
+      });
+      downloadTextFile(`audit-digest-${new Date().toISOString().replace(/[:.]/g, '-')}.csv`, content);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '导出摘要校验审计失败');
+    } finally {
+      setAuditDigestExporting(false);
+    }
+  };
+
+  const currentMetrics = appMetrics.find((m) => m.deploymentId === selectedDeployment);
+  const currentDeployment = deployments.find((d) => d.id === selectedDeployment);
+  const matchedContextDeployment = monitorContext
+    ? deployments.find(
+        (deployment) =>
+          deployment.name === monitorContext.appName &&
+          deployment.namespace === monitorContext.namespace
+      )
+    : undefined;
+  const offlineEnvironmentNotifications = notifications
+    .filter((notification) => notification.targetModule === 'environment')
+    .slice(0, 3);
+
+  const cpuData = currentMetrics?.cpu.history.map((point) => ({
+    time: new Date(point.timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+    value: point.value,
+  })) || [];
+  const memoryData = currentMetrics?.memory.history.map((point) => ({
+    time: new Date(point.timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+    value: point.value,
+  })) || [];
+  const networkData = currentMetrics?.network.history.map((point) => ({
+    time: new Date(point.timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+    value: point.value,
+  })) || [];
 
   return (
     <div ref={sectionRef} className="p-6 space-y-6">
@@ -223,6 +790,7 @@ export function MonitorModule() {
         </div>
         <Button
           variant="outline"
+          onClick={handleRefresh}
           className="border-[#474951] text-[#d5d5d5] hover:text-white"
         >
           <RefreshCw className="w-4 h-4 mr-2" />
@@ -260,6 +828,621 @@ export function MonitorModule() {
       </div>
 
       {/* Metrics Cards */}
+      {error && <div className="animate-section text-sm text-red-400">{error}</div>}
+      {!canOperate ? (
+        <div className="animate-section text-xs text-amber-300">{WRITE_PERMISSION_HINT}</div>
+      ) : null}
+      {monitorContext && (
+        <div className="animate-section">
+          <Card className="border-amber-500/40 bg-amber-500/10">
+            <CardHeader className="flex flex-row items-center justify-between">
+              <CardTitle className="text-white text-lg flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-300" />
+                平台入口排障上下文
+              </CardTitle>
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-amber-300/50 text-amber-100 hover:bg-amber-500/20"
+                onClick={() => setMonitorContext(null)}
+              >
+                清除上下文
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm text-[#f5ddb4]">
+              <p>
+                来源: {monitorContext.source === 'platform-ingress-timeout' ? '平台 Ingress 校验超时' : '手动跳转'}，
+                命名空间: <span className="text-white">{monitorContext.namespace}</span>，
+                应用: <span className="text-white">{monitorContext.appName}</span>
+                {monitorContext.ingressHost ? <>，Ingress: <span className="text-white">{monitorContext.ingressHost}</span></> : null}
+              </p>
+              {matchedContextDeployment ? (
+                <p>已自动定位到部署 <span className="text-white">{matchedContextDeployment.name}</span>。</p>
+              ) : (
+                <div className="space-y-1 text-xs">
+                  <p>当前部署列表未找到匹配项，可直接在集群执行以下排查命令：</p>
+                  <code className="block rounded bg-[#1f2129]/70 px-2 py-1 text-[#d5d5d5]">
+                    kubectl -n {monitorContext.namespace} get deploy,svc,ingress | grep {monitorContext.appName}
+                  </code>
+                  <code className="block rounded bg-[#1f2129]/70 px-2 py-1 text-[#d5d5d5]">
+                    kubectl -n {monitorContext.namespace} get events --sort-by=.metadata.creationTimestamp | tail -n 30
+                  </code>
+                </div>
+              )}
+              <div className="rounded-lg border border-white/10 bg-[#1f2129]/70 p-2">
+                <p className="text-xs text-white">相关活动日志</p>
+                {contextActivitiesLoading ? (
+                  <p className="mt-1 text-xs text-[#d5d5d5]">正在加载...</p>
+                ) : contextActivities.length > 0 ? (
+                  <div className="mt-1 space-y-1">
+                    {contextActivities.slice(0, 3).map((activity) => (
+                      <div key={activity.id} className="text-xs text-[#d5d5d5]">
+                        <span className="text-amber-200">{activity.action}</span>
+                        {' · '}
+                        {new Date(activity.timestamp).toLocaleString('zh-CN')}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-1 text-xs text-[#d5d5d5]">暂无相关活动日志。</p>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+      {offlineEnvironmentNotifications.length > 0 && (
+        <div className="animate-section">
+          <Card className="border-red-500/40 bg-red-500/10">
+            <CardHeader className="flex flex-row items-center justify-between">
+              <CardTitle className="text-white text-lg flex items-center gap-2">
+                <Laptop className="w-5 h-5 text-red-400" />
+                开发环境离线告警
+              </CardTitle>
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-red-400/50 text-red-300 hover:bg-red-500/20"
+                onClick={() => setActiveModule('environment')}
+              >
+                前往开发环境
+                <ArrowRight className="w-4 h-4 ml-1" />
+              </Button>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-3">
+                {offlineEnvironmentNotifications.map((notification) => (
+                  <div
+                    key={notification.id}
+                    className="flex items-center gap-3 rounded-lg border border-red-500/30 bg-[#1f2129]/60 p-3"
+                  >
+                    <AlertTriangle className="h-5 w-5 flex-shrink-0 text-red-400" />
+                    <div className="flex-1">
+                      <p className="text-white font-medium">{notification.title}</p>
+                      <p className="text-sm text-[#d5d5d5]">{notification.message}</p>
+                    </div>
+                    <span className="text-xs text-[#d5d5d5]">
+                      {new Date(notification.timestamp).toLocaleString('zh-CN')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+      <div className="animate-section">
+        <Card className="bg-[#474951]/50 border-[#474951]">
+          <CardHeader>
+            <CardTitle className="text-white text-lg flex items-center gap-2">
+              <Check className="w-5 h-5 text-[#ff6a3d]" />
+              发布后观测窗口
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {releaseObservationLoading ? (
+              <p className="text-sm text-[#d5d5d5]">正在加载发布后观测结果...</p>
+            ) : releaseObservation ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm text-[#d5d5d5]">
+                    状态:
+                    <span className={cn(
+                      'ml-2 font-medium',
+                      releaseObservation.status === 'stable' && 'text-green-400',
+                      releaseObservation.status === 'in_progress' && 'text-amber-300',
+                      releaseObservation.status === 'rolled_back' && 'text-red-300',
+                      releaseObservation.status === 'unstable' && 'text-red-400'
+                    )}>
+                      {releaseObservation.status === 'stable'
+                        ? '已判稳'
+                        : releaseObservation.status === 'in_progress'
+                        ? '观测中'
+                        : releaseObservation.status === 'rolled_back'
+                        ? '已自动回滚'
+                        : '不稳定'}
+                    </span>
+                  </p>
+                  <span className="text-xs text-[#d5d5d5]">
+                    窗口 {releaseObservation.windowMinutes} 分钟
+                  </span>
+                </div>
+                <p className="text-sm text-white">{releaseObservation.summary}</p>
+                <div className="space-y-2">
+                  {releaseObservation.checks.map((check) => (
+                    <div key={check.id} className="rounded-lg border border-white/10 bg-[#1f2129]/60 px-3 py-2">
+                      <p className={cn(
+                        'text-sm',
+                        check.status === 'passed' && 'text-green-400',
+                        check.status === 'warning' && 'text-amber-300',
+                        check.status === 'failed' && 'text-red-400'
+                      )}>
+                        {check.name}
+                      </p>
+                      <p className="text-xs text-[#d5d5d5] mt-1">{check.detail}</p>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-xs text-[#d5d5d5]">
+                  {new Date(releaseObservation.startedAt).toLocaleString('zh-CN')}
+                  {releaseObservation.completedAt
+                    ? ` - ${new Date(releaseObservation.completedAt).toLocaleString('zh-CN')}`
+                    : ' - 进行中'}
+                </p>
+              </div>
+            ) : (
+              <p className="text-sm text-[#d5d5d5]">当前部署暂无发布后观测记录。</p>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+      <div className="animate-section">
+        <Card className="bg-[#474951]/50 border-[#474951]">
+          <CardHeader className="flex flex-row items-center justify-between">
+            <CardTitle className="text-white text-lg flex items-center gap-2">
+              <ClipboardCheck className="w-5 h-5 text-[#ff6a3d]" />
+              预检处置工单
+            </CardTitle>
+            <div className="flex items-center gap-2">
+              <select
+                className="h-8 rounded-md border border-white/15 bg-[#1f2129] px-2 text-xs text-white"
+                value={ticketStatusFilter}
+                onChange={(event) => setTicketStatusFilter(event.target.value as 'all' | 'open' | 'in_progress' | 'done')}
+              >
+                <option value="all">全部</option>
+                <option value="open">待处理</option>
+                <option value="in_progress">处理中</option>
+                <option value="done">已完成</option>
+              </select>
+              <Button
+                variant="outline"
+                className="border-[#ff6a3d]/50 text-[#ff6a3d] hover:bg-[#ff6a3d]/10"
+                onClick={() => void loadPreflightTickets()}
+                disabled={loadingPreflightTickets}
+              >
+                <RefreshCw className={cn('h-4 w-4', loadingPreflightTickets && 'animate-spin')} />
+                刷新
+              </Button>
+              <Button
+                variant="outline"
+                className="border-white/15 bg-white/5 text-white hover:bg-white/10"
+                onClick={() =>
+                  setExpandedTicketIds((current) => {
+                    const hasExpanded = preflightTickets.some((ticket) => current[ticket.id]);
+                    if (hasExpanded) return {};
+                    const next: Record<string, boolean> = {};
+                    preflightTickets.forEach((ticket) => {
+                      next[ticket.id] = true;
+                    });
+                    return next;
+                  })
+                }
+                disabled={!preflightTickets.length}
+              >
+                {preflightTickets.some((ticket) => expandedTicketIds[ticket.id]) ? '收起全部' : '展开全部'}
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid gap-2 sm:grid-cols-4">
+              <div className="rounded-lg bg-[#1f2129]/70 p-2 text-xs text-[#d5d5d5]">
+                当前筛选总数: <span className="text-white">{preflightTickets.length}</span>
+              </div>
+              <div className="rounded-lg bg-[#1f2129]/70 p-2 text-xs text-[#d5d5d5]">
+                待处理: <span className="text-amber-300">{preflightTickets.filter((ticket) => ticket.status === 'open').length}</span>
+              </div>
+              <div className="rounded-lg bg-[#1f2129]/70 p-2 text-xs text-[#d5d5d5]">
+                处理中: <span className="text-[#9ecbff]">{preflightTickets.filter((ticket) => ticket.status === 'in_progress').length}</span>
+              </div>
+              <div className="rounded-lg bg-[#1f2129]/70 p-2 text-xs text-[#d5d5d5]">
+                已完成: <span className="text-emerald-300">{preflightTickets.filter((ticket) => ticket.status === 'done').length}</span>
+              </div>
+            </div>
+            {ticketSla ? (
+              <div className="space-y-2 rounded-xl border border-white/10 bg-[#1f2129]/70 p-3 text-xs text-[#d5d5d5]">
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <div className="rounded-lg bg-[#1f2129]/70 p-2">
+                    总工单: <span className="text-white">{ticketSla.summary.total}</span>
+                  </div>
+                  <div className="rounded-lg bg-[#1f2129]/70 p-2">
+                    逾期: <span className={cn(ticketSla.summary.overdue > 0 ? 'text-amber-300' : 'text-emerald-300')}>{ticketSla.summary.overdue}</span>
+                  </div>
+                  <div className="rounded-lg bg-[#1f2129]/70 p-2">
+                    3日内到期: <span className={cn(ticketSla.summary.dueSoon > 0 ? 'text-amber-300' : 'text-emerald-300')}>{ticketSla.summary.dueSoon}</span>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+            <div className="space-y-2">
+              {preflightTickets.length ? (
+                preflightTickets.map((ticket) => (
+                  <div key={ticket.id} className="rounded-xl border border-white/10 bg-[#1f2129]/80 p-3 text-xs text-[#d5d5d5]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-1">
+                        <p className="text-white">{ticket.summary}</p>
+                        <p>步骤: {ticket.stepName}</p>
+                        <p>负责人: {ticket.assignee} · 截止: {ticket.dueDate || '未设置'}</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={cn(
+                            'rounded border px-2 py-1 text-[11px]',
+                            ticket.status === 'done' && 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
+                            ticket.status === 'in_progress' && 'border-blue-500/40 bg-blue-500/10 text-[#9ecbff]',
+                            ticket.status === 'open' && 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                          )}
+                        >
+                          {ticket.status === 'open' ? '待处理' : ticket.status === 'in_progress' ? '处理中' : '已完成'}
+                        </span>
+                        <Button
+                          variant="outline"
+                          className="border-white/15 bg-white/5 text-white hover:bg-white/10"
+                          onClick={() => toggleTicketExpanded(ticket.id)}
+                        >
+                          {expandedTicketIds[ticket.id] ? '收起详情' : '展开详情'}
+                        </Button>
+                      </div>
+                    </div>
+                    {expandedTicketIds[ticket.id] ? (
+                      <>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <Button
+                            variant="outline"
+                            className="border-white/15 bg-white/5 text-white hover:bg-white/10"
+                            onClick={() => void updateTicketStatus(ticket.id, 'open')}
+                            disabled={!canOperate || updatingTicketId === ticket.id}
+                          >
+                            置为待处理
+                          </Button>
+                          <Button
+                            variant="outline"
+                            className="border-white/15 bg-white/5 text-white hover:bg-white/10"
+                            onClick={() => void updateTicketStatus(ticket.id, 'in_progress')}
+                            disabled={!canOperate || updatingTicketId === ticket.id}
+                          >
+                            置为处理中
+                          </Button>
+                          <Button
+                            variant="outline"
+                            className="border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+                            onClick={() => void updateTicketStatus(ticket.id, 'done')}
+                            disabled={!canOperate || updatingTicketId === ticket.id}
+                          >
+                            标记完成
+                          </Button>
+                        </div>
+                        <div className="mt-3 space-y-2 rounded-lg border border-white/10 bg-[#1f2129]/70 p-2">
+                          <p className="text-[11px] text-white">最近操作</p>
+                          {ticket.activities.slice(0, 3).map((activity) => (
+                            <div key={activity.id} className="rounded-md border border-white/10 bg-[#1f2129]/70 p-2 text-[11px]">
+                              <p className="text-[#d5d5d5]">
+                                {new Date(activity.createdAt).toLocaleString('zh-CN')} · {activity.operator.name}
+                              </p>
+                              <p className="mt-1 text-white">
+                                {activity.action === 'created'
+                                  ? '创建工单'
+                                  : activity.action === 'status_changed'
+                                  ? `状态变更 ${activity.fromStatus} -> ${activity.toStatus}`
+                                  : '添加评论'}
+                              </p>
+                              {activity.comment ? <p className="mt-1 text-[#d5d5d5]">{activity.comment}</p> : null}
+                            </div>
+                          ))}
+                          <div className="flex items-center gap-2">
+                            <input
+                              className="h-8 flex-1 rounded-md border border-white/15 bg-[#1f2129] px-2 text-[11px] text-white"
+                              placeholder="追加评论"
+                              value={ticketCommentInputs[ticket.id] || ''}
+                              disabled={!canOperate}
+                              onChange={(event) =>
+                                setTicketCommentInputs((current) => ({
+                                  ...current,
+                                  [ticket.id]: event.target.value,
+                                }))
+                              }
+                            />
+                            <Button
+                              variant="outline"
+                              className="h-8 border-white/15 bg-white/5 px-2 text-[11px] text-white hover:bg-white/10"
+                              onClick={() => void addTicketComment(ticket.id)}
+                              disabled={!canOperate || commentingTicketId === ticket.id}
+                            >
+                              提交评论
+                            </Button>
+                          </div>
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                ))
+              ) : (
+                <div className="rounded-xl border border-dashed border-white/10 bg-[#1f2129]/50 p-3 text-xs text-[#d5d5d5]">
+                  {loadingPreflightTickets ? '正在加载整改工单...' : '当前筛选条件下暂无整改工单。'}
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+      <div className="animate-section">
+        <Card className="bg-[#474951]/50 border-[#474951]">
+          <CardHeader className="flex flex-row items-center justify-between">
+            <CardTitle className="text-white text-lg">摘要校验审计</CardTitle>
+            <Button
+              size="sm"
+              variant="outline"
+              className="border-[#ff6a3d]/50 text-[#ff6a3d] hover:bg-[#ff6a3d]/10"
+              onClick={() => void handleExportDigestAudits()}
+              disabled={auditDigestExporting || !selectedDeployment}
+            >
+              {auditDigestExporting ? '导出中...' : '导出 CSV'}
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={auditDigestResultFilter}
+                onChange={(event) => setAuditDigestResultFilter(event.target.value as typeof auditDigestResultFilter)}
+                className="rounded-lg border border-white/10 bg-[#1f2129] px-3 py-2 text-sm text-[#d5d5d5]"
+              >
+                <option value="all">全部结果</option>
+                <option value="passed">通过</option>
+                <option value="failed">不一致</option>
+                <option value="missing_digest">缺少摘要</option>
+                <option value="error">校验异常</option>
+              </select>
+              <input
+                value={auditDigestTaskIdFilter}
+                onChange={(event) => setAuditDigestTaskIdFilter(event.target.value)}
+                placeholder="按任务ID筛选"
+                className="rounded-lg border border-white/10 bg-[#1f2129] px-3 py-2 text-sm text-[#d5d5d5] placeholder:text-[#7d8088]"
+              />
+              <input
+                value={auditDigestOperatorFilter}
+                onChange={(event) => setAuditDigestOperatorFilter(event.target.value)}
+                placeholder="按操作者筛选"
+                className="rounded-lg border border-white/10 bg-[#1f2129] px-3 py-2 text-sm text-[#d5d5d5] placeholder:text-[#7d8088]"
+              />
+            </div>
+            {auditDigestLoading ? (
+              <p className="text-sm text-[#d5d5d5]">正在加载摘要校验审计...</p>
+            ) : auditDigestVerifications.length > 0 ? (
+              <div className="space-y-2">
+                {auditDigestVerifications.map((item) => (
+                  <div key={item.id} className="rounded-lg border border-white/10 bg-[#1f2129]/60 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-white text-sm">任务 {item.taskId}</p>
+                      <span className="text-xs text-[#d5d5d5]">{new Date(item.timestamp).toLocaleString('zh-CN')}</span>
+                    </div>
+                    <p className="mt-1 text-xs text-[#d5d5d5]">
+                      {item.namespace} · {item.operatorName} · 结果{' '}
+                      <span
+                        className={cn(
+                          item.result === 'passed' && 'text-green-400',
+                          item.result === 'failed' && 'text-amber-300',
+                          item.result === 'missing_digest' && 'text-amber-300',
+                          item.result === 'error' && 'text-red-400'
+                        )}
+                      >
+                        {item.result === 'passed'
+                          ? '通过'
+                          : item.result === 'failed'
+                          ? '不一致'
+                          : item.result === 'missing_digest'
+                          ? '缺少摘要'
+                          : '异常'}
+                      </span>
+                    </p>
+                    <p className="mt-1 text-sm text-[#d5d5d5]">{item.detail}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-[#d5d5d5]">当前筛选条件下暂无摘要校验记录。</p>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+      <div className="animate-section">
+        <Card className="bg-[#474951]/50 border-[#474951]">
+          <CardHeader className="flex flex-row items-center justify-between">
+            <CardTitle className="text-white text-lg">联动动作审计</CardTitle>
+            <Button
+              size="sm"
+              variant="outline"
+              className="border-[#ff6a3d]/50 text-[#ff6a3d] hover:bg-[#ff6a3d]/10"
+              onClick={() => void handleExportOpsAudits()}
+              disabled={opsAuditExporting || !selectedDeployment}
+            >
+              {opsAuditExporting ? '导出中...' : '导出 CSV'}
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={opsAuditActionFilter}
+                onChange={(event) => setOpsAuditActionFilter(event.target.value as typeof opsAuditActionFilter)}
+                className="rounded-lg border border-white/10 bg-[#1f2129] px-3 py-2 text-sm text-[#d5d5d5]"
+              >
+                <option value="all">全部动作</option>
+                <option value="restart">重启</option>
+                <option value="stop">停止</option>
+                <option value="rollback">回滚</option>
+              </select>
+              <input
+                value={opsAuditOperatorFilter}
+                onChange={(event) => setOpsAuditOperatorFilter(event.target.value)}
+                placeholder="按操作者筛选"
+                className="rounded-lg border border-white/10 bg-[#1f2129] px-3 py-2 text-sm text-[#d5d5d5] placeholder:text-[#7d8088]"
+              />
+            </div>
+            {opsAuditsLoading ? (
+              <p className="text-sm text-[#d5d5d5]">正在加载审计记录...</p>
+            ) : opsAudits.length > 0 ? (
+              <div className="space-y-2">
+                {opsAudits.map((item) => (
+                  <div key={item.id} className="rounded-lg border border-white/10 bg-[#1f2129]/60 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-white text-sm">
+                        {item.actionType === 'restart' ? '重启' : item.actionType === 'stop' ? '停止' : '回滚'}
+                        {' · '}
+                        {item.deploymentName}
+                      </p>
+                      <span className="text-xs text-[#d5d5d5]">{new Date(item.timestamp).toLocaleString('zh-CN')}</span>
+                    </div>
+                    <p className="mt-1 text-xs text-[#d5d5d5]">
+                      {item.namespace} · {item.operatorName} · 来源 {item.source}
+                    </p>
+                    <p className="mt-1 text-sm text-[#d5d5d5]">{item.detail}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-[#d5d5d5]">当前筛选条件下暂无联动审计记录。</p>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+      <div className="animate-section">
+        <Card className="bg-[#474951]/50 border-[#474951]">
+          <CardHeader>
+            <CardTitle className="text-white text-lg flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-amber-300" />
+              异常阈值联动
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {anomalyLoading ? (
+              <p className="text-sm text-[#d5d5d5]">正在评估异常阈值...</p>
+            ) : anomalyReport ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm text-[#d5d5d5]">
+                    风险等级:
+                    <span className={cn(
+                      'ml-2 font-medium',
+                      anomalyReport.level === 'normal' && 'text-green-400',
+                      anomalyReport.level === 'warning' && 'text-amber-300',
+                      anomalyReport.level === 'critical' && 'text-red-400'
+                    )}>
+                      {anomalyReport.level === 'normal' ? '正常' : anomalyReport.level === 'warning' ? '预警' : '严重'}
+                    </span>
+                  </p>
+                  <span className="text-xs text-[#d5d5d5]">评分 {anomalyReport.score}/100</span>
+                </div>
+                <div className="space-y-2">
+                  {anomalyReport.checks.map((check) => (
+                    <div key={check.id} className="rounded-lg border border-white/10 bg-[#1f2129]/60 px-3 py-2">
+                      <p className={cn(
+                        'text-sm',
+                        check.status === 'passed' && 'text-green-400',
+                        check.status === 'warning' && 'text-amber-300',
+                        check.status === 'failed' && 'text-red-400'
+                      )}>
+                        {check.name}
+                      </p>
+                      <p className="text-xs text-[#d5d5d5] mt-1">{check.detail}</p>
+                    </div>
+                  ))}
+                </div>
+                {anomalyReport.suggestedActions.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {anomalyReport.suggestedActions.map((item) => (
+                      <Button
+                        key={`${item.action}-${item.reason}`}
+                        size="sm"
+                        variant="outline"
+                        className={cn(
+                          'border-white/20',
+                          item.priority === 'high' ? 'text-red-300 border-red-400/40 hover:bg-red-500/10' : 'text-amber-200'
+                        )}
+                        onClick={() => void handleAnomalySuggestedAction(item.action)}
+                        disabled={Boolean(anomalyActionLoading) || !canOperate}
+                      >
+                        {anomalyActionLoading === item.action ? '执行中...' : `建议执行: ${
+                          item.action === 'restart' ? '重启' : item.action === 'stop' ? '停止' : '回滚'
+                        }`}
+                      </Button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-green-400">当前未触发联动处置建议。</p>
+                )}
+              </div>
+            ) : (
+              <p className="text-sm text-[#d5d5d5]">当前部署暂无异常评估结果。</p>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+      <div className="animate-section">
+        <Card className="bg-[#474951]/50 border-[#474951]">
+          <CardHeader>
+            <CardTitle className="text-white text-lg flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-red-400" />
+              发布异常聚合
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {releaseRollbackAlertsLoading ? (
+              <p className="text-sm text-[#d5d5d5]">正在加载异常聚合...</p>
+            ) : releaseRollbackAlerts.length > 0 ? (
+              <div className="space-y-2">
+                {releaseRollbackAlerts.map((item) => (
+                  <div key={item.deploymentId} className="rounded-lg border border-white/10 bg-[#1f2129]/60 p-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-white font-medium">{item.deploymentName}</p>
+                      <span className={cn(
+                        'text-xs',
+                        item.severity === 'critical' ? 'text-red-400' : 'text-amber-300'
+                      )}>
+                        {item.severity === 'critical' ? '高优先级' : '关注'}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-[#d5d5d5]">
+                      {item.namespace} · 异常 {item.totalCount} 次 · 最近 {new Date(item.lastOccurredAt).toLocaleString('zh-CN')}
+                    </p>
+                    <p className="mt-1 text-sm text-[#d5d5d5]">{item.latestAction}: {item.latestDetail}</p>
+                    <div className="mt-2 flex items-center justify-between gap-3">
+                      <p className="text-xs text-[#d5d5d5]">{item.suggestion}</p>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="border-[#ff6a3d]/50 text-[#ff6a3d] hover:bg-[#ff6a3d]/10"
+                        onClick={() => setSelectedDeployment(item.deploymentId)}
+                      >
+                        定位部署
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-[#d5d5d5]">最近暂无回滚或判稳失败异常。</p>
+            )}
+          </CardContent>
+        </Card>
+      </div>
       <div className="animate-section grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <MetricCard
           title="CPU 使用率"
@@ -441,7 +1624,8 @@ export function MonitorModule() {
                   size="sm"
                   variant="outline"
                   className="border-yellow-500 text-yellow-500 hover:bg-yellow-500/10"
-                  onClick={() => stopDeployment(currentDeployment.id)}
+                  onClick={() => handleStop(currentDeployment.id)}
+                  disabled={!canOperate}
                 >
                   <Square className="w-4 h-4 mr-1" />
                   停止
@@ -452,7 +1636,8 @@ export function MonitorModule() {
                   size="sm"
                   variant="outline"
                   className="border-green-500 text-green-500 hover:bg-green-500/10"
-                  onClick={() => restartDeployment(currentDeployment.id)}
+                  onClick={() => handleRestart(currentDeployment.id)}
+                  disabled={!canOperate}
                 >
                   <Play className="w-4 h-4 mr-1" />
                   启动
@@ -462,7 +1647,8 @@ export function MonitorModule() {
                 size="sm"
                 variant="outline"
                 className="border-[#ff6a3d] text-[#ff6a3d] hover:bg-[#ff6a3d]/10"
-                onClick={() => currentDeployment && restartDeployment(currentDeployment.id)}
+                onClick={() => currentDeployment && handleRestart(currentDeployment.id)}
+                disabled={!canOperate}
               >
                 <RotateCcw className="w-4 h-4 mr-1" />
                 重启
@@ -472,7 +1658,13 @@ export function MonitorModule() {
           <CardContent>
             <div className="space-y-2">
               {currentMetrics?.pods.map((pod) => (
-                <PodStatusRow key={pod.name} pod={pod} />
+                <PodStatusRow
+                  key={pod.name}
+                  pod={pod}
+                  canOperate={canOperate}
+                  onToggleLogs={handleTogglePodLog}
+                  logState={podLogs[pod.name]}
+                />
               ))}
               {!currentMetrics?.pods.length && (
                 <div className="text-center py-8 text-[#d5d5d5]">
@@ -495,27 +1687,33 @@ export function MonitorModule() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="space-y-3">
-              <div className="flex items-center gap-3 p-3 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-                <AlertTriangle className="w-5 h-5 text-yellow-500 flex-shrink-0" />
-                <div className="flex-1">
-                  <p className="text-white font-medium">Pod 重启警告</p>
-                  <p className="text-[#d5d5d5] text-sm">
-                    ai-model-prod-7d9f4b8c5-m8w2q 在过去 1 小时内重启了 1 次
-                  </p>
+              <div className="space-y-3">
+              {notifications.slice(0, 3).map((notification) => (
+                <div
+                  key={notification.id}
+                  className={cn(
+                    'flex items-center gap-3 p-3 rounded-lg border',
+                    notification.type === 'warning'
+                      ? 'bg-yellow-500/10 border-yellow-500/30'
+                      : notification.type === 'success'
+                      ? 'bg-green-500/10 border-green-500/30'
+                      : 'bg-blue-500/10 border-blue-500/30'
+                  )}
+                >
+                  {notification.type === 'warning' ? (
+                    <AlertTriangle className="w-5 h-5 text-yellow-500 flex-shrink-0" />
+                  ) : (
+                    <Check className="w-5 h-5 text-green-500 flex-shrink-0" />
+                  )}
+                  <div className="flex-1">
+                    <p className="text-white font-medium">{notification.title}</p>
+                    <p className="text-[#d5d5d5] text-sm">{notification.message}</p>
+                  </div>
+                  <span className="text-[#d5d5d5] text-xs">
+                    {new Date(notification.timestamp).toLocaleString('zh-CN')}
+                  </span>
                 </div>
-                <span className="text-[#d5d5d5] text-xs">2 小时前</span>
-              </div>
-              <div className="flex items-center gap-3 p-3 rounded-lg bg-green-500/10 border border-green-500/30">
-                <Check className="w-5 h-5 text-green-500 flex-shrink-0" />
-                <div className="flex-1">
-                  <p className="text-white font-medium">部署成功</p>
-                  <p className="text-[#d5d5d5] text-sm">
-                    ai-model-prod 已成功更新到 v2.1.0
-                  </p>
-                </div>
-                <span className="text-[#d5d5d5] text-xs">5 小时前</span>
-              </div>
+              ))}
             </div>
           </CardContent>
         </Card>

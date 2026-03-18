@@ -1,0 +1,57 @@
+{
+  "generatedAt": "2026-03-18T03:28:22.343Z",
+  "apiBase": "http://127.0.0.1:3001/api",
+  "strictIngress": true,
+  "result": "failed",
+  "error": "getaddrinfo ENOTFOUND harbor.company.local",
+  "total": 9,
+  "failed": 1,
+  "warning": 0,
+  "steps": [
+    {
+      "name": "登录(admin)",
+      "status": "passed",
+      "detail": "zhangsan@company.com"
+    },
+    {
+      "name": "登录(developer)",
+      "status": "passed",
+      "detail": "lisi@company.com"
+    },
+    {
+      "name": "读取平台运行态",
+      "status": "passed",
+      "detail": "k8s=real, ingressDomain=ai-platform.office.local"
+    },
+    {
+      "name": "校验网络闭环策略",
+      "status": "passed",
+      "detail": "workspaceClosure=true, outbound=disabled, externalDataExchange=blocked"
+    },
+    {
+      "name": "读取团队项目",
+      "status": "passed",
+      "detail": "AI平台组 (1)"
+    },
+    {
+      "name": "管理员邀请成员",
+      "status": "passed",
+      "detail": "invite-e2e-497100@company.com (mock)"
+    },
+    {
+      "name": "受邀成员激活账号",
+      "status": "passed",
+      "detail": "invite-e2e-497100@company.com"
+    },
+    {
+      "name": "开发者提交镜像推送审批",
+      "status": "passed",
+      "detail": "42c0ab73-13a9-4ed4-aa4b-a16c5a4cabff"
+    },
+    {
+      "name": "workflow",
+      "status": "failed",
+      "detail": "getaddrinfo ENOTFOUND harbor.company.local"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "generatedAt": "2026-03-18T21:40:22.976Z",
+  "strictIngress": false,
+  "failOnWarning": false,
+  "allowMockStrict": false,
+  "runtime": {
+    "k8sProvider": "mock",
+    "ingressDomain": "ai-platform.office.local"
+  },
+  "status": "passed",
+  "smoke": {
+    "result": "passed",
+    "failed": 0,
+    "warning": 3,
+    "total": 15,
+    "reportPath": "/Users/newmba/Downloads/TeamWork/.runtime/reports/workflow-smoke-latest.json"
+  },
+  "compare": {
+    "reportPath": "/Users/newmba/Downloads/TeamWork/.runtime/reports/workflow-smoke-compare-latest.md"
+  }
+}

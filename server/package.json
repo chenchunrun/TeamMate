@@ -5,8 +5,14 @@
   "main": "dist/index.js",
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
+    "dev:desktop": "HARBOR_PROVIDER=mock K8S_PROVIDER=mock IMAGE_PUSH_PROVIDER=mock ts-node-dev --respawn --transpile-only src/index.ts",
+    "dev:real": "HARBOR_PROVIDER=real K8S_PROVIDER=real IMAGE_PUSH_PROVIDER=docker-cli ts-node-dev --respawn --transpile-only src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
+    "self-check": "npm run build && node dist/scripts/self-check.js",
+    "k8s-smoke": "npm run build && node dist/scripts/k8s-smoke.js",
+    "preflight-real": "npm run build && node dist/scripts/preflight-real.js",
+    "render-platform-ingress": "npm run build && node dist/scripts/platform-ingress-manifest.js",
     "test": "jest",
     "test:e2e": "jest --config jest.e2e.config.js",
     "lint": "eslint src/**/*.ts"
@@ -25,6 +31,7 @@
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
+    "nodemailer": "^8.0.2",
     "uuid": "^9.0.1",
     "ws": "^8.14.2",
     "yaml": "^2.3.4"
@@ -40,6 +47,7 @@
     "@types/jsonwebtoken": "^9.0.5",
     "@types/morgan": "^1.9.9",
     "@types/node": "^20.10.5",
+    "@types/nodemailer": "^7.0.11",
     "@types/supertest": "^7.2.0",
     "@types/uuid": "^9.0.7",
     "@types/ws": "^8.5.10",

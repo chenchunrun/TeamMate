@@ -1,0 +1,87 @@
+{
+  "generatedAt": "2026-03-18T03:36:16.489Z",
+  "apiBase": "http://127.0.0.1:3001/api",
+  "strictIngress": true,
+  "result": "failed",
+  "error": "办公网 Ingress 校验未通过（mode=real）",
+  "total": 15,
+  "failed": 1,
+  "warning": 4,
+  "steps": [
+    {
+      "name": "登录(admin)",
+      "status": "passed",
+      "detail": "zhangsan@company.com"
+    },
+    {
+      "name": "登录(developer)",
+      "status": "passed",
+      "detail": "lisi@company.com"
+    },
+    {
+      "name": "读取平台运行态",
+      "status": "passed",
+      "detail": "k8s=real, ingressDomain=ai-platform.office.local"
+    },
+    {
+      "name": "校验网络闭环策略",
+      "status": "passed",
+      "detail": "workspaceClosure=true, outbound=disabled, externalDataExchange=blocked"
+    },
+    {
+      "name": "读取团队项目",
+      "status": "passed",
+      "detail": "AI平台组 (1)"
+    },
+    {
+      "name": "管理员邀请成员",
+      "status": "passed",
+      "detail": "invite-e2e-976143@company.com (mock)"
+    },
+    {
+      "name": "受邀成员激活账号",
+      "status": "passed",
+      "detail": "invite-e2e-976143@company.com"
+    },
+    {
+      "name": "开发者提交镜像推送审批",
+      "status": "warning",
+      "detail": "根据 E2E_SKIP_IMAGE_PUSH_APPROVAL=true 跳过"
+    },
+    {
+      "name": "管理员审批镜像推送",
+      "status": "warning",
+      "detail": "根据 E2E_SKIP_IMAGE_PUSH_APPROVAL=true 跳过"
+    },
+    {
+      "name": "阻止公网域名 Ingress",
+      "status": "passed",
+      "detail": "public.example.com 已被拒绝"
+    },
+    {
+      "name": "读取部署列表",
+      "status": "passed",
+      "detail": "hp-web-admin-validate-1773663101 (b4472989-e97b-4182-bea5-eb3310c3ccfa)"
+    },
+    {
+      "name": "开发者提交发布审批",
+      "status": "warning",
+      "detail": "根据 E2E_SKIP_HARBOR_DEPENDENT_STEPS=true 跳过"
+    },
+    {
+      "name": "管理员审批发布并执行",
+      "status": "warning",
+      "detail": "根据 E2E_SKIP_HARBOR_DEPENDENT_STEPS=true 跳过"
+    },
+    {
+      "name": "下发平台办公网 Ingress",
+      "status": "passed",
+      "detail": "real"
+    },
+    {
+      "name": "workflow",
+      "status": "failed",
+      "detail": "办公网 Ingress 校验未通过（mode=real）"
+    }
+  ]
+}

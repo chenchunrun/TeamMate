@@ -1,4 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
+import { platformNodes, runtimeConfig } from '../config/platform';
+import bcrypt from 'bcryptjs';
 
 // Local type definitions
 interface User {
@@ -39,6 +41,9 @@ interface DevEnvironment {
   harborTrusted: boolean;
   associatedTools: DevTool[];
   lastConnected: string;
+  lastHeartbeatTransport?: 'http' | 'ws';
+  lastHeartbeatClientType?: string;
+  lastHeartbeatUserAgent?: string;
   status: 'online' | 'offline';
   createdAt: string;
 }
@@ -85,6 +90,14 @@ interface Deployment {
   labels: Record<string, string>;
   env: Record<string, string>;
   createdBy: string;
+  persistence?: {
+    enabled: boolean;
+    pvcName: string;
+    mountPath: string;
+    size: string;
+    storageClassName?: string;
+    accessMode?: 'ReadWriteOnce' | 'ReadWriteMany' | 'ReadOnlyMany';
+  };
 }
 
 interface ActivityLog {
@@ -99,13 +112,25 @@ interface ActivityLog {
   type: 'info' | 'success' | 'warning' | 'error';
 }
 
+interface ActivityLogFilters {
+  resource?: string;
+  resourceId?: string;
+  type?: ActivityLog['type'];
+  from?: string;
+  to?: string;
+  userId?: string;
+}
+
 interface Notification {
   id: string;
   title: string;
   message: string;
+  hint?: string;
   type: 'info' | 'success' | 'warning' | 'error';
   timestamp: string;
   read: boolean;
+  targetModule?: string;
+  targetResourceId?: string;
 }
 
 interface HarborProject {
@@ -177,6 +202,25 @@ interface AppMetrics {
   pods: PodStatus[];
 }
 
+interface EnvironmentStatusTransition {
+  id: string;
+  deviceName: string;
+  userId: string;
+  previousStatus: 'online' | 'offline';
+  status: 'online' | 'offline';
+  lastConnected: string;
+}
+
+interface AuditDigestAlertState {
+  alertId: string;
+  fingerprint: string;
+  handledAt: string;
+  handledBy: {
+    id: string;
+    name: string;
+  };
+}
+
 // Mock data store
 class DataStore {
   private users: User[] = [];
@@ -188,19 +232,28 @@ class DataStore {
   private notifications: Notification[] = [];
   private harborProjects: HarborProject[] = [];
   private k8sCluster: K8sCluster;
+  private auditDigestAlertStates: Map<string, AuditDigestAlertState> = new Map();
 
   constructor() {
+    const demoPasswordHash = bcrypt.hashSync('demo123', 10);
     // Initialize K8s cluster first
-    const k8sNodes: K8sNode[] = [
-      { name: 'master-1', role: 'master', status: 'Ready', cpu: { current: 1200, total: 4000, unit: 'm' }, memory: { current: 4, total: 16, unit: 'Gi' }, pods: 15, version: 'v1.28.4' },
-      { name: 'worker-1', role: 'worker', status: 'Ready', cpu: { current: 2800, total: 8000, unit: 'm' }, memory: { current: 12, total: 32, unit: 'Gi' }, pods: 25, version: 'v1.28.4' },
-      { name: 'worker-2', role: 'worker', status: 'Ready', cpu: { current: 3200, total: 8000, unit: 'm' }, memory: { current: 18, total: 32, unit: 'Gi' }, pods: 22, version: 'v1.28.4' },
-      { name: 'worker-3', role: 'worker', status: 'Ready', cpu: { current: 1500, total: 8000, unit: 'm' }, memory: { current: 8, total: 32, unit: 'Gi' }, pods: 18, version: 'v1.28.4' },
-    ];
+    const k8sNodes: K8sNode[] = platformNodes.map((node, index) => ({
+      name: node.name,
+      role: node.role,
+      status: 'Ready',
+      cpu: node.role === 'master'
+        ? { current: 1200, total: 4000, unit: 'm' }
+        : { current: [2800, 3200, 1500][index - 1] || 2000, total: 8000, unit: 'm' },
+      memory: node.role === 'master'
+        ? { current: 4, total: 16, unit: 'Gi' }
+        : { current: [12, 18, 8][index - 1] || 8, total: 32, unit: 'Gi' },
+      pods: node.role === 'master' ? 15 : [25, 22, 18][index - 1] || 10,
+      version: runtimeConfig.clusterVersion,
+    }));
 
     this.k8sCluster = {
-      name: 'production-cluster',
-      version: 'v1.28.4',
+      name: runtimeConfig.clusterName,
+      version: runtimeConfig.clusterVersion,
       nodes: k8sNodes,
       totalPods: 80,
       totalServices: 25,
@@ -209,10 +262,10 @@ class DataStore {
 
     // Initialize users
     this.users = [
-      { id: '1', name: '张三', email: 'zhangsan@company.com', password: '$2a$10$dummyHash', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=zhangsan', role: 'admin', createdAt: '2024-01-15T08:00:00Z', updatedAt: '2024-01-15T08:00:00Z' },
-      { id: '2', name: '李四', email: 'lisi@company.com', password: '$2a$10$dummyHash', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=lisi', role: 'developer', createdAt: '2024-02-20T10:30:00Z', updatedAt: '2024-02-20T10:30:00Z' },
-      { id: '3', name: '王五', email: 'wangwu@company.com', password: '$2a$10$dummyHash', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=wangwu', role: 'developer', createdAt: '2024-03-10T14:15:00Z', updatedAt: '2024-03-10T14:15:00Z' },
-      { id: '4', name: '赵六', email: 'zhaoliu@company.com', password: '$2a$10$dummyHash', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=zhaoliu', role: 'viewer', createdAt: '2024-04-05T09:45:00Z', updatedAt: '2024-04-05T09:45:00Z' },
+      { id: '1', name: '张三', email: 'zhangsan@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=zhangsan', role: 'admin', createdAt: '2024-01-15T08:00:00Z', updatedAt: '2024-01-15T08:00:00Z' },
+      { id: '2', name: '李四', email: 'lisi@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=lisi', role: 'developer', createdAt: '2024-02-20T10:30:00Z', updatedAt: '2024-02-20T10:30:00Z' },
+      { id: '3', name: '王五', email: 'wangwu@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=wangwu', role: 'developer', createdAt: '2024-03-10T14:15:00Z', updatedAt: '2024-03-10T14:15:00Z' },
+      { id: '4', name: '赵六', email: 'zhaoliu@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=zhaoliu', role: 'viewer', createdAt: '2024-04-05T09:45:00Z', updatedAt: '2024-04-05T09:45:00Z' },
     ];
 
     // Initialize team projects
@@ -221,35 +274,25 @@ class DataStore {
       { id: '2', name: '数据科学组', description: '数据分析与机器学习项目', members: ['1', '2', '3'], harborProjectId: 'data-science', createdAt: '2024-02-01T10:00:00Z' },
     ];
 
-    // Initialize dev environments
-    const devTools: DevTool[] = [
-      { id: '1', name: 'VS Code', icon: 'Code2', version: '1.85.0', configured: true, configGuide: '安装Docker扩展并配置Harbor证书' },
-      { id: '2', name: 'PyCharm', icon: 'Brain', version: '2023.3', configured: true, configGuide: '配置Docker远程解释器' },
-      { id: '3', name: 'JupyterLab', icon: 'BookOpen', version: '4.0.0', configured: false, configGuide: '配置Notebook服务器与镜像推送' },
-      { id: '4', name: 'Docker Desktop', icon: 'Container', version: '4.26.0', configured: true, configGuide: '配置Harbor为不安全注册表' },
-    ];
-
-    this.devEnvironments = [
-      { id: '1', userId: '1', deviceName: 'MacBook-Pro-zhangsan', ipAddress: '192.168.1.100', dockerConfigured: true, harborTrusted: true, associatedTools: devTools.filter(t => t.configured), lastConnected: new Date().toISOString(), status: 'online', createdAt: '2024-01-15T08:00:00Z' },
-      { id: '2', userId: '2', deviceName: 'DESKTOP-LISI', ipAddress: '192.168.1.101', dockerConfigured: true, harborTrusted: false, associatedTools: devTools.slice(0, 2), lastConnected: new Date(Date.now() - 86400000).toISOString(), status: 'offline', createdAt: '2024-02-20T10:30:00Z' },
-    ];
+    // Initialize dev environments (empty by default, must be registered via binding flow)
+    this.devEnvironments = [];
 
     // Initialize images
     this.images = [
-      { id: '1', name: 'ai-model-server', tag: 'v2.1.0', fullName: 'harbor.company.com/ai-platform/ai-model-server:v2.1.0', size: 2.4 * 1024 * 1024 * 1024, digest: 'sha256:abc123def456', pushedAt: new Date().toISOString(), pushedBy: '张三', projectId: '1', vulnerabilities: { critical: 0, high: 2, medium: 5, low: 12 } },
-      { id: '2', name: 'data-pipeline', tag: 'v1.5.2', fullName: 'harbor.company.com/data-science/data-pipeline:v1.5.2', size: 1.8 * 1024 * 1024 * 1024, digest: 'sha256:xyz789uvw012', pushedAt: new Date(Date.now() - 86400000).toISOString(), pushedBy: '李四', projectId: '2', vulnerabilities: { critical: 0, high: 1, medium: 3, low: 8 } },
-      { id: '3', name: 'jupyter-gpu', tag: 'cuda12.1', fullName: 'harbor.company.com/ai-platform/jupyter-gpu:cuda12.1', size: 8.5 * 1024 * 1024 * 1024, digest: 'sha256:gpu456cuda789', pushedAt: new Date(Date.now() - 172800000).toISOString(), pushedBy: '王五', projectId: '1', vulnerabilities: { critical: 0, high: 0, medium: 2, low: 6 } },
-      { id: '4', name: 'ml-training', tag: 'latest', fullName: 'harbor.company.com/ai-platform/ml-training:latest', size: 5.2 * 1024 * 1024 * 1024, digest: 'sha256:mltrain789', pushedAt: new Date(Date.now() - 259200000).toISOString(), pushedBy: '张三', projectId: '1', vulnerabilities: { critical: 0, high: 3, medium: 7, low: 15 } },
-      { id: '5', name: 'inference-api', tag: 'v3.0.0', fullName: 'harbor.company.com/ai-platform/inference-api:v3.0.0', size: 1.2 * 1024 * 1024 * 1024, digest: 'sha256:inference321', pushedAt: new Date(Date.now() - 345600000).toISOString(), pushedBy: '李四', projectId: '1', vulnerabilities: { critical: 0, high: 0, medium: 1, low: 4 } },
+      { id: '1', name: 'ai-model-server', tag: 'v2.1.0', fullName: `${runtimeConfig.harborEndpoint}/ai-platform/ai-model-server:v2.1.0`, size: 2.4 * 1024 * 1024 * 1024, digest: 'sha256:abc123def456', pushedAt: new Date().toISOString(), pushedBy: '张三', projectId: '1', vulnerabilities: { critical: 0, high: 2, medium: 5, low: 12 } },
+      { id: '2', name: 'data-pipeline', tag: 'v1.5.2', fullName: `${runtimeConfig.harborEndpoint}/data-science/data-pipeline:v1.5.2`, size: 1.8 * 1024 * 1024 * 1024, digest: 'sha256:xyz789uvw012', pushedAt: new Date(Date.now() - 86400000).toISOString(), pushedBy: '李四', projectId: '2', vulnerabilities: { critical: 0, high: 1, medium: 3, low: 8 } },
+      { id: '3', name: 'jupyter-gpu', tag: 'cuda12.1', fullName: `${runtimeConfig.harborEndpoint}/ai-platform/jupyter-gpu:cuda12.1`, size: 8.5 * 1024 * 1024 * 1024, digest: 'sha256:gpu456cuda789', pushedAt: new Date(Date.now() - 172800000).toISOString(), pushedBy: '王五', projectId: '1', vulnerabilities: { critical: 0, high: 0, medium: 2, low: 6 } },
+      { id: '4', name: 'ml-training', tag: 'latest', fullName: `${runtimeConfig.harborEndpoint}/ai-platform/ml-training:latest`, size: 5.2 * 1024 * 1024 * 1024, digest: 'sha256:mltrain789', pushedAt: new Date(Date.now() - 259200000).toISOString(), pushedBy: '张三', projectId: '1', vulnerabilities: { critical: 0, high: 3, medium: 7, low: 15 } },
+      { id: '5', name: 'inference-api', tag: 'v3.0.0', fullName: `${runtimeConfig.harborEndpoint}/ai-platform/inference-api:v3.0.0`, size: 1.2 * 1024 * 1024 * 1024, digest: 'sha256:inference321', pushedAt: new Date(Date.now() - 345600000).toISOString(), pushedBy: '李四', projectId: '1', vulnerabilities: { critical: 0, high: 0, medium: 1, low: 4 } },
     ];
 
     // Initialize deployments
     this.deployments = [
-      { id: '1', name: 'ai-model-prod', namespace: 'production', image: 'harbor.company.com/ai-platform/ai-model-server:v2.1.0', replicas: 3, availableReplicas: 3, ports: [{ containerPort: 8080, servicePort: 80, protocol: 'TCP' }], ingressEnabled: true, ingressHost: 'ai-api.company.com', status: 'running', createdAt: '2024-12-10T09:00:00Z', updatedAt: new Date().toISOString(), labels: { app: 'ai-model', env: 'production' }, env: { MODEL_PATH: '/models' }, createdBy: '1' },
-      { id: '2', name: 'data-pipeline-worker', namespace: 'data-science', image: 'harbor.company.com/data-science/data-pipeline:v1.5.2', replicas: 2, availableReplicas: 2, ports: [{ containerPort: 8080, servicePort: 8080, protocol: 'TCP' }], ingressEnabled: false, status: 'running', createdAt: '2024-12-12T14:30:00Z', updatedAt: new Date(Date.now() - 86400000).toISOString(), labels: { app: 'data-pipeline' }, env: { DB_HOST: 'postgres' }, createdBy: '2' },
-      { id: '3', name: 'jupyter-hub', namespace: 'ai-platform', image: 'harbor.company.com/ai-platform/jupyter-gpu:cuda12.1', replicas: 1, availableReplicas: 1, ports: [{ containerPort: 8888, servicePort: 8888, protocol: 'TCP' }], ingressEnabled: true, ingressHost: 'jupyter.company.com', status: 'running', createdAt: '2024-12-08T10:00:00Z', updatedAt: new Date(Date.now() - 172800000).toISOString(), labels: { app: 'jupyter' }, env: { JUPYTER_ENABLE_LAB: 'yes' }, createdBy: '3' },
-      { id: '4', name: 'ml-training-job', namespace: 'training', image: 'harbor.company.com/ai-platform/ml-training:latest', replicas: 0, availableReplicas: 0, ports: [{ containerPort: 8080, servicePort: 8080, protocol: 'TCP' }], ingressEnabled: false, status: 'stopped', createdAt: '2024-12-15T08:00:00Z', updatedAt: new Date(Date.now() - 259200000).toISOString(), labels: { app: 'ml-training' }, env: { EPOCHS: '100' }, createdBy: '1' },
-      { id: '5', name: 'inference-api-staging', namespace: 'staging', image: 'harbor.company.com/ai-platform/inference-api:v3.0.0', replicas: 1, availableReplicas: 0, ports: [{ containerPort: 8080, servicePort: 80, protocol: 'TCP' }], ingressEnabled: true, ingressHost: 'ai-api-staging.company.com', status: 'pending', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), labels: { app: 'inference-api' }, env: { LOG_LEVEL: 'debug' }, createdBy: '2' },
+      { id: '1', name: 'ai-model-prod', namespace: 'production', image: `${runtimeConfig.harborEndpoint}/ai-platform/ai-model-server:v2.1.0`, replicas: 3, availableReplicas: 3, ports: [{ containerPort: 8080, servicePort: 80, protocol: 'TCP' }], ingressEnabled: true, ingressHost: `ai-api.${runtimeConfig.ingressDomain}`, status: 'running', createdAt: '2024-12-10T09:00:00Z', updatedAt: new Date().toISOString(), labels: { app: 'ai-model', env: 'production' }, env: { MODEL_PATH: '/models' }, createdBy: '1' },
+      { id: '2', name: 'data-pipeline-worker', namespace: 'data-science', image: `${runtimeConfig.harborEndpoint}/data-science/data-pipeline:v1.5.2`, replicas: 2, availableReplicas: 2, ports: [{ containerPort: 8080, servicePort: 8080, protocol: 'TCP' }], ingressEnabled: false, status: 'running', createdAt: '2024-12-12T14:30:00Z', updatedAt: new Date(Date.now() - 86400000).toISOString(), labels: { app: 'data-pipeline' }, env: { DB_HOST: 'postgres' }, createdBy: '2' },
+      { id: '3', name: 'jupyter-hub', namespace: 'ai-platform', image: `${runtimeConfig.harborEndpoint}/ai-platform/jupyter-gpu:cuda12.1`, replicas: 1, availableReplicas: 1, ports: [{ containerPort: 8888, servicePort: 8888, protocol: 'TCP' }], ingressEnabled: true, ingressHost: `jupyter.${runtimeConfig.ingressDomain}`, status: 'running', createdAt: '2024-12-08T10:00:00Z', updatedAt: new Date(Date.now() - 172800000).toISOString(), labels: { app: 'jupyter' }, env: { JUPYTER_ENABLE_LAB: 'yes' }, createdBy: '3' },
+      { id: '4', name: 'ml-training-job', namespace: 'training', image: `${runtimeConfig.harborEndpoint}/ai-platform/ml-training:latest`, replicas: 0, availableReplicas: 0, ports: [{ containerPort: 8080, servicePort: 8080, protocol: 'TCP' }], ingressEnabled: false, status: 'stopped', createdAt: '2024-12-15T08:00:00Z', updatedAt: new Date(Date.now() - 259200000).toISOString(), labels: { app: 'ml-training' }, env: { EPOCHS: '100' }, createdBy: '1' },
+      { id: '5', name: 'inference-api-staging', namespace: 'staging', image: `${runtimeConfig.harborEndpoint}/ai-platform/inference-api:v3.0.0`, replicas: 1, availableReplicas: 0, ports: [{ containerPort: 8080, servicePort: 80, protocol: 'TCP' }], ingressEnabled: true, ingressHost: `ai-api-staging.${runtimeConfig.ingressDomain}`, status: 'pending', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), labels: { app: 'inference-api' }, env: { LOG_LEVEL: 'debug' }, createdBy: '2' },
     ];
 
     // Initialize activity logs
@@ -261,10 +304,10 @@ class DataStore {
 
     // Initialize notifications
     this.notifications = [
-      { id: '1', title: '部署成功', message: 'ai-model-prod 已成功更新到 v2.1.0', type: 'success', timestamp: new Date().toISOString(), read: false },
+      { id: '1', title: '部署成功', message: 'ai-model-prod 已成功更新到 v2.1.0', type: 'success', timestamp: new Date().toISOString(), read: false, targetModule: 'deployments', targetResourceId: '1' },
       { id: '2', title: '镜像推送完成', message: 'ai-model-server:v2.1.0 已推送到 Harbor', type: 'info', timestamp: new Date().toISOString(), read: false },
-      { id: '3', title: 'Pod 重启警告', message: 'ai-model-prod-xxx 已重启 1 次', type: 'warning', timestamp: new Date(Date.now() - 86400000).toISOString(), read: true },
-      { id: '4', title: '新部署待处理', message: 'inference-api-staging 正在等待资源', type: 'info', timestamp: new Date().toISOString(), read: false },
+      { id: '3', title: 'Pod 重启警告', message: 'ai-model-prod-xxx 已重启 1 次', type: 'warning', timestamp: new Date(Date.now() - 86400000).toISOString(), read: true, targetModule: 'deployments', targetResourceId: '1' },
+      { id: '4', title: '新部署待处理', message: 'inference-api-staging 正在等待资源', type: 'info', timestamp: new Date().toISOString(), read: false, targetModule: 'deployments', targetResourceId: '5' },
     ];
 
     // Initialize Harbor projects
@@ -311,6 +354,17 @@ class DataStore {
     return { ...user };
   }
 
+  deleteUser(id: string): User | undefined {
+    const index = this.users.findIndex(u => u.id === id);
+    if (index === -1) return undefined;
+    const [deleted] = this.users.splice(index, 1);
+    this.teamProjects = this.teamProjects.map((project) => ({
+      ...project,
+      members: project.members.filter((memberId) => memberId !== id),
+    }));
+    return { ...deleted };
+  }
+
   // Team project methods
   getTeamProjects(): TeamProject[] {
     return this.teamProjects;
@@ -320,13 +374,61 @@ class DataStore {
     return this.teamProjects.find(p => p.id === id);
   }
 
+  createTeamProject(data: {
+    name: string;
+    description?: string;
+    harborProjectId: string;
+    members?: string[];
+  }): TeamProject {
+    const project: TeamProject = {
+      id: uuidv4(),
+      name: data.name,
+      description: data.description || '',
+      members: data.members || [],
+      harborProjectId: data.harborProjectId,
+      createdAt: new Date().toISOString(),
+    };
+    this.teamProjects.push(project);
+    return { ...project };
+  }
+
+  deleteTeamProject(projectId: string): TeamProject | undefined {
+    const index = this.teamProjects.findIndex((project) => project.id === projectId);
+    if (index === -1) return undefined;
+    const [deleted] = this.teamProjects.splice(index, 1);
+    return { ...deleted };
+  }
+
+  addUserToTeamProject(projectId: string, userId: string): TeamProject | undefined {
+    const index = this.teamProjects.findIndex(p => p.id === projectId);
+    if (index === -1) return undefined;
+    const members = new Set(this.teamProjects[index].members);
+    members.add(userId);
+    this.teamProjects[index] = {
+      ...this.teamProjects[index],
+      members: Array.from(members),
+    };
+    return { ...this.teamProjects[index] };
+  }
+
+  removeUserFromTeamProject(projectId: string, userId: string): TeamProject | undefined {
+    const index = this.teamProjects.findIndex(p => p.id === projectId);
+    if (index === -1) return undefined;
+    this.teamProjects[index] = {
+      ...this.teamProjects[index],
+      members: this.teamProjects[index].members.filter((memberId) => memberId !== userId),
+    };
+    return { ...this.teamProjects[index] };
+  }
+
   // Dev environment methods
   getDevEnvironments(): DevEnvironment[] {
-    return this.devEnvironments;
+    return this.devEnvironments.map((environment) => this.withDerivedEnvironmentStatus(environment));
   }
 
   getDevEnvironmentById(id: string): DevEnvironment | undefined {
-    return this.devEnvironments.find(e => e.id === id);
+    const environment = this.devEnvironments.find(e => e.id === id);
+    return environment ? this.withDerivedEnvironmentStatus(environment) : undefined;
   }
 
   createDevEnvironment(data: Partial<DevEnvironment>): DevEnvironment {
@@ -350,7 +452,84 @@ class DataStore {
     const index = this.devEnvironments.findIndex(e => e.id === id);
     if (index === -1) return undefined;
     this.devEnvironments[index] = { ...this.devEnvironments[index], ...data };
-    return this.devEnvironments[index];
+    return this.withDerivedEnvironmentStatus(this.devEnvironments[index]);
+  }
+
+  deleteDevEnvironment(id: string): DevEnvironment | undefined {
+    const index = this.devEnvironments.findIndex((environment) => environment.id === id);
+    if (index === -1) return undefined;
+    const [deleted] = this.devEnvironments.splice(index, 1);
+    return this.withDerivedEnvironmentStatus(deleted);
+  }
+
+  sweepDevEnvironmentStatuses(offlineThresholdMs: number = 1000 * 60 * 5): EnvironmentStatusTransition[] {
+    const transitions: EnvironmentStatusTransition[] = [];
+    const now = Date.now();
+
+    this.devEnvironments = this.devEnvironments.map((environment) => {
+      const lastConnectedAt = new Date(environment.lastConnected).getTime();
+      const nextStatus: 'online' | 'offline' =
+        Number.isFinite(lastConnectedAt) && now - lastConnectedAt < offlineThresholdMs ? 'online' : 'offline';
+
+      if (nextStatus === environment.status) {
+        return environment;
+      }
+
+      transitions.push({
+        id: environment.id,
+        deviceName: environment.deviceName,
+        userId: environment.userId,
+        previousStatus: environment.status,
+        status: nextStatus,
+        lastConnected: environment.lastConnected,
+      });
+
+      return {
+        ...environment,
+        status: nextStatus,
+      };
+    });
+
+    transitions.forEach((transition) => {
+      if (transition.status !== 'offline') {
+        return;
+      }
+
+      const user = this.users.find((item) => item.id === transition.userId);
+      const userName = user?.name || '系统';
+
+      this.addActivityLog({
+        userId: transition.userId,
+        userName,
+        action: '环境离线',
+        resource: '环境',
+        resourceId: transition.id,
+        details: `开发环境 ${transition.deviceName} 心跳超时，已自动标记为离线`,
+        type: 'warning',
+      });
+
+      this.notifications.unshift({
+        id: uuidv4(),
+        title: '开发环境离线',
+        message: `${transition.deviceName} 心跳超时，已自动标记离线`,
+        type: 'warning',
+        timestamp: new Date().toISOString(),
+        read: false,
+        targetModule: 'environment',
+        targetResourceId: transition.id,
+      });
+    });
+
+    return transitions;
+  }
+
+  private withDerivedEnvironmentStatus(environment: DevEnvironment): DevEnvironment {
+    const lastConnectedAt = new Date(environment.lastConnected).getTime();
+    const isOnline = Date.now() - lastConnectedAt < 1000 * 60 * 5;
+    return {
+      ...environment,
+      status: isOnline ? 'online' : 'offline',
+    };
   }
 
   // Image methods
@@ -412,6 +591,7 @@ class DataStore {
       labels: data.labels || {},
       env: data.env || {},
       createdBy: data.createdBy || '',
+      persistence: data.persistence,
     };
     this.deployments.unshift(deployment);
     return deployment;
@@ -432,8 +612,21 @@ class DataStore {
   }
 
   // Activity log methods
-  getActivityLogs(limit: number = 20): ActivityLog[] {
-    return this.activityLogs.slice(0, limit);
+  getActivityLogs(limit: number = 20, filters: ActivityLogFilters = {}): ActivityLog[] {
+    const fromTs = filters.from ? new Date(filters.from).getTime() : undefined;
+    const toTs = filters.to ? new Date(filters.to).getTime() : undefined;
+    return this.activityLogs
+      .filter((log) => {
+        if (filters.resource && log.resource !== filters.resource) return false;
+        if (filters.resourceId && log.resourceId !== filters.resourceId) return false;
+        if (filters.type && log.type !== filters.type) return false;
+        if (filters.userId && log.userId !== filters.userId) return false;
+        const ts = new Date(log.timestamp).getTime();
+        if (Number.isFinite(fromTs) && ts < (fromTs as number)) return false;
+        if (Number.isFinite(toTs) && ts > (toTs as number)) return false;
+        return true;
+      })
+      .slice(0, limit);
   }
 
   addActivityLog(log: Partial<ActivityLog>): ActivityLog {
@@ -457,6 +650,30 @@ class DataStore {
     return this.notifications;
   }
 
+  addNotification(notification: {
+    id?: string;
+    title: string;
+    message: string;
+    hint?: string;
+    type?: 'info' | 'success' | 'warning' | 'error';
+    targetModule?: string;
+    targetResourceId?: string;
+  }): Notification {
+    const next: Notification = {
+      id: notification.id || uuidv4(),
+      title: notification.title,
+      message: notification.message,
+      hint: notification.hint,
+      type: notification.type || 'info',
+      timestamp: new Date().toISOString(),
+      read: false,
+      targetModule: notification.targetModule,
+      targetResourceId: notification.targetResourceId,
+    };
+    this.notifications.unshift(next);
+    return next;
+  }
+
   markNotificationAsRead(id: string): boolean {
     const notification = this.notifications.find(n => n.id === id);
     if (!notification) return false;
@@ -466,6 +683,46 @@ class DataStore {
 
   clearNotifications(): void {
     this.notifications = [];
+  }
+
+  getAuditDigestAlertState(alertId: string): AuditDigestAlertState | undefined {
+    const state = this.auditDigestAlertStates.get(alertId);
+    if (!state) {
+      return undefined;
+    }
+    return {
+      ...state,
+      handledBy: { ...state.handledBy },
+    };
+  }
+
+  setAuditDigestAlertHandled(payload: {
+    alertId: string;
+    fingerprint: string;
+    handledBy: {
+      id: string;
+      name: string;
+    };
+    handledAt?: string;
+  }): AuditDigestAlertState {
+    const state: AuditDigestAlertState = {
+      alertId: payload.alertId,
+      fingerprint: payload.fingerprint,
+      handledAt: payload.handledAt || new Date().toISOString(),
+      handledBy: {
+        id: payload.handledBy.id,
+        name: payload.handledBy.name,
+      },
+    };
+    this.auditDigestAlertStates.set(payload.alertId, state);
+    return {
+      ...state,
+      handledBy: { ...state.handledBy },
+    };
+  }
+
+  clearAuditDigestAlertHandled(alertId: string): boolean {
+    return this.auditDigestAlertStates.delete(alertId);
   }
 
   // Harbor methods
@@ -480,15 +737,84 @@ class DataStore {
 
   // Dashboard stats
   getDashboardStats() {
+    const pendingDeployments = this.deployments.filter((deployment) => deployment.status === 'pending').length;
+    const failedDeployments = this.deployments.filter((deployment) => deployment.status === 'failed').length;
+    const warningEvents = this.notifications.filter((notification) => notification.type === 'warning').length;
+    const digestThresholdRaw = Number(process.env.AUDIT_DIGEST_CONSECUTIVE_FAILURE_THRESHOLD || '3');
+    const digestThreshold = Number.isFinite(digestThresholdRaw) && digestThresholdRaw > 0 ? Math.floor(digestThresholdRaw) : 3;
+    const now = Date.now();
+    const dayAgo = now - 24 * 60 * 60 * 1000;
+    const digestLogs = this.activityLogs
+      .filter((log) => log.action.includes('校验审计摘要'))
+      .filter((log) => {
+        const timestamp = new Date(log.timestamp).getTime();
+        return Number.isFinite(timestamp) && timestamp >= dayAgo;
+      })
+      .sort((left, right) => new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime());
+    const isFailure = (detail: string) =>
+      detail.includes('摘要不一致') || detail.includes('校验失败') || detail.includes('缺少摘要');
+    const failedLogs = digestLogs.filter((log) => isFailure(log.details));
+    const grouped = new Map<string, typeof digestLogs>();
+    digestLogs.forEach((log) => {
+      if (!grouped.has(log.resourceId)) {
+        grouped.set(log.resourceId, []);
+      }
+      grouped.get(log.resourceId)?.push(log);
+    });
+    let maxDigestConsecutiveFailure = 0;
+    let digestConsecutiveFailureAlerts = 0;
+    grouped.forEach((logsByDeployment) => {
+      let streak = 0;
+      for (const log of logsByDeployment) {
+        if (isFailure(log.details)) {
+          streak += 1;
+        } else {
+          break;
+        }
+      }
+      if (streak >= digestThreshold) {
+        digestConsecutiveFailureAlerts += 1;
+      }
+      if (streak > maxDigestConsecutiveFailure) {
+        maxDigestConsecutiveFailure = streak;
+      }
+    });
+
     return {
       totalImages: this.images.length,
       totalDeployments: this.deployments.length,
       runningPods: this.deployments.filter(d => d.status === 'running').reduce((sum, d) => sum + d.availableReplicas, 0),
       totalUsers: this.users.length,
+      alerts: {
+        pendingDeployments,
+        failedDeployments,
+        warningEvents,
+      },
       recentActivities: this.activityLogs.slice(0, 5),
       systemHealth: {
-        status: 'healthy' as const,
-        message: '所有系统运行正常',
+        status:
+          failedDeployments > 0
+            ? ('critical' as const)
+            : pendingDeployments > 0 || warningEvents > 0 || digestConsecutiveFailureAlerts > 0
+            ? ('warning' as const)
+            : ('healthy' as const),
+        message:
+          failedDeployments > 0
+            ? '存在失败部署，请立即处理'
+            : digestConsecutiveFailureAlerts > 0
+            ? `审计摘要存在连续失败告警（阈值 ${digestThreshold} 次）`
+            : pendingDeployments > 0 || warningEvents > 0
+            ? '存在待处理部署告警，请优先检查'
+            : '所有系统运行正常',
+      },
+      governance: {
+        digestVerificationTotal24h: digestLogs.length,
+        digestVerificationFailed24h: failedLogs.length,
+        digestConsecutiveFailureThreshold: digestThreshold,
+        digestConsecutiveFailureAlerts,
+        digestConsecutiveFailureOpenAlerts: digestConsecutiveFailureAlerts,
+        digestConsecutiveFailureHandledAlerts: 0,
+        maxDigestConsecutiveFailure,
       },
     };
   }

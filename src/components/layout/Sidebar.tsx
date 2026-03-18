@@ -8,6 +8,7 @@ import {
   Activity,
   Users,
   Settings,
+  ServerCog,
   ChevronLeft,
   ChevronRight,
   Brain,
@@ -27,6 +28,7 @@ const navItems: NavItem[] = [
   { id: 'deployments', label: '应用部署', icon: Rocket },
   { id: 'monitor', label: '运维监控', icon: Activity },
   { id: 'permissions', label: '权限管理', icon: Users },
+  { id: 'platform', label: '平台配置', icon: ServerCog },
 ];
 
 export function Sidebar() {
@@ -122,8 +124,12 @@ export function Sidebar() {
       {/* Bottom Section */}
       <div className="absolute bottom-0 left-0 right-0 p-3 border-t border-[#474951]">
         <button
+          onClick={() => setActiveModule('platform')}
           className={cn(
-            'w-full flex items-center gap-3 px-3 py-3 rounded-xl text-[#d5d5d5] hover:bg-[#474951] hover:text-white transition-all duration-300 group'
+            'w-full flex items-center gap-3 px-3 py-3 rounded-xl transition-all duration-300 group',
+            activeModule === 'platform'
+              ? 'bg-[#ff6a3d] text-white'
+              : 'text-[#d5d5d5] hover:bg-[#474951] hover:text-white'
           )}
         >
           <Settings className="w-5 h-5 flex-shrink-0 group-hover:rotate-90 transition-transform duration-500" />

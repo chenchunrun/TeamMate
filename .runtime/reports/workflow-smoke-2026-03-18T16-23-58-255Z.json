@@ -1,0 +1,87 @@
+{
+  "generatedAt": "2026-03-18T16:23:58.558Z",
+  "apiBase": "http://127.0.0.1:3001/api",
+  "strictIngress": false,
+  "result": "passed",
+  "error": null,
+  "total": 15,
+  "failed": 0,
+  "warning": 1,
+  "steps": [
+    {
+      "name": "登录(admin)",
+      "status": "passed",
+      "detail": "zhangsan@company.com"
+    },
+    {
+      "name": "登录(developer)",
+      "status": "passed",
+      "detail": "lisi@company.com"
+    },
+    {
+      "name": "读取平台运行态",
+      "status": "passed",
+      "detail": "k8s=mock, ingressDomain=ai-platform.office.local"
+    },
+    {
+      "name": "校验网络闭环策略",
+      "status": "passed",
+      "detail": "workspaceClosure=true, outbound=disabled, externalDataExchange=blocked"
+    },
+    {
+      "name": "读取团队项目",
+      "status": "passed",
+      "detail": "AI平台组 (1)"
+    },
+    {
+      "name": "管理员邀请成员",
+      "status": "passed",
+      "detail": "invite-e2e-038333@company.com (mock)"
+    },
+    {
+      "name": "受邀成员激活账号",
+      "status": "passed",
+      "detail": "invite-e2e-038333@company.com"
+    },
+    {
+      "name": "开发者提交镜像推送审批",
+      "status": "passed",
+      "detail": "179b1dae-c979-402e-9f60-4e10ecf0ba94"
+    },
+    {
+      "name": "管理员审批镜像推送",
+      "status": "passed",
+      "detail": "executed / task=5b6b33fd-d1a3-40ad-babc-c66ff4b9b6e4"
+    },
+    {
+      "name": "阻止公网域名 Ingress",
+      "status": "passed",
+      "detail": "public.example.com 已被拒绝"
+    },
+    {
+      "name": "读取部署列表",
+      "status": "passed",
+      "detail": "ai-model-prod (1)"
+    },
+    {
+      "name": "开发者提交发布审批",
+      "status": "passed",
+      "detail": "dfceeb9f-5bf3-4db8-9d19-6bb2ae0c07da"
+    },
+    {
+      "name": "管理员审批发布并执行",
+      "status": "passed",
+      "detail": "approved"
+    },
+    {
+      "name": "下发平台办公网 Ingress",
+      "status": "passed",
+      "detail": "mock"
+    },
+    {
+      "name": "校验平台办公网 Ingress",
+      "status": "warning",
+      "detail": "mode=mock, verification=skipped"
+    }
+  ]
+}
