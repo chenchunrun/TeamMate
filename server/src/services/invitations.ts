@@ -19,7 +19,7 @@ export interface InvitationRecord {
 class InvitationsService {
   private readonly invites = new Map<string, InvitationRecord>();
   private readonly defaultTtlHours = (() => {
-    const raw = Number(process.env.INVITE_TTL_HOURS || '72');
+    const raw = Number(process.env.INVITE_TTL_HOURS || '24');
     if (!Number.isFinite(raw) || raw <= 0) {
       return 72;
     }

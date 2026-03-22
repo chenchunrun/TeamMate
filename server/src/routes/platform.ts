@@ -1,6 +1,6 @@
 import { Router, Response } from 'express';
 import { body, validationResult } from 'express-validator';
-import { AuthRequest, requireRole } from '../middleware/auth';
+import { AuthRequest, authMiddleware, requireRole } from '../middleware/auth';
 import { ApiResponse } from '../types';
 import { getPlatformConfig, runtimeConfig, updatePlatformConfig } from '../config/platform';
 import { harborService } from '../services/harbor';
@@ -282,7 +282,7 @@ function buildNetworkAuditReport() {
   };
 }
 
-router.get('/config', (_req: AuthRequest, res: Response) => {
+router.get('/config', authMiddleware, (_req: AuthRequest, res: Response) => {
   res.json({
     success: true,
     data: getPlatformConfig(),

@@ -344,6 +344,20 @@ export interface DeploymentManifestImportResult {
   deployments: Deployment[];
 }
 
+export interface DeploymentManifestValidationResult {
+  mode: 'mock' | 'real';
+  valid: boolean;
+  parsedDocuments: number;
+  applicableDocuments: number;
+  skipped: Array<{
+    kind: string;
+    namespace: string;
+    name: string;
+    reason: string;
+  }>;
+  warnings: string[];
+}
+
 export interface ResourceRequirements {
   limits: {
     cpu: string;

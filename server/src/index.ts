@@ -41,16 +41,52 @@ const PORT = process.env.PORT || 3001;
 const ENVIRONMENT_STATUS_SWEEP_INTERVAL_MS = 60 * 1000;
 let environmentStatusSweepTimer: NodeJS.Timeout | undefined;
 
+function isAllowedCorsOrigin(origin: string | undefined) {
+  const isProduction = process.env.NODE_ENV === 'production';
+
+  // Allow requests without Origin header (e.g., CLI tools, curl) in development
+  if (!origin) {
+    return !isProduction;
+  }
+
+  const configuredOrigins = String(process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  // Production: strict whitelist match only
+  if (isProduction) {
+    return configuredOrigins.includes(origin);
+  }
+
+  // Development: allow localhost variations and configured origins
+  try {
+    const url = new URL(origin);
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      return false;
+    }
+    const host = url.hostname;
+    // Allow localhost and 127.0.0.1 for dev
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return true;
+    }
+    return configuredOrigins.includes(origin);
+  } catch {
+    return false;
+  }
+}
+
 // Security middleware
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      styleSrc: ["'self'", "'unsafe-inline'"],
+      styleSrc: ["'self'"],
       scriptSrc: ["'self'"],
       imgSrc: ["'self'", 'data:', 'https:'],
     },
   },
+  referrerPolicy: { policy: 'no-referrer' },
 }));
 
 // Rate limiting (configurable, with safer defaults for dashboard polling /联调)
@@ -63,9 +99,34 @@ const limiter = rateLimit({
 });
 app.use('/api/', limiter);
 
+// Auth endpoint specific rate limiting - stricter limits for sensitive endpoints
+const loginLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 5, // 5 requests per minute for login
+  message: { error: 'Too many login attempts, please try again later.' },
+});
+
+const registerLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 10, // 10 requests per minute for register
+  message: { error: 'Too many registration attempts, please try again later.' },
+});
+
+const refreshLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 3, // 3 requests per minute for token refresh
+  message: { error: 'Too many token refresh attempts, please try again later.' },
+});
+
 // CORS configuration
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+  origin: (origin, callback) => {
+    if (isAllowedCorsOrigin(origin)) {
+      callback(null, true);
+      return;
+    }
+    callback(new Error(`Not allowed by CORS: ${origin}`));
+  },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
@@ -77,8 +138,8 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(cookieParser());
 app.use(compression());
 
-// Logging middleware
-app.use(morgan('combined'));
+// Logging middleware - avoid logging Authorization header to prevent JWT leakage
+app.use(morgan(':method :url :status :res[content-length] - :response-time ms'));
 
 // Health check endpoint
 app.get('/health', (req, res) => {
@@ -91,7 +152,13 @@ app.get('/health', (req, res) => {
 });
 
 // API routes
-app.use('/api/auth', authRoutes);
+// Auth routes with specific rate limiting for sensitive endpoints
+const authRouter = express.Router();
+authRouter.use('/login', loginLimiter);
+authRouter.use('/register', registerLimiter);
+authRouter.use('/refresh', refreshLimiter);
+authRouter.use(authRoutes);
+app.use('/api/auth', authRouter);
 app.use('/api/environments', environmentPublicRoutes);
 app.use('/api/users', authMiddleware, userRoutes);
 app.use('/api/environments', authMiddleware, environmentRoutes);
@@ -145,6 +212,7 @@ wss.on('connection', (ws) => {
         case 'agent_auth': {
           const environmentId = typeof data.environmentId === 'string' ? data.environmentId : '';
           const token = typeof data.token === 'string' ? data.token : '';
+          const userId = typeof data.userId === 'string' ? data.userId : '';
           const ipAddress = typeof data.ipAddress === 'string' ? data.ipAddress : undefined;
           const clientType = typeof data.clientType === 'string' ? data.clientType : undefined;
           const userAgent = typeof data.userAgent === 'string' ? data.userAgent : undefined;
@@ -169,6 +237,18 @@ wss.on('connection', (ws) => {
               clientType,
               userAgent,
             });
+            // Verify the userId matches the environment's owner
+            if (userId && environment.userId !== userId) {
+              ws.send(
+                JSON.stringify({
+                  type: 'agent_auth_result',
+                  ok: false,
+                  error: 'userId mismatch',
+                  timestamp: new Date().toISOString(),
+                })
+              );
+              break;
+            }
             client.agentSession = {
               environmentId,
               token,

@@ -1,9 +1,31 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
 import { ApiResponse, AuthUser } from '../types';
 
 const DEFAULT_JWT_SECRET = 'your-super-secret-jwt-key';
-const JWT_SECRET = process.env.JWT_SECRET || DEFAULT_JWT_SECRET;
+const DEV_SECRET_FILE = join(process.cwd(), '.runtime', 'jwt-secret.key');
+
+function loadOrGenerateDevSecret(): string {
+  const dir = dirname(DEV_SECRET_FILE);
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true });
+  }
+  if (existsSync(DEV_SECRET_FILE)) {
+    const secret = readFileSync(DEV_SECRET_FILE, 'utf-8').trim();
+    if (secret.length >= 32) {
+      return secret;
+    }
+  }
+  const secret = crypto.randomBytes(64).toString('hex');
+  writeFileSync(DEV_SECRET_FILE, secret, { mode: 0o600 });
+  return secret;
+}
+
+const JWT_SECRET = process.env.JWT_SECRET
+  || (process.env.NODE_ENV === 'production' ? DEFAULT_JWT_SECRET : loadOrGenerateDevSecret());
 if (process.env.NODE_ENV === 'production' && JWT_SECRET === DEFAULT_JWT_SECRET) {
   throw new Error('JWT_SECRET must be configured in production');
 }
@@ -14,15 +36,18 @@ export interface AuthRequest extends Request {
 
 export const authMiddleware = (req: Request, res: Response, next: NextFunction) => {
   const authHeader = req.headers.authorization;
+  const bearerToken = authHeader && authHeader.startsWith('Bearer ')
+    ? authHeader.split(' ')[1]
+    : null;
+  const cookieToken = (req as Request & { cookies?: Record<string, string> }).cookies?.auth_token;
+  const token = bearerToken || cookieToken;
 
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  if (!token) {
     return res.status(401).json({
       success: false,
       error: 'Authentication required',
     } as ApiResponse);
   }
-
-  const token = authHeader.split(' ')[1];
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as AuthUser;
@@ -53,20 +78,14 @@ export const requireRole = (...roles: string[]) => {
 
 export const generateToken = (user: AuthUser): string => {
   return jwt.sign(
-    {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-      avatar: user.avatar,
-    },
+    { id: user.id },
     JWT_SECRET,
-    { expiresIn: '7d' }
+    { algorithm: 'HS256', expiresIn: '1h' }
   );
 };
 
 export const generateRefreshToken = (userId: string): string => {
-  return jwt.sign({ id: userId, type: 'refresh' }, JWT_SECRET, { expiresIn: '30d' });
+  return jwt.sign({ id: userId, type: 'refresh' }, JWT_SECRET, { expiresIn: '7d' });
 };
 
 export const verifyRefreshToken = (token: string): string | null => {

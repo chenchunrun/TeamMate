@@ -8,6 +8,7 @@ import type {
   Deployment,
   DeploymentHealthCheckReport,
   DeploymentManifestImportResult,
+  DeploymentManifestValidationResult,
   DeploymentConfig,
   K8sCluster,
   K8sEventSummary,
@@ -595,7 +596,26 @@ class K8sService {
         },
       });
 
-    if (config.ingressEnabled && config.ingressHost && this.networkingApi) {
+    if (config.ingressEnabled && this.networkingApi) {
+      const pathRule: k8s.V1IngressRule = {
+        http: {
+          paths: [
+            {
+              path: '/',
+              pathType: 'Prefix',
+              backend: {
+                service: {
+                  name: config.name,
+                  port: { number: config.ports?.[0]?.servicePort || 80 },
+                },
+              },
+            },
+          ],
+        },
+      };
+      if (config.ingressHost) {
+        pathRule.host = config.ingressHost;
+      }
       await this.networkingApi.createNamespacedIngress(config.namespace, {
           apiVersion: 'networking.k8s.io/v1',
           kind: 'Ingress',
@@ -610,25 +630,7 @@ class K8sService {
           },
           spec: {
             ingressClassName: runtimeConfig.ingressClassName,
-            rules: [
-              {
-                host: config.ingressHost,
-                http: {
-                  paths: [
-                    {
-                      path: '/',
-                      pathType: 'Prefix',
-                      backend: {
-                        service: {
-                          name: config.name,
-                          port: { number: config.ports?.[0]?.servicePort || 80 },
-                        },
-                      },
-                    },
-                  ],
-                },
-              },
-            ],
+            rules: [pathRule],
           },
         });
     }
@@ -744,6 +746,93 @@ class K8sService {
       skipped,
       warnings,
       deployments: deployments.filter((item): item is Deployment => Boolean(item)),
+    };
+  }
+
+  validateDeploymentManifestBundle(manifest: string): DeploymentManifestValidationResult {
+    const documents = YAML.parseAllDocuments(manifest)
+      .map((doc) => doc.toJSON() as Record<string, unknown> | null)
+      .filter((doc): doc is Record<string, unknown> => Boolean(doc));
+    const skipped: DeploymentManifestValidationResult['skipped'] = [];
+    const warnings: string[] = [];
+    let applicableDocuments = 0;
+    const supportedKinds = new Set([
+      'Namespace',
+      'PersistentVolumeClaim',
+      'Deployment',
+      'Service',
+      'Ingress',
+    ]);
+
+    if (!documents.length) {
+      return {
+        mode: this.mode,
+        valid: false,
+        parsedDocuments: 0,
+        applicableDocuments: 0,
+        skipped: [
+          {
+            kind: 'Unknown',
+            namespace: 'default',
+            name: '-',
+            reason: '未解析到有效 YAML 文档',
+          },
+        ],
+        warnings: ['请提供至少一个 Kubernetes 资源文档。'],
+      };
+    }
+
+    documents.forEach((item) => {
+      const kind = String(item.kind || '').trim();
+      const metadata = (item.metadata || {}) as Record<string, unknown>;
+      const name = String(metadata.name || '').trim();
+      const namespace = String(metadata.namespace || 'default').trim() || 'default';
+
+      if (!kind || !name) {
+        skipped.push({
+          kind: kind || 'Unknown',
+          namespace,
+          name: name || '-',
+          reason: '缺少 kind 或 metadata.name',
+        });
+        return;
+      }
+
+      if (!supportedKinds.has(kind)) {
+        skipped.push({
+          kind,
+          namespace,
+          name,
+          reason: `当前不支持导入 ${kind}`,
+        });
+        return;
+      }
+
+      if (kind === 'Ingress') {
+        const hosts = this.collectIngressHosts(item as unknown as k8s.V1Ingress);
+        const invalidHosts = hosts.filter((host) => !this.isOfficeIngressHost(host));
+        if (invalidHosts.length > 0) {
+          skipped.push({
+            kind,
+            namespace,
+            name,
+            reason: `Ingress host 非办公网域: ${invalidHosts.join(', ')}`,
+          });
+          warnings.push(`仅允许 ${runtimeConfig.ingressDomain} 域名，已标记 ${namespace}/${name}`);
+          return;
+        }
+      }
+
+      applicableDocuments += 1;
+    });
+
+    return {
+      mode: this.mode,
+      valid: skipped.length === 0 && applicableDocuments > 0,
+      parsedDocuments: documents.length,
+      applicableDocuments,
+      skipped,
+      warnings,
     };
   }
 
@@ -1487,7 +1576,25 @@ class K8sService {
   }
 
   private isOfficeIngressHost(host: string): boolean {
-    return host === runtimeConfig.ingressDomain || host.endsWith(`.${runtimeConfig.ingressDomain}`);
+    if (host === runtimeConfig.ingressDomain || host.endsWith(`.${runtimeConfig.ingressDomain}`)) {
+      return true;
+    }
+    return this.isPrivateIPv4(host);
+  }
+
+  private isPrivateIPv4(host: string): boolean {
+    const segments = host.split('.');
+    if (segments.length !== 4 || !segments.every((segment) => /^\d+$/.test(segment))) {
+      return false;
+    }
+    const [a, b, c, d] = segments.map((segment) => Number(segment));
+    if ([a, b, c, d].some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+      return false;
+    }
+    if (a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    return false;
   }
 
   private async evaluateDeploymentHealth(deploymentId: string): Promise<DeploymentHealthCheckReport> {

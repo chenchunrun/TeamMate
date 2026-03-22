@@ -22,8 +22,8 @@ const platformRolePermissions = {
 
 function buildInviteAcceptUrl(req: AuthRequest, token: string) {
   const base = process.env.INVITE_ACCEPT_URL || `${req.protocol}://${req.get('host')}/`;
-  const separator = base.includes('?') ? '&' : '?';
-  return `${base}${separator}inviteToken=${encodeURIComponent(token)}`;
+  // Use path parameter instead of query string to avoid token leakage in logs
+  return `${base.replace(/\/$/, '')}/invitations/accept/${encodeURIComponent(token)}`;
 }
 
 function toHarborProjectId(value: string) {

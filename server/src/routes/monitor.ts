@@ -1,5 +1,5 @@
 import { Router, Response } from 'express';
-import { AuthRequest } from '../middleware/auth';
+import { AuthRequest, requireRole } from '../middleware/auth';
 import { store } from '../services/store';
 import { ApiResponse } from '../types';
 import { monitorService } from '../services/monitor';
@@ -7,7 +7,7 @@ import { monitorService } from '../services/monitor';
 const router = Router();
 
 // Get dashboard stats
-router.get('/dashboard', (req: AuthRequest, res: Response) => {
+router.get('/dashboard', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   monitorService.getDashboardStats().then((stats) => {
     res.json({
       success: true,
@@ -22,7 +22,7 @@ router.get('/dashboard', (req: AuthRequest, res: Response) => {
 });
 
 // Get app metrics
-router.get('/metrics/:deploymentId', (req: AuthRequest, res: Response) => {
+router.get('/metrics/:deploymentId', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   monitorService.getDeploymentMetrics(req.params.deploymentId).then((metrics) => {
     if (!metrics) {
       return res.status(404).json({
@@ -42,7 +42,7 @@ router.get('/metrics/:deploymentId', (req: AuthRequest, res: Response) => {
   });
 });
 
-router.get('/anomalies/:deploymentId', (req: AuthRequest, res: Response) => {
+router.get('/anomalies/:deploymentId', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   monitorService.getDeploymentAnomalyReport(req.params.deploymentId).then((report) => {
     if (!report) {
       return res.status(404).json({
@@ -63,7 +63,7 @@ router.get('/anomalies/:deploymentId', (req: AuthRequest, res: Response) => {
 });
 
 // Get activity logs
-router.get('/activities', (req: AuthRequest, res: Response) => {
+router.get('/activities', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   try {
     const limit = parseInt(req.query.limit as string) || 20;
     const resource = typeof req.query.resource === 'string' ? req.query.resource : undefined;
@@ -96,6 +96,14 @@ router.get('/activities', (req: AuthRequest, res: Response) => {
 
 router.post('/activities', (req: AuthRequest, res: Response) => {
   try {
+    // Reject activity log creation from unauthenticated requests
+    if (!req.user?.id) {
+      return res.status(401).json({
+        success: false,
+        error: 'Authentication required to create activity logs',
+      } as ApiResponse);
+    }
+
     const action = typeof req.body?.action === 'string' ? req.body.action.trim() : '';
     const resource = typeof req.body?.resource === 'string' ? req.body.resource.trim() : '';
     const resourceId = typeof req.body?.resourceId === 'string' ? req.body.resourceId.trim() : '';
@@ -116,8 +124,8 @@ router.post('/activities', (req: AuthRequest, res: Response) => {
     }
 
     const activity = store.addActivityLog({
-      userId: req.user?.id || 'unknown',
-      userName: req.user?.name || '未知用户',
+      userId: req.user.id,
+      userName: req.user.name || '未知用户',
       action,
       resource,
       resourceId,
@@ -138,7 +146,7 @@ router.post('/activities', (req: AuthRequest, res: Response) => {
 });
 
 // Get notifications
-router.get('/notifications', (req: AuthRequest, res: Response) => {
+router.get('/notifications', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   monitorService.getNotifications().then((notifications) => {
     res.json({
       success: true,
@@ -152,7 +160,7 @@ router.get('/notifications', (req: AuthRequest, res: Response) => {
   });
 });
 
-router.get('/release-alerts', (req: AuthRequest, res: Response) => {
+router.get('/release-alerts', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 10;
   const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 10;
   monitorService.getReleaseRollbackAlerts(limit).then((alerts) => {
@@ -168,7 +176,7 @@ router.get('/release-alerts', (req: AuthRequest, res: Response) => {
   });
 });
 
-router.get('/ops-audits', (req: AuthRequest, res: Response) => {
+router.get('/ops-audits', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
   const actionType =
     req.query.actionType === 'restart' || req.query.actionType === 'stop' || req.query.actionType === 'rollback'
@@ -205,7 +213,7 @@ router.get('/ops-audits', (req: AuthRequest, res: Response) => {
   });
 });
 
-router.get('/ops-audits/export', (req: AuthRequest, res: Response) => {
+router.get('/ops-audits/export', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
   const actionType =
     req.query.actionType === 'restart' || req.query.actionType === 'stop' || req.query.actionType === 'rollback'
@@ -224,9 +232,12 @@ router.get('/ops-audits/export', (req: AuthRequest, res: Response) => {
     from,
     to,
   }).then((content) => {
+    if (!req.user?.id) {
+      throw new Error('User not authenticated');
+    }
     store.addActivityLog({
-      userId: req.user?.id || 'unknown',
-      userName: req.user?.name || '未知用户',
+      userId: req.user.id,
+      userName: req.user.name || '未知用户',
       action: '导出运维联动审计',
       resource: '部署',
       resourceId: deploymentId || 'all',
@@ -245,7 +256,7 @@ router.get('/ops-audits/export', (req: AuthRequest, res: Response) => {
   });
 });
 
-router.get('/audit-digest-verifications', (req: AuthRequest, res: Response) => {
+router.get('/audit-digest-verifications', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
   const result =
     req.query.result === 'passed' ||
@@ -287,7 +298,7 @@ router.get('/audit-digest-verifications', (req: AuthRequest, res: Response) => {
   });
 });
 
-router.get('/audit-digest-verifications/export', (req: AuthRequest, res: Response) => {
+router.get('/audit-digest-verifications/export', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
   const result =
     req.query.result === 'passed' ||
@@ -311,9 +322,12 @@ router.get('/audit-digest-verifications/export', (req: AuthRequest, res: Respons
     from,
     to,
   }).then((content) => {
+    if (!req.user?.id) {
+      throw new Error('User not authenticated');
+    }
     store.addActivityLog({
-      userId: req.user?.id || 'unknown',
-      userName: req.user?.name || '未知用户',
+      userId: req.user.id,
+      userName: req.user.name || '未知用户',
       action: '导出摘要校验审计',
       resource: '部署',
       resourceId: deploymentId || 'all',
@@ -332,7 +346,7 @@ router.get('/audit-digest-verifications/export', (req: AuthRequest, res: Respons
   });
 });
 
-router.get('/audit-digest-alerts', (req: AuthRequest, res: Response) => {
+router.get('/audit-digest-alerts', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   const status =
     req.query.status === 'open' || req.query.status === 'handled'
       ? req.query.status
@@ -361,9 +375,16 @@ router.get('/audit-digest-alerts', (req: AuthRequest, res: Response) => {
 });
 
 router.post('/audit-digest-alerts/:id/handle', (req: AuthRequest, res: Response) => {
+  if (!req.user?.id) {
+    return res.status(401).json({
+      success: false,
+      error: 'Authentication required',
+    } as ApiResponse);
+  }
+  const actor = req.user;
   monitorService.markAuditDigestGovernanceAlertHandled(req.params.id, {
-    id: req.user?.id || 'unknown',
-    name: req.user?.name || '未知用户',
+    id: actor.id,
+    name: actor.name || '未知用户',
   }).then((alert) => {
     if (!alert) {
       return res.status(404).json({
@@ -372,8 +393,8 @@ router.post('/audit-digest-alerts/:id/handle', (req: AuthRequest, res: Response)
       } as ApiResponse);
     }
     store.addActivityLog({
-      userId: req.user?.id || 'unknown',
-      userName: req.user?.name || '未知用户',
+      userId: actor.id,
+      userName: actor.name || '未知用户',
       action: '确认摘要连败告警',
       resource: '部署',
       resourceId: alert.deploymentId,
@@ -393,6 +414,13 @@ router.post('/audit-digest-alerts/:id/handle', (req: AuthRequest, res: Response)
 });
 
 router.post('/audit-digest-alerts/:id/reopen', (req: AuthRequest, res: Response) => {
+  if (!req.user?.id) {
+    return res.status(401).json({
+      success: false,
+      error: 'Authentication required',
+    } as ApiResponse);
+  }
+  const actor = req.user;
   monitorService.reopenAuditDigestGovernanceAlert(req.params.id).then((alert) => {
     if (!alert) {
       return res.status(404).json({
@@ -401,8 +429,8 @@ router.post('/audit-digest-alerts/:id/reopen', (req: AuthRequest, res: Response)
       } as ApiResponse);
     }
     store.addActivityLog({
-      userId: req.user?.id || 'unknown',
-      userName: req.user?.name || '未知用户',
+      userId: actor.id,
+      userName: actor.name || '未知用户',
       action: '重新打开摘要连败告警',
       resource: '部署',
       resourceId: alert.deploymentId,

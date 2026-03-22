@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { body, validationResult } from 'express-validator';
-import { AuthRequest } from '../middleware/auth';
+import { AuthRequest, requireRole } from '../middleware/auth';
 import { store } from '../services/store';
 import { ApiResponse, User } from '../types';
 
@@ -13,7 +13,7 @@ const sanitizeUser = (user: User): Omit<User, 'password'> => {
 };
 
 // Get all users
-router.get('/', (req: AuthRequest, res: Response) => {
+router.get('/', requireRole('admin'), (req: AuthRequest, res: Response) => {
   try {
     const users = store.getUsers().map((user) => sanitizeUser(user));
     res.json({

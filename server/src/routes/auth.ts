@@ -4,16 +4,48 @@ import { body, validationResult } from 'express-validator';
 import { store } from '../services/store';
 import { ApiResponse, LoginRequest, RegisterRequest } from '../types';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
+import { z } from 'zod';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
 import { v4 as uuidv4 } from 'uuid';
 import { invitationsService } from '../services/invitations';
 
 const router = Router();
 const DEFAULT_JWT_SECRET = 'your-super-secret-jwt-key';
-const JWT_SECRET = process.env.JWT_SECRET || DEFAULT_JWT_SECRET;
+const DEV_SECRET_FILE = join(process.cwd(), '.runtime', 'jwt-secret.key');
+
+function loadOrGenerateDevSecret(): string {
+  const dir = dirname(DEV_SECRET_FILE);
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true });
+  }
+  if (existsSync(DEV_SECRET_FILE)) {
+    const secret = readFileSync(DEV_SECRET_FILE, 'utf-8').trim();
+    if (secret.length >= 32) {
+      return secret;
+    }
+  }
+  const secret = crypto.randomBytes(64).toString('hex');
+  writeFileSync(DEV_SECRET_FILE, secret, { mode: 0o600 });
+  return secret;
+}
+
+const JWT_SECRET = process.env.JWT_SECRET
+  || (process.env.NODE_ENV === 'production' ? DEFAULT_JWT_SECRET : loadOrGenerateDevSecret());
 if (process.env.NODE_ENV === 'production' && JWT_SECRET === DEFAULT_JWT_SECRET) {
   throw new Error('JWT_SECRET must be configured in production');
 }
+
+// Password complexity schema: min 12 chars, requires upper, lower, digit, special
+const passwordSchema = z
+  .string()
+  .min(12, 'Password must be at least 12 characters')
+  .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
+  .regex(/[a-z]/, 'Password must contain at least one lowercase letter')
+  .regex(/[0-9]/, 'Password must contain at least one digit')
+  .regex(/[^A-Za-z0-9]/, 'Password must contain at least one special character');
 const ACCESS_TOKEN_EXPIRES_IN = (process.env.JWT_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'];
 const REFRESH_TOKEN_EXPIRES_IN = (process.env.JWT_REFRESH_EXPIRES_IN || '30d') as jwt.SignOptions['expiresIn'];
 
@@ -97,6 +129,12 @@ router.post(
         avatar: user.avatar,
       });
 
+      const isProd = process.env.NODE_ENV === 'production';
+      const refreshToken = issueRefreshToken(user.id);
+      res.setHeader('Set-Cookie', [
+        `auth_token=${token}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${7 * 24 * 60 * 60}`,
+        `auth_refresh_token=${refreshToken}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${30 * 24 * 60 * 60}`,
+      ]);
       res.json({
         success: true,
         data: {
@@ -147,7 +185,14 @@ router.post(
   [
     body('name').notEmpty().withMessage('Name is required'),
     body('email').isEmail().withMessage('Invalid email'),
-    body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
+    body('password').custom((value) => {
+      const result = passwordSchema.safeParse(value);
+      if (!result.success) {
+        const issue = result.error.issues?.[0];
+        throw new Error(issue?.message || 'Password validation failed');
+      }
+      return true;
+    }),
   ],
   async (req: Request, res: Response) => {
     const errors = validationResult(req);
@@ -185,6 +230,13 @@ router.post(
         avatar: user.avatar,
       });
 
+      const isProd = process.env.NODE_ENV === 'production';
+      const refreshToken = issueRefreshToken(user.id);
+      res.setHeader('Set-Cookie', [
+        `auth_token=${token}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${7 * 24 * 60 * 60}`,
+        `auth_refresh_token=${refreshToken}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${30 * 24 * 60 * 60}`,
+      ]);
+
       res.status(201).json({
         success: true,
         data: {
@@ -196,6 +248,7 @@ router.post(
             avatar: user.avatar,
           },
           token,
+          refreshToken,
         },
       } as ApiResponse);
     } catch (error) {
@@ -241,7 +294,14 @@ router.get('/invitations/:token', (req: Request, res: Response) => {
 router.post(
   '/invitations/:token/accept',
   [
-    body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
+    body('password').custom((value) => {
+      const result = passwordSchema.safeParse(value);
+      if (!result.success) {
+        const issue = result.error.issues?.[0];
+        throw new Error(issue?.message || 'Password validation failed');
+      }
+      return true;
+    }),
     body('name').optional().isString().withMessage('Name must be a string'),
   ],
   async (req: Request, res: Response) => {
@@ -309,6 +369,12 @@ router.post(
         role: updated.role,
         avatar: updated.avatar,
       });
+      const newRefreshToken = issueRefreshToken(updated.id);
+      const isProd = process.env.NODE_ENV === 'production';
+      res.setHeader('Set-Cookie', [
+        `auth_token=${token}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${7 * 24 * 60 * 60}`,
+        `auth_refresh_token=${newRefreshToken}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${30 * 24 * 60 * 60}`,
+      ]);
 
       return res.json({
         success: true,
@@ -321,7 +387,7 @@ router.post(
             avatar: updated.avatar,
           },
           token,
-          refreshToken: issueRefreshToken(updated.id),
+          refreshToken: newRefreshToken,
         },
       } as ApiResponse);
     } catch (error) {
@@ -369,11 +435,18 @@ router.post('/refresh', (req: Request, res: Response) => {
     avatar: user.avatar,
   });
 
+  const newRefreshToken = issueRefreshToken(user.id);
+  const isProd = process.env.NODE_ENV === 'production';
+  res.setHeader('Set-Cookie', [
+    `auth_token=${token}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${7 * 24 * 60 * 60}`,
+    `auth_refresh_token=${newRefreshToken}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${30 * 24 * 60 * 60}`,
+  ]);
+
   res.json({
     success: true,
     data: {
       token,
-      refreshToken: issueRefreshToken(user.id),
+      refreshToken: newRefreshToken,
     },
   } as ApiResponse);
 });
@@ -385,6 +458,11 @@ router.post('/logout', (req: Request, res: Response) => {
   if (refreshToken) {
     refreshTokenStore.delete(refreshToken);
   }
+  // Clear auth cookies
+  res.setHeader('Set-Cookie', [
+    'auth_token=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0',
+    'auth_refresh_token=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0',
+  ]);
   res.json({
     success: true,
     message: 'Logged out successfully',

@@ -8,7 +8,7 @@ const adminEmail = process.env.E2E_ADMIN_EMAIL || 'zhangsan@company.com';
 const adminPassword = process.env.E2E_ADMIN_PASSWORD || 'demo123';
 const developerEmail = process.env.E2E_DEVELOPER_EMAIL || 'lisi@company.com';
 const developerPassword = process.env.E2E_DEVELOPER_PASSWORD || 'demo123';
-const invitePassword = process.env.E2E_INVITE_PASSWORD || 'invite123';
+const invitePassword = process.env.E2E_INVITE_PASSWORD || 'Inv1te@12345678';
 const strictIngress = String(process.env.E2E_STRICT_INGRESS || '').toLowerCase() === 'true';
 const skipImagePushApproval = String(process.env.E2E_SKIP_IMAGE_PUSH_APPROVAL || '').toLowerCase() === 'true';
 const skipHarborDependentSteps = String(process.env.E2E_SKIP_HARBOR_DEPENDENT_STEPS || '').toLowerCase() === 'true';

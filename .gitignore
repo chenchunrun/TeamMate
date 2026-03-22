@@ -22,3 +22,8 @@ Thumbs.db
 .env
 .env.local
 .env.*.local
+server/.env
+**/.env
+
+# Runtime data (contains sensitive state and backups)
+.runtime/

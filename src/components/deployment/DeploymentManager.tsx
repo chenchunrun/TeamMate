@@ -385,6 +385,7 @@ export function DeploymentManager() {
   const [submitting, setSubmitting] = useState(false);
   const [manifestYaml, setManifestYaml] = useState('');
   const [manifestSubmitting, setManifestSubmitting] = useState(false);
+  const [manifestValidating, setManifestValidating] = useState(false);
   const [manifestResult, setManifestResult] = useState<string | null>(null);
   const [manifestAppliedDetails, setManifestAppliedDetails] = useState<string[]>([]);
   const [manifestSkippedDetails, setManifestSkippedDetails] = useState<string[]>([]);
@@ -902,7 +903,6 @@ export function DeploymentManager() {
       && formData.namespace.trim()
       && formData.image.trim()
       && formData.tag.trim()
-      && (!formData.ingressEnabled || formData.ingressHost.trim())
       && (
         !formData.persistenceEnabled
         || (
@@ -970,7 +970,7 @@ export function DeploymentManager() {
           },
         ],
         ingressEnabled: formData.ingressEnabled,
-        ingressHost: formData.ingressEnabled ? formData.ingressHost : undefined,
+        ingressHost: formData.ingressEnabled ? (formData.ingressHost.trim() || undefined) : undefined,
         env: {},
         persistence: formData.persistenceEnabled
           ? {
@@ -1037,6 +1037,36 @@ export function DeploymentManager() {
 
   const handleImportManifest = async () => {
     await importManifestAndRefresh();
+  };
+
+  const handleValidateManifest = async () => {
+    if (!canManage) {
+      setError(WRITE_PERMISSION_HINT);
+      return;
+    }
+    if (!manifestYaml.trim()) {
+      setManifestResult('请先粘贴编排 YAML 内容');
+      return;
+    }
+    try {
+      setManifestValidating(true);
+      setManifestResult(null);
+      setManifestAppliedDetails([]);
+      const result = await api.validateDeploymentManifest({ manifest: manifestYaml });
+      setManifestSkippedDetails(
+        result.skipped.map((item) => `${item.kind} ${item.namespace}/${item.name}: ${item.reason}`)
+      );
+      const warning = result.warnings.length ? ` 警告：${result.warnings.join('；')}` : '';
+      setManifestResult(
+        result.valid
+          ? `预检通过：解析 ${result.parsedDocuments} 项，可执行 ${result.applicableDocuments} 项。${warning}`
+          : `预检未通过：解析 ${result.parsedDocuments} 项，可执行 ${result.applicableDocuments} 项，跳过 ${result.skipped.length} 项。${warning}`
+      );
+    } catch (err) {
+      setManifestResult(formatActionError(err, '编排预检失败', 'deployment-create'));
+    } finally {
+      setManifestValidating(false);
+    }
   };
 
   const handleGenerateDatabaseTemplate = () => {
@@ -2094,15 +2124,23 @@ export function DeploymentManager() {
                 </Button>
                 <Button
                   variant="outline"
+                  onClick={() => void handleValidateManifest()}
+                  disabled={!canManage || manifestSubmitting || manifestHealthCheckRunning || manifestValidating}
+                  className="border-[#474951] text-[#d5d5d5]"
+                >
+                  {manifestValidating ? '预检中...' : '仅预检'}
+                </Button>
+                <Button
+                  variant="outline"
                   onClick={() => void handleRunImportedDeploymentHealthCheck()}
-                  disabled={!canManage || manifestHealthCheckRunning || !manifestImportedDeploymentIds.length}
+                  disabled={!canManage || manifestHealthCheckRunning || manifestValidating || !manifestImportedDeploymentIds.length}
                   className="border-[#474951] text-[#d5d5d5]"
                 >
                   {manifestHealthCheckRunning ? '检查中...' : '导入后健康检查'}
                 </Button>
                 <Button
                   onClick={() => void handleImportManifest()}
-                  disabled={!canManage || manifestSubmitting || manifestHealthCheckRunning}
+                  disabled={!canManage || manifestSubmitting || manifestHealthCheckRunning || manifestValidating}
                   variant="outline"
                   className="border-[#474951] text-[#d5d5d5]"
                 >
@@ -2110,7 +2148,7 @@ export function DeploymentManager() {
                 </Button>
                 <Button
                   onClick={() => void handleImportAndWaitReady()}
-                  disabled={!canManage || manifestSubmitting || manifestHealthCheckRunning}
+                  disabled={!canManage || manifestSubmitting || manifestHealthCheckRunning || manifestValidating}
                   className="bg-[#ff6a3d] hover:bg-[#ff6a3d]/90 text-white"
                 >
                   {manifestSubmitting || manifestHealthCheckRunning ? '处理中...' : '导入并等待就绪'}
@@ -2251,11 +2289,11 @@ export function DeploymentManager() {
 
               {formData.ingressEnabled && (
                 <div>
-                  <Label className="text-[#d5d5d5]">Ingress 域名</Label>
+                  <Label className="text-[#d5d5d5]">Ingress Host（可选）</Label>
                   <Input
                     value={formData.ingressHost}
                     onChange={(e) => setFormData({ ...formData, ingressHost: e.target.value })}
-                    placeholder="app.company.com"
+                    placeholder="app.office.local 或 10.202.17.74；留空表示无 host 规则"
                     className="bg-[#2a2c38] border-[#474951] text-white mt-1"
                   />
                 </div>
@@ -2606,7 +2644,7 @@ export function DeploymentManager() {
                     </span>
                   </div>
                 ) : null}
-                {deployment.ingressEnabled && (
+                {deployment.ingressEnabled && deployment.ingressHost ? (
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-[#d5d5d5]">访问地址</span>
                     <a
@@ -2619,7 +2657,7 @@ export function DeploymentManager() {
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   </div>
-                )}
+                ) : null}
               </div>
 
               {/* Footer */}

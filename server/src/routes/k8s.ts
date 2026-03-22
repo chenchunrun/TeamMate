@@ -1,12 +1,12 @@
 import { Router, Response } from 'express';
-import { AuthRequest } from '../middleware/auth';
+import { AuthRequest, requireRole } from '../middleware/auth';
 import { ApiResponse } from '../types';
 import { k8sService } from '../services/k8s';
 
 const router = Router();
 
 // Get cluster info
-router.get('/cluster', (req: AuthRequest, res: Response) => {
+router.get('/cluster', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   k8sService.getClusterInfo().then((cluster) => {
     res.json({
       success: true,
@@ -20,7 +20,7 @@ router.get('/cluster', (req: AuthRequest, res: Response) => {
   });
 });
 
-router.get('/diagnostics', async (_req: AuthRequest, res: Response) => {
+router.get('/diagnostics', requireRole('admin', 'developer'), async (_req: AuthRequest, res: Response) => {
   try {
     const runtime = k8sService.getRuntimeStatus();
     const cluster = await k8sService.getClusterInfo();
@@ -68,7 +68,7 @@ router.get('/diagnostics', async (_req: AuthRequest, res: Response) => {
 });
 
 // Get nodes
-router.get('/nodes', (req: AuthRequest, res: Response) => {
+router.get('/nodes', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   k8sService.listNodes().then((nodes) => {
     res.json({
       success: true,
@@ -83,7 +83,7 @@ router.get('/nodes', (req: AuthRequest, res: Response) => {
 });
 
 // Get namespaces
-router.get('/namespaces', (req: AuthRequest, res: Response) => {
+router.get('/namespaces', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   k8sService.listNamespaces().then((namespaces) => {
     res.json({
       success: true,
@@ -98,7 +98,7 @@ router.get('/namespaces', (req: AuthRequest, res: Response) => {
 });
 
 // Get pods for a namespace
-router.get('/namespaces/:namespace/pods', (req: AuthRequest, res: Response) => {
+router.get('/namespaces/:namespace/pods', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   k8sService.listPods(req.params.namespace).then((pods) => {
     res.json({
       success: true,
@@ -112,7 +112,7 @@ router.get('/namespaces/:namespace/pods', (req: AuthRequest, res: Response) => {
   });
 });
 
-router.get('/namespaces/:namespace/pods/:pod/logs', (req: AuthRequest, res: Response) => {
+router.get('/namespaces/:namespace/pods/:pod/logs', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   const tailLines = Number(req.query.tailLines) || 200;
   const container = typeof req.query.container === 'string' ? req.query.container : undefined;
 
@@ -130,7 +130,7 @@ router.get('/namespaces/:namespace/pods/:pod/logs', (req: AuthRequest, res: Resp
 });
 
 // Get services for a namespace
-router.get('/namespaces/:namespace/services', (req: AuthRequest, res: Response) => {
+router.get('/namespaces/:namespace/services', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   k8sService.listServices(req.params.namespace).then((services) => {
     res.json({
       success: true,
@@ -145,7 +145,7 @@ router.get('/namespaces/:namespace/services', (req: AuthRequest, res: Response) 
 });
 
 // Get ingresses for a namespace
-router.get('/namespaces/:namespace/ingresses', (req: AuthRequest, res: Response) => {
+router.get('/namespaces/:namespace/ingresses', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   k8sService.listIngresses(req.params.namespace).then((ingresses) => {
     res.json({
       success: true,

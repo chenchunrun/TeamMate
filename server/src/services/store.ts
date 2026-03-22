@@ -1,6 +1,33 @@
 import { v4 as uuidv4 } from 'uuid';
 import { platformNodes, runtimeConfig } from '../config/platform';
 import bcrypt from 'bcryptjs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
+import crypto from 'crypto';
+
+const ALLOWED_AVATAR_DOMAIN = 'api.dicebear.com';
+
+function sanitizeAvatarUrl(url: string | undefined): string {
+  // If no avatar provided, use default DiceBear URL
+  if (!url) {
+    return `https://${ALLOWED_AVATAR_DOMAIN}/7.x/avataaars/svg?seed=default`;
+  }
+  // Reject data: URLs
+  if (url.startsWith('data:')) {
+    return `https://${ALLOWED_AVATAR_DOMAIN}/7.x/avataaars/svg?seed=default`;
+  }
+  try {
+    const parsed = new URL(url);
+    // Only allow api.dicebear.com domain
+    if (parsed.hostname !== ALLOWED_AVATAR_DOMAIN) {
+      return `https://${ALLOWED_AVATAR_DOMAIN}/7.x/avataaars/svg?seed=default`;
+    }
+    return url;
+  } catch {
+    // Invalid URL, use default
+    return `https://${ALLOWED_AVATAR_DOMAIN}/7.x/avataaars/svg?seed=default`;
+  }
+}
 
 // Local type definitions
 interface User {
@@ -221,6 +248,24 @@ interface AuditDigestAlertState {
   };
 }
 
+type DataStoreSnapshot = {
+  version: 1;
+  users: User[];
+  teamProjects: TeamProject[];
+  devEnvironments: DevEnvironment[];
+  images: Image[];
+  deployments: Deployment[];
+  activityLogs: ActivityLog[];
+  notifications: Notification[];
+  harborProjects: HarborProject[];
+  auditDigestAlertStates: AuditDigestAlertState[];
+};
+
+const storePersistenceEnabled =
+  process.env.STORE_PERSISTENCE !== 'false' && process.env.NODE_ENV !== 'test';
+const storePersistenceFile = process.env.STORE_STATE_FILE
+  || join(process.cwd(), '.runtime', 'store-state.json');
+
 // Mock data store
 class DataStore {
   private users: User[] = [];
@@ -233,9 +278,12 @@ class DataStore {
   private harborProjects: HarborProject[] = [];
   private k8sCluster: K8sCluster;
   private auditDigestAlertStates: Map<string, AuditDigestAlertState> = new Map();
+  private persistTimer: NodeJS.Timeout | undefined;
 
   constructor() {
-    const demoPasswordHash = bcrypt.hashSync('demo123', 10);
+    // Generate a secure random demo password (24 chars) - change in production
+    const demoPassword = crypto.randomBytes(16).toString('hex');
+    const demoPasswordHash = bcrypt.hashSync(demoPassword, 10);
     // Initialize K8s cluster first
     const k8sNodes: K8sNode[] = platformNodes.map((node, index) => ({
       name: node.name,
@@ -316,6 +364,77 @@ class DataStore {
       { id: '2', name: 'data-science', public: false, repoCount: 8, creationTime: '2024-02-01T10:00:00Z' },
       { id: '3', name: 'library', public: true, repoCount: 25, creationTime: '2023-12-01T00:00:00Z' },
     ];
+
+    this.loadFromDisk();
+  }
+
+  private buildSnapshot(): DataStoreSnapshot {
+    return {
+      version: 1,
+      users: this.users,
+      teamProjects: this.teamProjects,
+      devEnvironments: this.devEnvironments,
+      images: this.images,
+      deployments: this.deployments,
+      activityLogs: this.activityLogs,
+      notifications: this.notifications,
+      harborProjects: this.harborProjects,
+      auditDigestAlertStates: Array.from(this.auditDigestAlertStates.values()),
+    };
+  }
+
+  private loadFromDisk() {
+    if (!storePersistenceEnabled || !existsSync(storePersistenceFile)) {
+      return;
+    }
+    try {
+      const raw = readFileSync(storePersistenceFile, 'utf-8');
+      const snapshot = JSON.parse(raw) as Partial<DataStoreSnapshot>;
+      if (!snapshot || snapshot.version !== 1) {
+        return;
+      }
+      if (Array.isArray(snapshot.users)) this.users = snapshot.users;
+      if (Array.isArray(snapshot.teamProjects)) this.teamProjects = snapshot.teamProjects;
+      if (Array.isArray(snapshot.devEnvironments)) this.devEnvironments = snapshot.devEnvironments;
+      if (Array.isArray(snapshot.images)) this.images = snapshot.images;
+      if (Array.isArray(snapshot.deployments)) this.deployments = snapshot.deployments;
+      if (Array.isArray(snapshot.activityLogs)) this.activityLogs = snapshot.activityLogs;
+      if (Array.isArray(snapshot.notifications)) this.notifications = snapshot.notifications;
+      if (Array.isArray(snapshot.harborProjects)) this.harborProjects = snapshot.harborProjects;
+      if (Array.isArray(snapshot.auditDigestAlertStates)) {
+        this.auditDigestAlertStates = new Map(
+          snapshot.auditDigestAlertStates
+            .filter((item) => Boolean(item?.alertId))
+            .map((item) => [item.alertId, item] as const)
+        );
+      }
+    } catch (error) {
+      console.error('Failed to load store state:', error);
+    }
+  }
+
+  private persistToDisk() {
+    if (!storePersistenceEnabled) return;
+    try {
+      const dir = dirname(storePersistenceFile);
+      mkdirSync(dir, { recursive: true });
+      const tmp = `${storePersistenceFile}.tmp`;
+      writeFileSync(tmp, JSON.stringify(this.buildSnapshot(), null, 2), 'utf-8');
+      renameSync(tmp, storePersistenceFile);
+    } catch (error) {
+      console.error('Failed to persist store state:', error);
+    }
+  }
+
+  private schedulePersist() {
+    if (!storePersistenceEnabled) return;
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+    }
+    this.persistTimer = setTimeout(() => {
+      this.persistToDisk();
+      this.persistTimer = undefined;
+    }, 50);
   }
 
   // User methods
@@ -335,7 +454,12 @@ class DataStore {
   updateUser(id: string, data: Partial<User>): User | undefined {
     const index = this.users.findIndex(u => u.id === id);
     if (index === -1) return undefined;
+    // Sanitize avatar URL to whitelist only api.dicebear.com
+    if (data.avatar !== undefined) {
+      data.avatar = sanitizeAvatarUrl(data.avatar);
+    }
     this.users[index] = { ...this.users[index], ...data, updatedAt: new Date().toISOString() };
+    this.schedulePersist();
     return { ...this.users[index] };
   }
 
@@ -345,12 +469,13 @@ class DataStore {
       name: data.name || '',
       email: data.email || '',
       password: data.password,
-      avatar: data.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${data.name}`,
+      avatar: sanitizeAvatarUrl(data.avatar) || `https://api.dicebear.com/7.x/avataaars/svg?seed=${data.name}`,
       role: data.role || 'viewer',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
     this.users.push(user);
+    this.schedulePersist();
     return { ...user };
   }
 
@@ -362,6 +487,7 @@ class DataStore {
       ...project,
       members: project.members.filter((memberId) => memberId !== id),
     }));
+    this.schedulePersist();
     return { ...deleted };
   }
 
@@ -389,6 +515,7 @@ class DataStore {
       createdAt: new Date().toISOString(),
     };
     this.teamProjects.push(project);
+    this.schedulePersist();
     return { ...project };
   }
 
@@ -396,6 +523,7 @@ class DataStore {
     const index = this.teamProjects.findIndex((project) => project.id === projectId);
     if (index === -1) return undefined;
     const [deleted] = this.teamProjects.splice(index, 1);
+    this.schedulePersist();
     return { ...deleted };
   }
 
@@ -408,6 +536,7 @@ class DataStore {
       ...this.teamProjects[index],
       members: Array.from(members),
     };
+    this.schedulePersist();
     return { ...this.teamProjects[index] };
   }
 
@@ -418,6 +547,7 @@ class DataStore {
       ...this.teamProjects[index],
       members: this.teamProjects[index].members.filter((memberId) => memberId !== userId),
     };
+    this.schedulePersist();
     return { ...this.teamProjects[index] };
   }
 
@@ -445,6 +575,7 @@ class DataStore {
       createdAt: new Date().toISOString(),
     };
     this.devEnvironments.push(env);
+    this.schedulePersist();
     return env;
   }
 
@@ -452,6 +583,7 @@ class DataStore {
     const index = this.devEnvironments.findIndex(e => e.id === id);
     if (index === -1) return undefined;
     this.devEnvironments[index] = { ...this.devEnvironments[index], ...data };
+    this.schedulePersist();
     return this.withDerivedEnvironmentStatus(this.devEnvironments[index]);
   }
 
@@ -459,6 +591,7 @@ class DataStore {
     const index = this.devEnvironments.findIndex((environment) => environment.id === id);
     if (index === -1) return undefined;
     const [deleted] = this.devEnvironments.splice(index, 1);
+    this.schedulePersist();
     return this.withDerivedEnvironmentStatus(deleted);
   }
 
@@ -555,6 +688,7 @@ class DataStore {
       vulnerabilities: data.vulnerabilities || { critical: 0, high: 0, medium: 0, low: 0 },
     };
     this.images.unshift(image);
+    this.schedulePersist();
     return image;
   }
 
@@ -562,6 +696,7 @@ class DataStore {
     const index = this.images.findIndex(i => i.id === id);
     if (index === -1) return false;
     this.images.splice(index, 1);
+    this.schedulePersist();
     return true;
   }
 
@@ -594,6 +729,7 @@ class DataStore {
       persistence: data.persistence,
     };
     this.deployments.unshift(deployment);
+    this.schedulePersist();
     return deployment;
   }
 
@@ -601,6 +737,7 @@ class DataStore {
     const index = this.deployments.findIndex(d => d.id === id);
     if (index === -1) return undefined;
     this.deployments[index] = { ...this.deployments[index], ...data, updatedAt: new Date().toISOString() };
+    this.schedulePersist();
     return this.deployments[index];
   }
 
@@ -608,6 +745,7 @@ class DataStore {
     const index = this.deployments.findIndex(d => d.id === id);
     if (index === -1) return false;
     this.deployments.splice(index, 1);
+    this.schedulePersist();
     return true;
   }
 
@@ -642,6 +780,7 @@ class DataStore {
       type: log.type || 'info',
     };
     this.activityLogs.unshift(activity);
+    this.schedulePersist();
     return activity;
   }
 
@@ -671,6 +810,7 @@ class DataStore {
       targetResourceId: notification.targetResourceId,
     };
     this.notifications.unshift(next);
+    this.schedulePersist();
     return next;
   }
 
@@ -678,11 +818,13 @@ class DataStore {
     const notification = this.notifications.find(n => n.id === id);
     if (!notification) return false;
     notification.read = true;
+    this.schedulePersist();
     return true;
   }
 
   clearNotifications(): void {
     this.notifications = [];
+    this.schedulePersist();
   }
 
   getAuditDigestAlertState(alertId: string): AuditDigestAlertState | undefined {
@@ -715,6 +857,7 @@ class DataStore {
       },
     };
     this.auditDigestAlertStates.set(payload.alertId, state);
+    this.schedulePersist();
     return {
       ...state,
       handledBy: { ...state.handledBy },
@@ -722,7 +865,11 @@ class DataStore {
   }
 
   clearAuditDigestAlertHandled(alertId: string): boolean {
-    return this.auditDigestAlertStates.delete(alertId);
+    const deleted = this.auditDigestAlertStates.delete(alertId);
+    if (deleted) {
+      this.schedulePersist();
+    }
+    return deleted;
   }
 
   // Harbor methods

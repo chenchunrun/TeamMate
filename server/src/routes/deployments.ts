@@ -18,6 +18,7 @@ import {
   DeploymentConfig,
   DeploymentHealthCheckReport,
   DeploymentManifestImportResult,
+  DeploymentManifestValidationResult,
   DeploymentReleaseObservationReport,
   DeploymentReleaseRequest,
   DeploymentReleaseRequestPage,
@@ -316,6 +317,25 @@ function isValidHostname(value: string) {
 
 function isOfficeIngressHost(value: string) {
   return value === runtimeConfig.ingressDomain || value.endsWith(`.${runtimeConfig.ingressDomain}`);
+}
+
+function isValidIPv4(value: string) {
+  const segments = value.split('.');
+  if (segments.length !== 4) return false;
+  return segments.every((segment) => {
+    if (!/^\d+$/.test(segment)) return false;
+    const num = Number(segment);
+    return Number.isInteger(num) && num >= 0 && num <= 255;
+  });
+}
+
+function isPrivateIPv4(value: string) {
+  if (!isValidIPv4(value)) return false;
+  const [a, b] = value.split('.').map((item) => Number(item));
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
 }
 
 function isValidK8sName(value: string) {
@@ -1588,6 +1608,33 @@ router.post(
 );
 
 router.post(
+  '/import-manifest/validate',
+  requireRole('admin', 'developer'),
+  [body('manifest').isString().notEmpty().withMessage('Manifest YAML is required')],
+  (req: AuthRequest, res: Response) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        success: false,
+        error: errors.array()[0].msg,
+      } as ApiResponse);
+    }
+    try {
+      const result = k8sService.validateDeploymentManifestBundle(req.body.manifest);
+      return res.json({
+        success: true,
+        data: result as DeploymentManifestValidationResult,
+      } as ApiResponse<DeploymentManifestValidationResult>);
+    } catch (error) {
+      return res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to validate manifest',
+      } as ApiResponse);
+    }
+  }
+);
+
+router.post(
   '/health-check',
   requireRole('admin', 'developer'),
   [body('deploymentIds').isArray({ min: 1 }).withMessage('deploymentIds is required')],
@@ -1723,7 +1770,7 @@ router.post(
       ingressHost: config.ingressEnabled
         ? (typeof config.ingressHost === 'string' && config.ingressHost.trim()
             ? config.ingressHost.trim().toLowerCase()
-            : buildOfficeIngressHost(config.name, config.namespace))
+            : undefined)
         : undefined,
       persistence: config.persistence?.enabled
         ? {
@@ -1738,17 +1785,21 @@ router.post(
     };
 
     if (config.ingressEnabled) {
-      if (!normalizedConfig.ingressHost || !isValidHostname(normalizedConfig.ingressHost)) {
-        return res.status(400).json({
-          success: false,
-          error: 'Ingress 域名格式非法，请使用办公网可解析域名（不含协议/端口/路径）',
-        } as ApiResponse);
-      }
-      if (!isOfficeIngressHost(normalizedConfig.ingressHost)) {
-        return res.status(400).json({
-          success: false,
-          error: `Ingress 域名必须位于办公网域 ${runtimeConfig.ingressDomain} 下，不允许公网域名`,
-        } as ApiResponse);
+      if (normalizedConfig.ingressHost) {
+        const host = normalizedConfig.ingressHost;
+        if (isValidHostname(host)) {
+          if (!isOfficeIngressHost(host)) {
+            return res.status(400).json({
+              success: false,
+              error: `Ingress 域名必须位于办公网域 ${runtimeConfig.ingressDomain} 下，不允许公网域名`,
+            } as ApiResponse);
+          }
+        } else if (!isPrivateIPv4(host)) {
+          return res.status(400).json({
+            success: false,
+            error: 'Ingress Host 仅支持办公网域名或私网 IPv4（10/172.16-31/192.168）',
+          } as ApiResponse);
+        }
       }
     }
 

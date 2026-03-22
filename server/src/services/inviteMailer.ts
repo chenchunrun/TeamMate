@@ -1,6 +1,11 @@
 import path from 'path';
 import { promises as fs } from 'fs';
 import nodemailer, { Transporter } from 'nodemailer';
+import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
+
+const INVITE_TOKEN_SECRET = process.env.INVITE_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
+const INVITE_TOKEN_EXPIRY = '7d';
 
 export interface InviteMailPayload {
   to: string;
@@ -16,6 +21,20 @@ export interface InviteMailResult {
   mode: 'smtp' | 'mock';
   messageId?: string;
   previewPath?: string;
+}
+
+function generateSignedInviteUrl(baseUrl: string, payload: InviteMailPayload): string {
+  const token = jwt.sign(
+    {
+      to: payload.to,
+      role: payload.role,
+      projectName: payload.projectName,
+    },
+    INVITE_TOKEN_SECRET,
+    { algorithm: 'HS256', expiresIn: INVITE_TOKEN_EXPIRY }
+  );
+  const separator = baseUrl.includes('?') ? '&' : '?';
+  return `${baseUrl}${separator}token=${encodeURIComponent(token)}`;
 }
 
 class InviteMailerService {
@@ -46,7 +65,9 @@ class InviteMailerService {
   }
 
   async sendInvite(payload: InviteMailPayload): Promise<InviteMailResult> {
-    const acceptUrl = payload.acceptUrl || this.defaultAcceptUrl;
+    const baseAcceptUrl = payload.acceptUrl || this.defaultAcceptUrl;
+    // Generate a signed JWT token URL instead of using plain URL
+    const acceptUrl = generateSignedInviteUrl(baseAcceptUrl, payload);
     const roleLabel =
       payload.role === 'admin' ? '管理员' : payload.role === 'developer' ? '开发者' : '访客';
     const subject = `[TeamWork] 项目邀请: ${payload.projectName}`;

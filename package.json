@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "workflow-smoke": "node tools/e2e-workflow-smoke.mjs",
     "workflow:closed-loop": "node tools/e2e-closed-loop.mjs",
+    "workflow:closed-loop:cleanup-env": "E2E_CLEANUP_ENV_BINDINGS=true node tools/e2e-closed-loop.mjs",
     "workflow-smoke:strict": "E2E_STRICT_INGRESS=true node tools/e2e-workflow-smoke.mjs",
     "workflow-smoke:local": "node tools/workflow-smoke-local.mjs",
     "workflow-smoke:local:strict": "node tools/workflow-smoke-local.mjs --strict",

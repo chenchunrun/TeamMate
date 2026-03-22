@@ -12,7 +12,7 @@ import { dirname, join } from 'path';
 
 const router = Router();
 const pushApprovalRequests: ImagePushApprovalRequest[] = [];
-const lightweightDeliveryMode = process.env.LIGHTWEIGHT_DELIVERY_MODE !== 'false';
+const lightweightDeliveryMode = process.env.LIGHTWEIGHT_DELIVERY_MODE === 'true';
 const pushRequestPersistenceEnabled = process.env.IMAGE_PUSH_REQUEST_PERSIST !== 'false';
 const pushRequestPersistenceFile = process.env.IMAGE_PUSH_REQUEST_STATE_FILE
   || join(process.cwd(), '.runtime', 'image-push-requests-state.json');
@@ -592,8 +592,8 @@ router.post(
   }
 );
 
-// Delete image
-router.delete('/:id', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+// Delete image - admin only for security
+router.delete('/:id', requireRole('admin'), (req: AuthRequest, res: Response) => {
   harborService.listImages().then(async (images) => {
     const image = images.find((item) => item.id === req.params.id);
     if (!image) {

@@ -1,5 +1,5 @@
 import { Router, Response } from 'express';
-import { AuthRequest } from '../middleware/auth';
+import { AuthRequest, requireRole } from '../middleware/auth';
 import { ApiResponse } from '../types';
 import { harborService } from '../services/harbor';
 import { store } from '../services/store';
@@ -7,7 +7,7 @@ import { store } from '../services/store';
 const router = Router();
 
 // Get Harbor projects
-router.get('/projects', (req: AuthRequest, res: Response) => {
+router.get('/projects', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   harborService.listProjects().then((projects) => {
     res.json({
       success: true,
@@ -22,7 +22,7 @@ router.get('/projects', (req: AuthRequest, res: Response) => {
 });
 
 // Get repositories in a project
-router.get('/projects/:id/repositories', (req: AuthRequest, res: Response) => {
+router.get('/projects/:id/repositories', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   harborService.listRepositories(req.params.id).then((repositories) => {
     res.json({
       success: true,
@@ -38,7 +38,7 @@ router.get('/projects/:id/repositories', (req: AuthRequest, res: Response) => {
   });
 });
 
-router.get('/diagnostics', async (_req: AuthRequest, res: Response) => {
+router.get('/diagnostics', requireRole('admin', 'developer'), async (_req: AuthRequest, res: Response) => {
   try {
     const runtime = harborService.getRuntimeStatus();
     const projects = await harborService.listProjects();
@@ -84,7 +84,7 @@ router.get('/diagnostics', async (_req: AuthRequest, res: Response) => {
 });
 
 // Scan image for vulnerabilities
-router.post('/scan/:imageId', (req: AuthRequest, res: Response) => {
+router.post('/scan/:imageId', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   try {
     const image = store.getImageById(req.params.imageId);
     if (!image) {

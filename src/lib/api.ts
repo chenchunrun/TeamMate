@@ -20,6 +20,7 @@ import type {
   DeploymentReleaseRequestPage,
   DeploymentRollbackCandidate,
   DeploymentManifestImportResult,
+  DeploymentManifestValidationResult,
   DeploymentHealthCheckReport,
   Deployment,
   HarborAccessCheckResult,
@@ -64,8 +65,6 @@ import type {
 } from '@/types';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
-const TOKEN_KEY = 'teamwork-auth-token';
-const REFRESH_TOKEN_KEY = 'teamwork-refresh-token';
 const AUTH_RETRY_EXCLUDED_PATHS = new Set(['/auth/login', '/auth/register', '/auth/refresh']);
 
 interface AuthPayload {
@@ -80,40 +79,59 @@ type RequestOptions = Omit<RequestInit, 'headers'> & {
 const PERMISSION_DENIED_MESSAGE = '当前账号无该操作权限，请联系管理员或切换到具备发布权限的账号';
 
 function getStoredToken() {
-  return localStorage.getItem(TOKEN_KEY);
-}
-
-function setStoredToken(token: string) {
-  localStorage.setItem(TOKEN_KEY, token);
+  const match = document.cookie.split('; ').find(row => row.startsWith('auth_token='));
+  return match ? decodeURIComponent(match.split('=')[1]) : null;
 }
 
 function getStoredRefreshToken() {
-  return localStorage.getItem(REFRESH_TOKEN_KEY);
-}
-
-function setStoredRefreshToken(token: string) {
-  localStorage.setItem(REFRESH_TOKEN_KEY, token);
+  const match = document.cookie.split('; ').find(row => row.startsWith('auth_refresh_token='));
+  return match ? decodeURIComponent(match.split('=')[1]) : null;
 }
 
 function clearStoredAuth() {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(REFRESH_TOKEN_KEY);
+  // Expire the cookies by setting them with expired Max-Age
+  document.cookie = 'auth_token=; Max-Age=0; path=/';
+  document.cookie = 'auth_refresh_token=; Max-Age=0; path=/';
 }
 
 function authHeaders(extra: Record<string, string> = {}) {
   const token = getStoredToken();
+  const isValidHeaderToken = typeof token === 'string'
+    && token.length > 0
+    && !/[\r\n]/.test(token)
+    && /^[A-Za-z0-9\-_.]+$/.test(token);
+  if (token && !isValidHeaderToken) {
+    clearStoredAuth();
+  }
   return {
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(isValidHeaderToken ? { Authorization: `Bearer ${token}` } : {}),
     ...extra,
   };
 }
 
+function toNetworkError(error: unknown) {
+  const reason = error instanceof Error ? error.message : '未知网络错误';
+  return new Error(`无法连接平台服务（${reason}），请确认服务已启动且访问地址正确`);
+}
+
+async function safeFetch(input: RequestInfo | URL, init?: RequestInit) {
+  try {
+    return await fetch(input, {
+      ...init,
+      credentials: 'include',
+    });
+  } catch (error) {
+    throw toNetworkError(error);
+  }
+}
+
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
+  const useAuthHeader = !AUTH_RETRY_EXCLUDED_PATHS.has(path);
+  const response = await safeFetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      ...authHeaders(),
+      ...(useAuthHeader ? authHeaders() : {}),
       ...options.headers,
     },
   });
@@ -137,11 +155,12 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 }
 
 async function requestWithPayload<T>(path: string, options: RequestOptions = {}) {
-  const response = await fetch(`${API_BASE}${path}`, {
+  const useAuthHeader = !AUTH_RETRY_EXCLUDED_PATHS.has(path);
+  const response = await safeFetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      ...authHeaders(),
+      ...(useAuthHeader ? authHeaders() : {}),
       ...options.headers,
     },
   });
@@ -167,14 +186,20 @@ async function tryRefreshToken() {
     return false;
   }
 
-  const response = await fetch(`${API_BASE}/auth/refresh`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...authHeaders(),
-    },
-    body: JSON.stringify({ refreshToken }),
-  });
+  let response: Response;
+  try {
+    response = await safeFetch(`${API_BASE}/auth/refresh`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders(),
+      },
+      body: JSON.stringify({ refreshToken }),
+    });
+  } catch {
+    clearStoredAuth();
+    return false;
+  }
 
   if (!response.ok) {
     clearStoredAuth();
@@ -187,21 +212,22 @@ async function tryRefreshToken() {
     return false;
   }
 
-  setStoredToken(payload.data.token);
-  if (payload.data.refreshToken) {
-    setStoredRefreshToken(payload.data.refreshToken);
-  }
-
+  // Tokens are refreshed via httpOnly cookies set by the server
   return true;
 }
 
 export const api = {
   async ensureAuth() {
     const existingToken = getStoredToken();
-    if (!existingToken) {
+    if (existingToken) {
+      return existingToken;
+    }
+    try {
+      await request<User>('/auth/me');
+      return 'cookie-auth';
+    } catch {
       throw new Error('AUTH_REQUIRED');
     }
-    return existingToken;
   },
 
   async login(payload: { email: string; password: string }) {
@@ -209,12 +235,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    if (auth.token) {
-      setStoredToken(auth.token);
-    }
-    if (auth.refreshToken) {
-      setStoredRefreshToken(auth.refreshToken);
-    }
+    // Token is set via httpOnly cookie by the server; refreshToken handled separately
     return auth;
   },
 
@@ -223,12 +244,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    if (auth.token) {
-      setStoredToken(auth.token);
-    }
-    if (auth.refreshToken) {
-      setStoredRefreshToken(auth.refreshToken);
-    }
+    // Token is set via httpOnly cookie by the server
     return auth;
   },
 
@@ -250,12 +266,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    if (auth.token) {
-      setStoredToken(auth.token);
-    }
-    if (auth.refreshToken) {
-      setStoredRefreshToken(auth.refreshToken);
-    }
+    // Token is set via httpOnly cookie by the server
     return auth;
   },
 
@@ -1070,6 +1081,13 @@ export const api = {
     });
   },
 
+  validateDeploymentManifest(payload: { manifest: string }) {
+    return request<DeploymentManifestValidationResult>('/deployments/import-manifest/validate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   runDeploymentHealthCheck(payload: {
     deploymentIds: string[];
     waitForReady?: boolean;
@@ -1299,5 +1317,4 @@ export const api = {
   },
 };
 
-export { getStoredToken, setStoredToken };
-export { getStoredRefreshToken, setStoredRefreshToken, clearStoredAuth };
+export { getStoredToken, getStoredRefreshToken, clearStoredAuth };

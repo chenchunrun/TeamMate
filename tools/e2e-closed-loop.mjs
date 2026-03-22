@@ -17,6 +17,7 @@ const skipImagePushApproval = String(process.env.E2E_SKIP_IMAGE_PUSH_APPROVAL ||
 const skipHarborDependentSteps = String(process.env.E2E_SKIP_HARBOR_DEPENDENT_STEPS || '').toLowerCase() === 'true';
 const keepResources = String(process.env.E2E_KEEP_RESOURCES || '').toLowerCase() === 'true';
 const strictReleaseFlow = String(process.env.E2E_STRICT_RELEASE_FLOW || '').toLowerCase() === 'true';
+const cleanupEnvironmentBindings = String(process.env.E2E_CLEANUP_ENV_BINDINGS || '').toLowerCase() === 'true';
 
 const runId = Date.now().toString().slice(-6);
 const summary = [];
@@ -360,12 +361,16 @@ async function run() {
       logStep('清理部署', 'passed', createdDeploymentId);
     }
 
-    for (const envId of createdEnvironmentIds) {
-      await apiRequest(`/environments/${envId}`, {
-        method: 'DELETE',
-        token: adminToken,
-      });
-      logStep('清理开发机绑定', 'passed', envId);
+    if (cleanupEnvironmentBindings) {
+      for (const envId of createdEnvironmentIds) {
+        await apiRequest(`/environments/${envId}`, {
+          method: 'DELETE',
+          token: adminToken,
+        });
+        logStep('清理开发机绑定', 'passed', envId);
+      }
+    } else if (createdEnvironmentIds.length > 0) {
+      logStep('保留开发机绑定', 'warning', '默认保留；如需清理请设置 E2E_CLEANUP_ENV_BINDINGS=true');
     }
   } else {
     logStep('清理资源', 'warning', '根据 E2E_KEEP_RESOURCES=true 保留本次资源');
