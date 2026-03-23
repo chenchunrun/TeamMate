@@ -263,8 +263,30 @@ type DataStoreSnapshot = {
 
 const storePersistenceEnabled =
   process.env.STORE_PERSISTENCE !== 'false' && process.env.NODE_ENV !== 'test';
-const storePersistenceFile = process.env.STORE_STATE_FILE
-  || join(process.cwd(), '.runtime', 'store-state.json');
+
+const resolveDefaultStoreStateFile = () => {
+  if (process.env.STORE_STATE_FILE) {
+    return process.env.STORE_STATE_FILE;
+  }
+
+  const cwd = process.cwd();
+  const cwdState = join(cwd, '.runtime', 'store-state.json');
+  const parentState = join(cwd, '..', '.runtime', 'store-state.json');
+
+  // Keep using existing state file if one already exists to avoid accidental split state.
+  if (existsSync(cwdState)) {
+    return cwdState;
+  }
+  if (existsSync(parentState)) {
+    return parentState;
+  }
+
+  // Default to workspace-root runtime path when backend is started from ./server.
+  const fromServerDir = /(?:^|[\\/])server$/.test(cwd);
+  return fromServerDir ? parentState : cwdState;
+};
+
+const storePersistenceFile = resolveDefaultStoreStateFile();
 
 // Mock data store
 class DataStore {
@@ -281,8 +303,8 @@ class DataStore {
   private persistTimer: NodeJS.Timeout | undefined;
 
   constructor() {
-    // Generate a secure random demo password (24 chars) - change in production
-    const demoPassword = crypto.randomBytes(16).toString('hex');
+    // Deterministic demo password for local联调/自动化；可通过环境变量覆盖
+    const demoPassword = process.env.DEMO_USER_PASSWORD || 'demo123';
     const demoPasswordHash = bcrypt.hashSync(demoPassword, 10);
     // Initialize K8s cluster first
     const k8sNodes: K8sNode[] = platformNodes.map((node, index) => ({

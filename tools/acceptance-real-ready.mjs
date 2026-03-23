@@ -72,8 +72,8 @@ function providerDetail(providerStatus) {
 function ensureRealProvider(runtime, key) {
   const status = runtime?.providers?.[key];
   const p = status?.provider;
-  if (p !== 'real' && !(key === 'imagePush' && p === 'docker-cli')) {
-    throw new Error(`${key} provider must be real${key === 'imagePush' ? '/docker-cli' : ''}, current=${p}`);
+  if (p !== 'real' && !(key === 'imagePush' && (p === 'docker-cli' || p === 'workstation-agent'))) {
+    throw new Error(`${key} provider must be real${key === 'imagePush' ? '/docker-cli/workstation-agent' : ''}, current=${p}`);
   }
   if (status?.configured === false) {
     throw new Error(`${key} provider configured=false (${providerDetail(status)})`);

@@ -9,6 +9,8 @@ export interface PlatformIngressManifestOptions {
   image?: string;
   replicas?: number;
   ingressHost?: string;
+  containerPort?: number;
+  healthPath?: string;
 }
 
 function normalizeReplicas(value: number | undefined) {
@@ -25,6 +27,12 @@ export function buildPlatformOfficeIngressManifest(options: PlatformIngressManif
     options.image || process.env.PLATFORM_IMAGE || `${runtimeConfig.harborEndpoint}/platform/teamwork-platform:latest`;
   const replicas = normalizeReplicas(options.replicas ?? Number(process.env.PLATFORM_REPLICAS || 1));
   const ingressHost = options.ingressHost || process.env.PLATFORM_INGRESS_HOST || `platform.${runtimeConfig.ingressDomain}`;
+  const containerPortRaw = options.containerPort ?? Number(process.env.PLATFORM_CONTAINER_PORT || 3001);
+  const containerPort = Number.isFinite(containerPortRaw) && (containerPortRaw as number) > 0
+    ? Math.floor(containerPortRaw as number)
+    : 3001;
+  const healthPathRaw = options.healthPath || process.env.PLATFORM_HEALTH_PATH || '/health';
+  const healthPath = healthPathRaw.trim().startsWith('/') ? healthPathRaw.trim() : '/health';
 
   const labels = {
     'app.kubernetes.io/name': appName,
@@ -66,14 +74,14 @@ export function buildPlatformOfficeIngressManifest(options: PlatformIngressManif
               name: appName,
               image,
               imagePullPolicy: 'IfNotPresent',
-              ports: [{ containerPort: 3001, name: 'http' }],
+              ports: [{ containerPort, name: 'http' }],
               readinessProbe: {
-                httpGet: { path: '/health', port: 3001 },
+                httpGet: { path: healthPath, port: containerPort },
                 initialDelaySeconds: 5,
                 periodSeconds: 10,
               },
               livenessProbe: {
-                httpGet: { path: '/health', port: 3001 },
+                httpGet: { path: healthPath, port: containerPort },
                 initialDelaySeconds: 15,
                 periodSeconds: 20,
               },
@@ -99,7 +107,7 @@ export function buildPlatformOfficeIngressManifest(options: PlatformIngressManif
     spec: {
       type: 'ClusterIP',
       selector: labels,
-      ports: [{ name: 'http', port: 80, targetPort: 3001, protocol: 'TCP' }],
+      ports: [{ name: 'http', port: 80, targetPort: containerPort, protocol: 'TCP' }],
     },
   };
 

@@ -63,7 +63,10 @@ async function main() {
 
     serverProcess = spawn('npm', ['--prefix', 'server', 'run', 'start'], {
       cwd: process.cwd(),
-      env: process.env,
+      env: {
+        ...process.env,
+        HOST: process.env.HOST || '127.0.0.1',
+      },
       stdio: 'inherit',
     });
 

@@ -66,8 +66,10 @@ class K8sService {
   private readonly mode: K8sProviderMode;
   private readonly kc?: k8s.KubeConfig;
   private readonly appsApi?: k8s.AppsV1Api;
+  private readonly batchApi?: k8s.BatchV1Api;
   private readonly coreApi?: k8s.CoreV1Api;
   private readonly networkingApi?: k8s.NetworkingV1Api;
+  private readonly customObjectsApi?: k8s.CustomObjectsApi;
   private readonly missingConfig: string[];
   private readonly initError?: string;
 
@@ -87,8 +89,10 @@ class K8sService {
           this.kc.loadFromDefault();
         }
         this.appsApi = this.kc.makeApiClient(k8s.AppsV1Api);
+        this.batchApi = this.kc.makeApiClient(k8s.BatchV1Api);
         this.coreApi = this.kc.makeApiClient(k8s.CoreV1Api);
         this.networkingApi = this.kc.makeApiClient(k8s.NetworkingV1Api);
+        this.customObjectsApi = this.kc.makeApiClient(k8s.CustomObjectsApi);
       } catch (error) {
         this.initError = error instanceof Error ? error.message : 'Failed to initialize Kubernetes client';
       }
@@ -202,6 +206,98 @@ class K8sService {
       node: pod.spec?.nodeName || 'unknown',
       ip: pod.status?.podIP,
     }));
+  }
+
+  async listPodUsageMetrics(namespace: string): Promise<
+    Array<{
+      name: string;
+      namespace: string;
+      cpuMilli: number;
+      memoryGi: number;
+      timestamp?: string;
+    }>
+  > {
+    if (this.mode === 'mock' || !this.customObjectsApi) {
+      return [];
+    }
+
+    try {
+      const response = await this.customObjectsApi.listNamespacedCustomObject(
+        'metrics.k8s.io',
+        'v1beta1',
+        namespace,
+        'pods'
+      );
+      const body = response.body as {
+        items?: Array<{
+          metadata?: { name?: string; namespace?: string };
+          timestamp?: string;
+          containers?: Array<{ usage?: { cpu?: string; memory?: string } }>;
+        }>;
+      };
+
+      return (body.items || []).map((item) => {
+        const cpuMilli = (item.containers || []).reduce((sum, container) => {
+          return sum + this.parseCpuUsageToMilli(container.usage?.cpu);
+        }, 0);
+        const memoryGi = (item.containers || []).reduce((sum, container) => {
+          return sum + this.parseMemoryUsageToGi(container.usage?.memory);
+        }, 0);
+
+        return {
+          name: item.metadata?.name || 'unknown',
+          namespace: item.metadata?.namespace || namespace,
+          cpuMilli: Number(cpuMilli.toFixed(2)),
+          memoryGi: Number(memoryGi.toFixed(4)),
+          timestamp: item.timestamp,
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  async probePodMetricsApi(namespace: string): Promise<{
+    available: boolean;
+    detail: string;
+    sampleCount: number;
+  }> {
+    if (this.mode === 'mock') {
+      return {
+        available: false,
+        detail: 'mock 模式下未启用 metrics.k8s.io',
+        sampleCount: 0,
+      };
+    }
+    if (!this.customObjectsApi) {
+      return {
+        available: false,
+        detail: 'Kubernetes CustomObjectsApi 未初始化',
+        sampleCount: 0,
+      };
+    }
+
+    try {
+      const response = await this.customObjectsApi.listNamespacedCustomObject(
+        'metrics.k8s.io',
+        'v1beta1',
+        namespace,
+        'pods'
+      );
+      const body = response.body as { items?: unknown[] };
+      const sampleCount = (body.items || []).length;
+      return {
+        available: true,
+        detail: sampleCount > 0 ? `已获取 ${sampleCount} 条 Pod 指标样本` : 'metrics API 可访问，但当前无 Pod 指标样本',
+        sampleCount,
+      };
+    } catch (error) {
+      return {
+        available: false,
+        detail: error instanceof Error ? error.message : '读取 metrics.k8s.io 失败',
+        sampleCount: 0,
+      };
+    }
   }
 
   async listServices(namespace: string): Promise<K8sServiceSummary[]> {
@@ -689,6 +785,11 @@ class K8sService {
           if (action === 'created' || action === 'updated') applied.push({ kind, namespace, name, action });
           continue;
         }
+        if (kind === 'ConfigMap') {
+          const action = await this.createOrPatchConfigMap(namespace, name, item as unknown as k8s.V1ConfigMap);
+          if (action === 'created' || action === 'updated') applied.push({ kind, namespace, name, action });
+          continue;
+        }
         if (kind === 'Deployment') {
           const deploymentDoc = item as unknown as k8s.V1Deployment;
           deploymentDoc.metadata = {
@@ -705,6 +806,11 @@ class K8sService {
         }
         if (kind === 'Service') {
           const action = await this.createOrPatchService(namespace, name, item as unknown as k8s.V1Service);
+          if (action === 'created' || action === 'updated') applied.push({ kind, namespace, name, action });
+          continue;
+        }
+        if (kind === 'Job') {
+          const action = await this.createOrReplaceJob(namespace, name, item as unknown as k8s.V1Job);
           if (action === 'created' || action === 'updated') applied.push({ kind, namespace, name, action });
           continue;
         }
@@ -759,8 +865,10 @@ class K8sService {
     const supportedKinds = new Set([
       'Namespace',
       'PersistentVolumeClaim',
+      'ConfigMap',
       'Deployment',
       'Service',
+      'Job',
       'Ingress',
     ]);
 
@@ -1075,22 +1183,43 @@ class K8sService {
       };
     }
 
-    const namespaceResult = await this.createOrPatchNamespace(namespaceDoc as k8s.V1Namespace);
-    const deploymentResult = await this.createOrPatchDeployment(
-      namespace,
-      appName,
-      deploymentDoc as k8s.V1Deployment
-    );
-    const serviceResult = await this.createOrPatchService(
-      namespace,
-      appName,
-      serviceDoc as k8s.V1Service
-    );
-    const ingressResult = await this.createOrPatchIngress(
-      namespace,
-      ingressDoc.metadata?.name || `${appName}-ingress`,
-      ingressDoc as k8s.V1Ingress
-    );
+    let namespaceResult: 'created' | 'updated' | 'skipped';
+    let deploymentResult: 'created' | 'updated' | 'skipped';
+    let serviceResult: 'created' | 'updated' | 'skipped';
+    let ingressResult: 'created' | 'updated' | 'skipped';
+
+    try {
+      namespaceResult = await this.createOrPatchNamespace(namespaceDoc as k8s.V1Namespace);
+    } catch (error) {
+      throw new Error(`平台入口下发失败(namespace): ${this.toK8sErrorMessage(error)}`);
+    }
+    try {
+      deploymentResult = await this.createOrPatchDeployment(
+        namespace,
+        appName,
+        deploymentDoc as k8s.V1Deployment
+      );
+    } catch (error) {
+      throw new Error(`平台入口下发失败(deployment): ${this.toK8sErrorMessage(error)}`);
+    }
+    try {
+      serviceResult = await this.createOrPatchService(
+        namespace,
+        appName,
+        serviceDoc as k8s.V1Service
+      );
+    } catch (error) {
+      throw new Error(`平台入口下发失败(service): ${this.toK8sErrorMessage(error)}`);
+    }
+    try {
+      ingressResult = await this.createOrPatchIngress(
+        namespace,
+        ingressDoc.metadata?.name || `${appName}-ingress`,
+        ingressDoc as k8s.V1Ingress
+      );
+    } catch (error) {
+      throw new Error(`平台入口下发失败(ingress): ${this.toK8sErrorMessage(error)}`);
+    }
     const verification = await this.verifyPlatformOfficeIngressResources(
       namespace,
       appName,
@@ -1166,6 +1295,68 @@ class K8sService {
     if (value.endsWith('Mi')) return Math.round(Number(value.replace('Mi', '')) / 1024);
     if (value.endsWith('Gi')) return Number(value.replace('Gi', ''));
     return Number(value);
+  }
+
+  private parseCpuUsageToMilli(value?: string) {
+    if (!value) {
+      return 0;
+    }
+    const normalized = value.trim();
+    if (normalized.endsWith('n')) {
+      return Number(normalized.slice(0, -1)) / 1_000_000;
+    }
+    if (normalized.endsWith('u')) {
+      return Number(normalized.slice(0, -1)) / 1_000;
+    }
+    if (normalized.endsWith('m')) {
+      return Number(normalized.slice(0, -1));
+    }
+    const cores = Number(normalized);
+    return Number.isFinite(cores) ? cores * 1000 : 0;
+  }
+
+  private parseMemoryUsageToGi(value?: string) {
+    if (!value) {
+      return 0;
+    }
+    const bytes = this.parseMemoryQuantityToBytes(value);
+    if (!Number.isFinite(bytes) || bytes <= 0) {
+      return 0;
+    }
+    return bytes / (1024 * 1024 * 1024);
+  }
+
+  private parseMemoryQuantityToBytes(value: string) {
+    const normalized = value.trim();
+    const matched = normalized.match(/^([0-9]+(?:\.[0-9]+)?)([a-zA-Z]+)?$/);
+    if (!matched) {
+      return Number.NaN;
+    }
+    const amount = Number(matched[1]);
+    const unit = matched[2] || '';
+    if (!Number.isFinite(amount)) {
+      return Number.NaN;
+    }
+    const factors: Record<string, number> = {
+      Ki: 1024,
+      Mi: 1024 ** 2,
+      Gi: 1024 ** 3,
+      Ti: 1024 ** 4,
+      Pi: 1024 ** 5,
+      Ei: 1024 ** 6,
+      K: 1000,
+      M: 1000 ** 2,
+      G: 1000 ** 3,
+      T: 1000 ** 4,
+      P: 1000 ** 5,
+      E: 1000 ** 6,
+      '': 1,
+    };
+    const factor = factors[unit];
+    if (!factor) {
+      return Number.NaN;
+    }
+    return amount * factor;
   }
 
   private toAge(value?: string | Date) {
@@ -1267,17 +1458,20 @@ class K8sService {
     }
 
     try {
-      await this.appsApi.readNamespacedDeployment(name, namespace);
-      await this.appsApi.patchNamespacedDeployment(
+      const existing = await this.appsApi.readNamespacedDeployment(name, namespace);
+      const replaceDoc: k8s.V1Deployment = {
+        ...doc,
+        metadata: {
+          ...(doc.metadata || {}),
+          name,
+          namespace,
+          resourceVersion: existing.body.metadata?.resourceVersion,
+        },
+      };
+      await this.appsApi.replaceNamespacedDeployment(
         name,
         namespace,
-        doc,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { headers: { 'Content-Type': 'application/strategic-merge-patch+json' } }
+        replaceDoc
       );
       return 'updated';
     } catch (error) {
@@ -1300,16 +1494,27 @@ class K8sService {
 
     try {
       await this.coreApi.readNamespacedService(name, namespace);
+      const safePatch: Partial<k8s.V1Service> = {
+        metadata: {
+          labels: doc.metadata?.labels || {},
+          annotations: doc.metadata?.annotations || {},
+        },
+        spec: {
+          type: doc.spec?.type || 'ClusterIP',
+          selector: doc.spec?.selector || {},
+          ports: doc.spec?.ports || [],
+        },
+      };
       await this.coreApi.patchNamespacedService(
         name,
         namespace,
-        doc,
+        safePatch,
         undefined,
         undefined,
         undefined,
         undefined,
         undefined,
-        { headers: { 'Content-Type': 'application/strategic-merge-patch+json' } }
+        { headers: { 'Content-Type': 'application/merge-patch+json' } }
       );
       return 'updated';
     } catch (error) {
@@ -1384,6 +1589,74 @@ class K8sService {
     }
   }
 
+  private async createOrPatchConfigMap(
+    namespace: string,
+    name: string,
+    doc: k8s.V1ConfigMap
+  ): Promise<'created' | 'updated' | 'skipped'> {
+    if (!this.coreApi) {
+      return 'skipped';
+    }
+    try {
+      await this.coreApi.readNamespacedConfigMap(name, namespace);
+      await this.coreApi.patchNamespacedConfigMap(
+        name,
+        namespace,
+        doc,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { headers: { 'Content-Type': 'application/strategic-merge-patch+json' } }
+      );
+      return 'updated';
+    } catch (error) {
+      if (this.isNotFoundError(error)) {
+        await this.coreApi.createNamespacedConfigMap(namespace, doc);
+        return 'created';
+      }
+      throw error;
+    }
+  }
+
+  private async createOrReplaceJob(
+    namespace: string,
+    name: string,
+    doc: k8s.V1Job
+  ): Promise<'created' | 'updated' | 'skipped'> {
+    if (!this.batchApi) {
+      return 'skipped';
+    }
+    try {
+      await this.batchApi.readNamespacedJob(name, namespace);
+      try {
+        await this.batchApi.deleteNamespacedJob(
+          name,
+          namespace,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { propagationPolicy: 'Background' }
+        );
+      } catch (error) {
+        if (!this.isNotFoundError(error)) {
+          throw error;
+        }
+      }
+      await this.batchApi.createNamespacedJob(namespace, doc);
+      return 'updated';
+    } catch (error) {
+      if (this.isNotFoundError(error)) {
+        await this.batchApi.createNamespacedJob(namespace, doc);
+        return 'created';
+      }
+      throw error;
+    }
+  }
+
   private applyManifestInMock(
     documents: Array<Record<string, unknown>>,
     createdBy: string
@@ -1412,6 +1685,9 @@ class K8sService {
           storageClassName: spec.storageClassName ? String(spec.storageClassName) : undefined,
           accessMode: (accessModes[0] as 'ReadWriteOnce' | 'ReadWriteMany' | 'ReadOnlyMany' | undefined) || 'ReadWriteOnce',
         });
+      }
+      if (kind === 'ConfigMap' || kind === 'Job' || kind === 'Namespace' || kind === 'Service') {
+        applied.push({ kind, namespace, name, action: 'created' });
       }
       if (kind === 'Ingress') {
         const spec = (item.spec || {}) as Record<string, unknown>;
@@ -1459,8 +1735,8 @@ class K8sService {
         return;
       }
       if (kind !== 'Deployment') {
-        if (!['Service', 'Ingress', 'PersistentVolumeClaim', 'Namespace'].includes(kind)) {
-          skipped.push({ kind, namespace, name, reason: `mock 模式仅跟踪 Deployment/Service/Ingress/PVC` });
+        if (!['Service', 'Ingress', 'PersistentVolumeClaim', 'Namespace', 'ConfigMap', 'Job'].includes(kind)) {
+          skipped.push({ kind, namespace, name, reason: 'mock 模式仅跟踪 Deployment/Service/Ingress/PVC/ConfigMap/Job' });
         }
         return;
       }
@@ -1718,6 +1994,29 @@ class K8sService {
     const statusCode = (error as { statusCode?: number })?.statusCode;
     const code = (error as { body?: { code?: number } })?.body?.code;
     return statusCode === 404 || code === 404;
+  }
+
+  private toK8sErrorMessage(error: unknown) {
+    if (error instanceof Error) {
+      const statusCode = (error as { statusCode?: number })?.statusCode;
+      const body = (error as { body?: unknown })?.body;
+      if (statusCode && body) {
+        try {
+          return `${error.message} (status=${statusCode}, body=${JSON.stringify(body)})`;
+        } catch {
+          return `${error.message} (status=${statusCode})`;
+        }
+      }
+      if (statusCode) {
+        return `${error.message} (status=${statusCode})`;
+      }
+      return error.message;
+    }
+    try {
+      return JSON.stringify(error);
+    } catch {
+      return String(error);
+    }
   }
 
   private async verifyPlatformOfficeIngressResources(

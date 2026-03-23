@@ -117,11 +117,13 @@ async function main() {
   results.push(expectedValue(env, 'K8S_PROVIDER', 'real'));
 
   const imagePushProvider = env.get('IMAGE_PUSH_PROVIDER') || '';
-  const imagePushOk = imagePushProvider === 'docker-cli' || imagePushProvider === 'real';
+  const imagePushOk = imagePushProvider === 'docker-cli'
+    || imagePushProvider === 'workstation-agent'
+    || imagePushProvider === 'real';
   addCheck(
     '模式检查(IMAGE_PUSH_PROVIDER)',
     imagePushOk,
-    `current=${imagePushProvider || '-'}, expected=docker-cli|real`
+    `current=${imagePushProvider || '-'}, expected=docker-cli|workstation-agent|real`
   );
   results.push(imagePushOk);
 

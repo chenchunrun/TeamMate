@@ -26,6 +26,7 @@ import platformRoutes from './routes/platform';
 import { harborService } from './services/harbor';
 import { k8sService } from './services/k8s';
 import { monitorService } from './services/monitor';
+import { imagePushService } from './services/imagePush';
 import { store } from './services/store';
 import { environmentBindingService } from './services/environmentBinding';
 
@@ -38,6 +39,7 @@ const server = createServer(app);
 const wss = new WebSocketServer({ server });
 
 const PORT = process.env.PORT || 3001;
+const HOST = process.env.HOST || '0.0.0.0';
 const ENVIRONMENT_STATUS_SWEEP_INTERVAL_MS = 60 * 1000;
 let environmentStatusSweepTimer: NodeJS.Timeout | undefined;
 
@@ -101,20 +103,20 @@ app.use('/api/', limiter);
 
 // Auth endpoint specific rate limiting - stricter limits for sensitive endpoints
 const loginLimiter = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 5, // 5 requests per minute for login
+  windowMs: Number(process.env.AUTH_LOGIN_RATE_LIMIT_WINDOW_MS || 60 * 1000),
+  max: Number(process.env.AUTH_LOGIN_RATE_LIMIT_MAX || 5),
   message: { error: 'Too many login attempts, please try again later.' },
 });
 
 const registerLimiter = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 10, // 10 requests per minute for register
+  windowMs: Number(process.env.AUTH_REGISTER_RATE_LIMIT_WINDOW_MS || 60 * 1000),
+  max: Number(process.env.AUTH_REGISTER_RATE_LIMIT_MAX || 10),
   message: { error: 'Too many registration attempts, please try again later.' },
 });
 
 const refreshLimiter = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 3, // 3 requests per minute for token refresh
+  windowMs: Number(process.env.AUTH_REFRESH_RATE_LIMIT_WINDOW_MS || 60 * 1000),
+  max: Number(process.env.AUTH_REFRESH_RATE_LIMIT_MAX || 3),
   message: { error: 'Too many token refresh attempts, please try again later.' },
 });
 
@@ -184,6 +186,86 @@ interface WSClient {
 }
 
 const clients = new Set<WSClient>();
+const pendingAgentPushTasks = new Map<
+  string,
+  {
+    resolve: (result: { logs: string[] }) => void;
+    reject: (error: Error) => void;
+    timer: NodeJS.Timeout;
+  }
+>();
+
+function findAgentClientByEnvironmentId(environmentId: string) {
+  for (const client of clients) {
+    if (!client.agentSession) {
+      continue;
+    }
+    if (client.agentSession.environmentId !== environmentId) {
+      continue;
+    }
+    if (client.ws.readyState !== WebSocket.OPEN) {
+      continue;
+    }
+    return client;
+  }
+  return null;
+}
+
+function findOnlineAgentClientByUserId(userId: string) {
+  const environments = store.getDevEnvironments();
+  for (const environment of environments) {
+    if (environment.userId !== userId || environment.status !== 'online') {
+      continue;
+    }
+    const client = findAgentClientByEnvironmentId(environment.id);
+    if (client) {
+      return {
+        client,
+        environment,
+      };
+    }
+  }
+  return null;
+}
+
+imagePushService.setAgentPushExecutor((request) => {
+  const matched = findOnlineAgentClientByUserId(request.requestedByUserId);
+  if (!matched) {
+    return Promise.reject(new Error('未找到在线开发机代理，请先在开发机启动 workstation-agent'));
+  }
+
+  const commandId = `agent-push-${request.taskId}-${Date.now()}`;
+  const payload = {
+    type: 'agent_push_task',
+    commandId,
+    taskId: request.taskId,
+    sourceImage: request.sourceImage,
+    targetImage: request.targetImage,
+    maxAttempts: request.maxAttempts,
+    requestedBy: {
+      id: request.requestedByUserId,
+      name: request.requestedByName,
+    },
+    harborUsername: process.env.HARBOR_USERNAME || null,
+    harborPassword: process.env.HARBOR_PASSWORD || null,
+  };
+
+  return new Promise<{ logs: string[] }>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingAgentPushTasks.delete(commandId);
+      reject(new Error('开发机推送任务超时，请检查 agent 连接状态'));
+    }, 15 * 60 * 1000);
+    pendingAgentPushTasks.set(commandId, { resolve, reject, timer });
+
+    try {
+      matched.client.ws.send(JSON.stringify(payload));
+    } catch (error) {
+      clearTimeout(timer);
+      pendingAgentPushTasks.delete(commandId);
+      reject(error instanceof Error ? error : new Error('开发机任务派发失败'));
+    }
+  });
+});
 
 wss.on('connection', (ws) => {
   const client: WSClient = { ws, subscriptions: new Set() };
@@ -325,6 +407,28 @@ wss.on('connection', (ws) => {
           }
           break;
         }
+        case 'agent_push_result': {
+          const commandId = typeof data.commandId === 'string' ? data.commandId : '';
+          const pending = pendingAgentPushTasks.get(commandId);
+          if (!pending) {
+            break;
+          }
+          clearTimeout(pending.timer);
+          pendingAgentPushTasks.delete(commandId);
+          if (data.ok) {
+            const logs = Array.isArray(data.logs)
+              ? data.logs.map((item: unknown) => String(item))
+              : [];
+            pending.resolve({ logs });
+          } else {
+            const errorMessage =
+              typeof data.error === 'string' && data.error.trim()
+                ? data.error.trim()
+                : '开发机推送失败';
+            pending.reject(new Error(errorMessage));
+          }
+          break;
+        }
       }
     } catch (error) {
       console.error('WebSocket message error:', error);
@@ -364,6 +468,11 @@ export async function shutdownServer() {
     }
   });
   clients.clear();
+  pendingAgentPushTasks.forEach((pending) => {
+    clearTimeout(pending.timer);
+    pending.reject(new Error('Server is shutting down'));
+  });
+  pendingAgentPushTasks.clear();
 
   await new Promise<void>((resolve) => {
     wss.close(() => {
@@ -389,10 +498,10 @@ if (process.env.NODE_ENV !== 'test') {
     }
   }, ENVIRONMENT_STATUS_SWEEP_INTERVAL_MS);
 
-  server.listen(PORT, () => {
+  server.listen(Number(PORT), HOST, () => {
     console.log(`🚀 Server running on port ${PORT}`);
     console.log(`📡 WebSocket server ready`);
-    console.log(`🏥 Health check: http://localhost:${PORT}/health`);
+    console.log(`🏥 Health check: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}/health`);
     console.log(
       `⚙️ Providers: harbor=${harborService.getRuntimeStatus().provider}, k8s=${k8sService.getRuntimeStatus().provider}, monitor=${monitorService.getRuntimeStatus().provider}`
     );

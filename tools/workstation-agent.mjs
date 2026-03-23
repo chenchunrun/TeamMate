@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * Minimal workstation heartbeat agent prototype.
+ * Workstation heartbeat + image push agent prototype.
  * Usage:
  * node tools/workstation-agent.mjs --endpoint "http://host/api/environments/heartbeat" --environment-id "env-id" --token "token" --interval 60
  * Optional:
@@ -10,6 +10,7 @@
  *   --agent-type claude-code|codex|kimi|codebuddy|custom
  *   --ip-address 10.x.x.x
  */
+import { spawn } from 'node:child_process';
 
 function parseArgs(argv) {
   const args = {};
@@ -66,6 +67,96 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function runCommand(command, args, { stdin } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      env: process.env,
+    });
+    let output = '';
+    child.stdout.on('data', (chunk) => {
+      output += chunk.toString();
+    });
+    child.stderr.on('data', (chunk) => {
+      output += chunk.toString();
+    });
+    child.on('error', (error) => {
+      reject(error);
+    });
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolve(output.trim());
+        return;
+      }
+      reject(new Error(`${command} ${args.join(' ')} exited with code ${code}: ${output.trim()}`));
+    });
+    if (stdin) {
+      child.stdin.write(stdin);
+      child.stdin.end();
+    }
+  });
+}
+
+function isRetryablePushError(message) {
+  const lower = String(message || '').toLowerCase();
+  return (
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('connection reset') ||
+    lower.includes('temporarily unavailable') ||
+    lower.includes('tls handshake timeout') ||
+    lower.includes('eof') ||
+    lower.includes('network')
+  );
+}
+
+async function executePushTask(task) {
+  const logs = [];
+  const maxAttempts = Number.isFinite(Number(task.maxAttempts)) && Number(task.maxAttempts) > 0
+    ? Math.floor(Number(task.maxAttempts))
+    : 3;
+  const targetRegistry = String(task.targetImage || '').split('/')[0];
+
+  if (!task.sourceImage || !task.targetImage) {
+    throw new Error('agent_push_task missing sourceImage/targetImage');
+  }
+
+  logs.push(`inspect ${task.sourceImage}`);
+  await runCommand('docker', ['image', 'inspect', task.sourceImage]);
+  logs.push(`tag ${task.sourceImage} -> ${task.targetImage}`);
+  await runCommand('docker', ['tag', task.sourceImage, task.targetImage]);
+
+  if (task.harborUsername && task.harborPassword && targetRegistry) {
+    logs.push(`docker login ${targetRegistry} -u ${task.harborUsername}`);
+    await runCommand(
+      'docker',
+      ['login', targetRegistry, '-u', task.harborUsername, '--password-stdin'],
+      { stdin: task.harborPassword }
+    );
+  }
+
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    logs.push(`push attempt ${attempt}/${maxAttempts}: ${task.targetImage}`);
+    try {
+      const output = await runCommand('docker', ['push', task.targetImage]);
+      if (output) {
+        logs.push(output);
+      }
+      return logs;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      lastError = new Error(message);
+      logs.push(`push failed: ${message}`);
+      if (attempt >= maxAttempts || !isRetryablePushError(message)) {
+        throw lastError;
+      }
+      await sleep(attempt * 1000);
+    }
+  }
+
+  throw lastError || new Error('docker push failed');
+}
+
 async function runHttpLoop({ endpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress }) {
   const userAgent = `workstation-agent/${agentType || 'unknown'}`;
   const tick = async () => {
@@ -109,6 +200,7 @@ async function runWebSocketLoop({
   }
 
   let backoffMs = 1000;
+  let activePushTask = false;
   while (!stoppedRef.value) {
     let ws;
     try {
@@ -161,6 +253,61 @@ async function runWebSocketLoop({
         };
         ws.addEventListener('message', onMessage);
       });
+
+      const onTaskMessage = (event) => {
+        let payload = {};
+        try {
+          payload = JSON.parse(String(event.data || '{}'));
+        } catch {
+          return;
+        }
+        if (payload.type !== 'agent_push_task' || !payload.commandId) {
+          return;
+        }
+        if (activePushTask) {
+          ws.send(
+            JSON.stringify({
+              type: 'agent_push_result',
+              commandId: payload.commandId,
+              ok: false,
+              error: 'agent busy: previous push task is still running',
+              logs: [],
+              timestamp: new Date().toISOString(),
+            })
+          );
+          return;
+        }
+        activePushTask = true;
+        void executePushTask(payload)
+          .then((logs) => {
+            ws.send(
+              JSON.stringify({
+                type: 'agent_push_result',
+                commandId: payload.commandId,
+                ok: true,
+                logs,
+                timestamp: new Date().toISOString(),
+              })
+            );
+          })
+          .catch((error) => {
+            const message = error instanceof Error ? error.message : String(error);
+            ws.send(
+              JSON.stringify({
+                type: 'agent_push_result',
+                commandId: payload.commandId,
+                ok: false,
+                error: message,
+                logs: [],
+                timestamp: new Date().toISOString(),
+              })
+            );
+          })
+          .finally(() => {
+            activePushTask = false;
+          });
+      };
+      ws.addEventListener('message', onTaskMessage);
 
       console.log(
         `[agent][ws] connected at ${new Date().toISOString()} env=${environmentId} endpoint=${wsEndpoint} auth=${JSON.stringify(authResult)}`

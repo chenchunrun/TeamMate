@@ -108,6 +108,23 @@ async function runK8sSmokeChecks(options: RunRealPreflightOptions): Promise<Pref
     detail: `namespace=${targetNamespace}`,
   });
 
+  try {
+    const metricsProbe = await k8sService.probePodMetricsApi(targetNamespace);
+    const requireMetrics = String(process.env.PREFLIGHT_REQUIRE_METRICS || '').toLowerCase() === 'true';
+    results.push({
+      name: 'K8s Smoke-metrics.k8s.io',
+      status: metricsProbe.available ? 'passed' : requireMetrics ? 'failed' : 'skipped',
+      detail: metricsProbe.detail,
+    });
+  } catch (error) {
+    const requireMetrics = String(process.env.PREFLIGHT_REQUIRE_METRICS || '').toLowerCase() === 'true';
+    results.push({
+      name: 'K8s Smoke-metrics.k8s.io',
+      status: requireMetrics ? 'failed' : 'skipped',
+      detail: error instanceof Error ? error.message : '探测失败',
+    });
+  }
+
   if (!enableWrite) {
     results.push({
       name: 'K8s Smoke-最小写入',

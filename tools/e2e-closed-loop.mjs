@@ -8,7 +8,8 @@ const adminEmail = process.env.E2E_ADMIN_EMAIL || 'zhangsan@company.com';
 const adminPassword = process.env.E2E_ADMIN_PASSWORD || 'demo123';
 const developerEmail = process.env.E2E_DEVELOPER_EMAIL || 'lisi@company.com';
 const developerPassword = process.env.E2E_DEVELOPER_PASSWORD || 'demo123';
-const invitePassword = process.env.E2E_INVITE_PASSWORD || 'invite123';
+const sourceImage = process.env.E2E_SOURCE_IMAGE || 'nginx:latest';
+const invitePassword = process.env.E2E_INVITE_PASSWORD || 'Inv1te@12345678';
 const reportPathRaw =
   process.env.E2E_CLOSED_LOOP_REPORT_PATH || '.runtime/reports/closed-loop-latest.json';
 const markdownReportPathRaw =
@@ -23,6 +24,8 @@ const runId = Date.now().toString().slice(-6);
 const summary = [];
 const createdEnvironmentIds = [];
 let createdDeploymentId = '';
+let pushedImageV1 = '';
+let pushedImageV2 = '';
 
 const machineBindings = parseMachineBindings(
   process.env.E2E_MACHINE_BINDINGS,
@@ -82,7 +85,15 @@ async function apiRequest(path, { method = 'GET', token, body } = {}) {
   }
 
   if (!response.ok || !payload?.success) {
-    throw new Error(payload?.error || `${method} ${path} failed with status ${response.status}`);
+    const verificationDetail = payload?.data?.verification?.detail;
+    const precheckDetails = Array.isArray(payload?.data?.precheck?.checks)
+      ? payload.data.precheck.checks
+          .map((item) => `${item.name || item.id}:${item.status}:${item.detail}`)
+          .join(' | ')
+      : '';
+    const detail = verificationDetail || precheckDetails || '';
+    const message = payload?.error || `${method} ${path} failed with status ${response.status}`;
+    throw new Error(detail ? `${message} | ${detail}` : message);
   }
 
   return payload.data;
@@ -167,6 +178,7 @@ async function run() {
   }
   const project = projects[0];
   logStep('读取团队项目', 'passed', `${project.name}(${project.id})`);
+  const harborEndpoint = runtime?.providers?.harbor?.endpoint || '';
 
   const inviteEmail = `closed-loop-${runId}@company.com`;
   const inviteResult = await apiRequest('/permissions/users', {
@@ -241,24 +253,32 @@ async function run() {
   if (skipImagePushApproval) {
     logStep('镜像推送审批', 'warning', '根据 E2E_SKIP_IMAGE_PUSH_APPROVAL=true 跳过');
   } else {
-    const imageRequest = await apiRequest('/images/push-requests', {
-      method: 'POST',
-      token: developerToken,
-      body: {
-        sourceImage: 'teamwork/platform-local:dev2',
-        targetProject: project.id,
-        targetName: `closed-loop-${runId}`,
-        targetTag: 'v1',
-        reason: 'closed loop test',
-      },
-    });
-    const approved = await apiRequest(`/images/push-requests/${imageRequest.id}/approve`, {
-      method: 'POST',
-      token: adminToken,
-      body: { comment: 'closed loop approve' },
-    });
-    const taskId = approved?.task?.id;
-    if (taskId) {
+    const targetName = `closed-loop-${runId}`;
+    const pushWithTag = async (tag) => {
+      const imageRequest = await apiRequest('/images/push-requests', {
+        method: 'POST',
+        token: developerToken,
+        body: {
+          sourceImage,
+          targetProject: project.id,
+          targetName,
+          targetTag: tag,
+          reason: `closed loop test ${tag}`,
+        },
+      });
+      const approved = await apiRequest(`/images/push-requests/${imageRequest.id}/approve`, {
+        method: 'POST',
+        token: adminToken,
+        body: { comment: `closed loop approve ${tag}` },
+      });
+      const taskId = approved?.task?.id;
+      if (!taskId) {
+        return {
+          ok: false,
+          detail: `${imageRequest.id} 审批完成但未返回任务 ID`,
+          fullName: harborEndpoint ? `${harborEndpoint}/${project.name}/${targetName}:${tag}` : '',
+        };
+      }
       let finalTask = approved.task;
       for (let i = 0; i < 20; i += 1) {
         await new Promise((resolve) => setTimeout(resolve, 500));
@@ -268,22 +288,49 @@ async function run() {
           break;
         }
       }
+      const fullName = finalTask?.targetImage || '';
       if (finalTask.status === 'failed') {
-        const detail = `${imageRequest.id} -> task=${taskId}, error=${finalTask.error || '-'}`;
-        if (strictReleaseFlow) {
-          throw new Error(`Image push task failed: ${detail}`);
-        }
-        logStep('镜像推送审批', 'warning', detail);
-      } else {
-        logStep('镜像推送审批', 'passed', `${imageRequest.id} -> task=${taskId}`);
+        return {
+          ok: false,
+          detail: `${imageRequest.id} -> task=${taskId}, error=${finalTask.error || '-'}`,
+          fullName,
+        };
       }
+      return {
+        ok: true,
+        detail: `${imageRequest.id} -> task=${taskId}`,
+        fullName,
+      };
+    };
+
+    const pushV1 = await pushWithTag('v1');
+    if (!pushV1.ok) {
+      if (strictReleaseFlow) {
+        throw new Error(`Image push task failed: ${pushV1.detail}`);
+      }
+      logStep('镜像推送审批(v1)', 'warning', pushV1.detail);
     } else {
-      logStep('镜像推送审批', 'warning', `${imageRequest.id} 审批完成但未返回任务 ID`);
+      pushedImageV1 = pushV1.fullName;
+      logStep('镜像推送审批(v1)', 'passed', pushV1.detail);
+    }
+
+    const pushV2 = await pushWithTag('v2');
+    if (!pushV2.ok) {
+      if (strictReleaseFlow) {
+        throw new Error(`Image push task failed: ${pushV2.detail}`);
+      }
+      logStep('镜像推送审批(v2)', 'warning', pushV2.detail);
+    } else {
+      pushedImageV2 = pushV2.fullName;
+      logStep('镜像推送审批(v2)', 'passed', pushV2.detail);
     }
   }
 
   const images = await apiRequest('/images', { token: adminToken });
-  const image = Array.isArray(images) && images[0] ? images[0] : null;
+  const preferredImage = Array.isArray(images) && pushedImageV1
+    ? images.find((item) => item.fullName === pushedImageV1)
+    : null;
+  const image = preferredImage || (Array.isArray(images) && images[0] ? images[0] : null);
   if (!image?.fullName) {
     throw new Error('No image available for deployment test');
   }
@@ -296,7 +343,7 @@ async function run() {
       namespace: 'default',
       image: image.fullName,
       replicas: 1,
-      ports: [{ containerPort: 8080, servicePort: 80, protocol: 'TCP' }],
+      ports: [{ containerPort: 80, servicePort: 80, protocol: 'TCP' }],
       ingressEnabled: false,
       env: {},
     },
@@ -310,23 +357,25 @@ async function run() {
   });
   logStep('重启部署', 'passed', deployment.id);
 
-  await apiRequest(`/deployments/${deployment.id}/stop`, {
-    method: 'POST',
-    token: developerToken,
-  });
-  logStep('停止部署', 'passed', deployment.id);
-
   if (skipHarborDependentSteps) {
     logStep('发布审批流', 'warning', '根据 E2E_SKIP_HARBOR_DEPENDENT_STEPS=true 跳过');
   } else {
     const deployments = await apiRequest('/deployments', { token: adminToken });
-    const first = Array.isArray(deployments) && deployments[0] ? deployments[0] : null;
-    const candidate = Array.isArray(images)
-      ? images.find((item) => item.fullName && item.fullName !== first?.image)
+    const current = Array.isArray(deployments)
+      ? deployments.find((item) => item.id === createdDeploymentId) || deployments[0]
       : null;
-    if (first?.id && candidate?.fullName) {
+    const candidate = Array.isArray(images)
+      ? images.find(
+          (item) =>
+            item.fullName
+            && item.fullName !== current?.image
+            && (!harborEndpoint || item.fullName.startsWith(`${harborEndpoint}/`))
+            && (!pushedImageV2 || item.fullName === pushedImageV2)
+        )
+      : null;
+    if (current?.id && candidate?.fullName) {
       try {
-        const req = await apiRequest(`/deployments/${first.id}/release-requests`, {
+        const req = await apiRequest(`/deployments/${current.id}/release-requests`, {
           method: 'POST',
           token: developerToken,
           body: {
@@ -334,12 +383,16 @@ async function run() {
             reason: 'closed loop release',
           },
         });
-        await apiRequest(`/deployments/release-requests/${req.id}/approve`, {
-          method: 'POST',
-          token: adminToken,
-          body: { comment: 'closed loop release approve' },
-        });
-        logStep('发布审批流', 'passed', req.id);
+        if (req?.status === 'pending') {
+          await apiRequest(`/deployments/release-requests/${req.id}/approve`, {
+            method: 'POST',
+            token: adminToken,
+            body: { comment: 'closed loop release approve' },
+          });
+          logStep('发布审批流', 'passed', `${req.id} approved`);
+        } else {
+          logStep('发布审批流', 'passed', `${req.id} auto-${req?.status || 'processed'}`);
+        }
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         if (strictReleaseFlow) {
@@ -351,6 +404,12 @@ async function run() {
       logStep('发布审批流', 'warning', '无可用候选镜像，跳过审批发布');
     }
   }
+
+  await apiRequest(`/deployments/${deployment.id}/stop`, {
+    method: 'POST',
+    token: developerToken,
+  });
+  logStep('停止部署', 'passed', deployment.id);
 
   if (!keepResources) {
     if (createdDeploymentId) {

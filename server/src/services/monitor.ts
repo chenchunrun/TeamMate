@@ -238,9 +238,13 @@ class MonitorService {
       return undefined;
     }
 
-    const pods = await k8sService.listPods(deployment.namespace);
+    const [pods, podUsageMetrics] = await Promise.all([
+      k8sService.listPods(deployment.namespace),
+      k8sService.listPodUsageMetrics(deployment.namespace),
+    ]);
     const relatedPods = pods.filter((pod) => pod.deployment === deployment.name || pod.name.startsWith(`${deployment.name}-`));
-    const podStatuses = this.buildPodStatuses(relatedPods, deployment);
+    const podUsageMap = new Map(podUsageMetrics.map((item) => [item.name, item]));
+    const podStatuses = this.buildPodStatuses(relatedPods, deployment, podUsageMap);
     const replicaCount = Math.max(deployment.replicas, 1);
 
     return {
@@ -863,7 +867,11 @@ class MonitorService {
     };
   }
 
-  private buildPodStatuses(pods: Awaited<ReturnType<typeof k8sService.listPods>>, deployment: Deployment): PodStatus[] {
+  private buildPodStatuses(
+    pods: Awaited<ReturnType<typeof k8sService.listPods>>,
+    deployment: Deployment,
+    usageMap: Map<string, { cpuMilli: number; memoryGi: number }>
+  ): PodStatus[] {
     return pods.map((pod, index) => ({
       name: pod.name,
       status: (pod.status as PodStatus['status']) || 'Unknown',
@@ -871,12 +879,14 @@ class MonitorService {
       age: pod.age,
       node: pod.node,
       cpu: {
-        current: 260 + index * 70,
+        current: usageMap.has(pod.name) ? Number((usageMap.get(pod.name)?.cpuMilli || 0).toFixed(2)) : 260 + index * 70,
         total: 2000,
         unit: 'm',
       },
       memory: {
-        current: Number((0.8 + index * 0.25).toFixed(1)),
+        current: usageMap.has(pod.name)
+          ? Number((usageMap.get(pod.name)?.memoryGi || 0).toFixed(3))
+          : Number((0.8 + index * 0.25).toFixed(1)),
         total: 4,
         unit: 'Gi',
       },

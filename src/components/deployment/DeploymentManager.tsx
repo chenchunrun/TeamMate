@@ -105,6 +105,9 @@ type DatabaseTemplateForm = {
   username: string;
   password: string;
   database: string;
+  schemaInitEnabled: boolean;
+  schemaInitImage: string;
+  schemaSql: string;
 };
 
 type AppBundleTemplateForm = {
@@ -156,6 +159,27 @@ function buildDatabaseManifestYaml(form: DatabaseTemplateForm) {
           '        - "yes"',
         ]
       : [];
+
+  const schemaConfigMapName = `${form.appName}-schema-init`;
+  const schemaJobName = `${form.appName}-schema-init-job`;
+  const shouldGenerateSchemaInit =
+    form.schemaInitEnabled && form.kind !== 'redis' && form.schemaSql.trim().length > 0;
+  const schemaSqlBlock = form.schemaSql
+    .split('\n')
+    .map((line) => `    ${line}`)
+    .join('\n');
+  const schemaJobScript =
+    form.kind === 'mysql'
+      ? [
+          '        - /bin/sh',
+          '        - -c',
+          `        - mysql -h "$DB_HOST" -P "$DB_PORT" -u"$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" < /schema/init.sql`,
+        ]
+      : [
+          '        - /bin/sh',
+          '        - -c',
+          '        - export PGPASSWORD="$DB_PASSWORD" && psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -f /schema/init.sql',
+        ];
 
   return [
     'apiVersion: v1',
@@ -213,6 +237,49 @@ function buildDatabaseManifestYaml(form: DatabaseTemplateForm) {
     `    targetPort: ${form.servicePort}`,
     '    protocol: TCP',
     '  type: ClusterIP',
+    shouldGenerateSchemaInit ? '---' : '',
+    shouldGenerateSchemaInit ? 'apiVersion: v1' : '',
+    shouldGenerateSchemaInit ? 'kind: ConfigMap' : '',
+    shouldGenerateSchemaInit ? 'metadata:' : '',
+    shouldGenerateSchemaInit ? `  name: ${schemaConfigMapName}` : '',
+    shouldGenerateSchemaInit ? `  namespace: ${form.namespace}` : '',
+    shouldGenerateSchemaInit ? 'data:' : '',
+    shouldGenerateSchemaInit ? '  init.sql: |' : '',
+    shouldGenerateSchemaInit ? schemaSqlBlock : '',
+    shouldGenerateSchemaInit ? '---' : '',
+    shouldGenerateSchemaInit ? 'apiVersion: batch/v1' : '',
+    shouldGenerateSchemaInit ? 'kind: Job' : '',
+    shouldGenerateSchemaInit ? 'metadata:' : '',
+    shouldGenerateSchemaInit ? `  name: ${schemaJobName}` : '',
+    shouldGenerateSchemaInit ? `  namespace: ${form.namespace}` : '',
+    shouldGenerateSchemaInit ? 'spec:' : '',
+    shouldGenerateSchemaInit ? '  backoffLimit: 3' : '',
+    shouldGenerateSchemaInit ? '  template:' : '',
+    shouldGenerateSchemaInit ? '    spec:' : '',
+    shouldGenerateSchemaInit ? '      restartPolicy: OnFailure' : '',
+    shouldGenerateSchemaInit ? '      containers:' : '',
+    shouldGenerateSchemaInit ? '      - name: schema-init' : '',
+    shouldGenerateSchemaInit ? `        image: ${form.schemaInitImage || form.image}` : '',
+    shouldGenerateSchemaInit ? '        env:' : '',
+    shouldGenerateSchemaInit ? '        - name: DB_HOST' : '',
+    shouldGenerateSchemaInit ? `          value: "${form.appName}"` : '',
+    shouldGenerateSchemaInit ? '        - name: DB_PORT' : '',
+    shouldGenerateSchemaInit ? `          value: "${form.servicePort}"` : '',
+    shouldGenerateSchemaInit ? '        - name: DB_NAME' : '',
+    shouldGenerateSchemaInit ? `          value: "${form.database}"` : '',
+    shouldGenerateSchemaInit ? '        - name: DB_USER' : '',
+    shouldGenerateSchemaInit ? `          value: "${form.username}"` : '',
+    shouldGenerateSchemaInit ? '        - name: DB_PASSWORD' : '',
+    shouldGenerateSchemaInit ? `          value: "${form.password}"` : '',
+    ...(shouldGenerateSchemaInit ? schemaJobScript : []),
+    shouldGenerateSchemaInit ? '        volumeMounts:' : '',
+    shouldGenerateSchemaInit ? '        - name: schema' : '',
+    shouldGenerateSchemaInit ? '          mountPath: /schema/init.sql' : '',
+    shouldGenerateSchemaInit ? '          subPath: init.sql' : '',
+    shouldGenerateSchemaInit ? '      volumes:' : '',
+    shouldGenerateSchemaInit ? '      - name: schema' : '',
+    shouldGenerateSchemaInit ? '        configMap:' : '',
+    shouldGenerateSchemaInit ? `          name: ${schemaConfigMapName}` : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -404,6 +471,11 @@ export function DeploymentManager() {
   const [manifestTemplateUser, setManifestTemplateUser] = useState('app');
   const [manifestTemplatePassword, setManifestTemplatePassword] = useState('change-me');
   const [manifestTemplateDatabase, setManifestTemplateDatabase] = useState('appdb');
+  const [manifestTemplateSchemaInitEnabled, setManifestTemplateSchemaInitEnabled] = useState(true);
+  const [manifestTemplateSchemaInitImage, setManifestTemplateSchemaInitImage] = useState('mysql:8.4');
+  const [manifestTemplateSchemaSql, setManifestTemplateSchemaSql] = useState(
+    'CREATE TABLE IF NOT EXISTS users (\n  id BIGINT PRIMARY KEY AUTO_INCREMENT,\n  username VARCHAR(64) NOT NULL,\n  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n);'
+  );
   const [bundleTemplateAppName, setBundleTemplateAppName] = useState('ai-service');
   const [bundleTemplateAppImage, setBundleTemplateAppImage] = useState('nginx:1.27');
   const [bundleTemplateAppPort, setBundleTemplateAppPort] = useState(8080);
@@ -931,17 +1003,28 @@ export function DeploymentManager() {
       setManifestTemplateAppName('mysql-db');
       setManifestTemplateImage('mysql:8.4');
       setManifestTemplateServicePort(3306);
+      setManifestTemplateSchemaInitEnabled(true);
+      setManifestTemplateSchemaInitImage('mysql:8.4');
+      setManifestTemplateSchemaSql(
+        'CREATE TABLE IF NOT EXISTS users (\n  id BIGINT PRIMARY KEY AUTO_INCREMENT,\n  username VARCHAR(64) NOT NULL,\n  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n);'
+      );
       return;
     }
     if (manifestTemplateKind === 'postgres') {
       setManifestTemplateAppName('postgres-db');
       setManifestTemplateImage('postgres:16');
       setManifestTemplateServicePort(5432);
+      setManifestTemplateSchemaInitEnabled(true);
+      setManifestTemplateSchemaInitImage('postgres:16');
+      setManifestTemplateSchemaSql(
+        'CREATE TABLE IF NOT EXISTS users (\n  id BIGSERIAL PRIMARY KEY,\n  username VARCHAR(64) NOT NULL,\n  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n);'
+      );
       return;
     }
     setManifestTemplateAppName('redis-cache');
     setManifestTemplateImage('redis:7.2');
     setManifestTemplateServicePort(6379);
+    setManifestTemplateSchemaInitEnabled(false);
   }, [manifestTemplateKind]);
 
   const handleCreate = async () => {
@@ -1082,6 +1165,9 @@ export function DeploymentManager() {
       username: manifestTemplateUser.trim() || 'app',
       password: manifestTemplatePassword.trim() || 'change-me',
       database: manifestTemplateDatabase.trim() || 'appdb',
+      schemaInitEnabled: manifestTemplateSchemaInitEnabled,
+      schemaInitImage: manifestTemplateSchemaInitImage.trim() || manifestTemplateImage.trim(),
+      schemaSql: manifestTemplateSchemaSql,
     });
     setManifestYaml(yaml);
     setManifestResult('数据库模板 YAML 已生成，可直接导入或手工调整。');
@@ -1112,6 +1198,9 @@ export function DeploymentManager() {
         username: manifestTemplateUser.trim() || 'app',
         password: manifestTemplatePassword.trim() || 'change-me',
         database: manifestTemplateDatabase.trim() || 'appdb',
+        schemaInitEnabled: manifestTemplateSchemaInitEnabled,
+        schemaInitImage: manifestTemplateSchemaInitImage.trim() || manifestTemplateImage.trim(),
+        schemaSql: manifestTemplateSchemaSql,
       },
     });
     setManifestYaml(yaml);
@@ -1874,10 +1963,10 @@ export function DeploymentManager() {
               </Button>
             </DialogTrigger>
             <DialogContent className="bg-[#1f2129] border-[#474951] text-white max-w-3xl">
-              <DialogHeader>
+                <DialogHeader>
                 <DialogTitle>导入编排 YAML</DialogTitle>
                 <DialogDescription className="text-[#d5d5d5]">
-                  支持 Deployment / Service / Ingress / PersistentVolumeClaim。用于多组件批量发布（含数据库）。
+                  支持 Deployment / Service / Ingress / PersistentVolumeClaim / ConfigMap / Job。用于多组件批量发布（含数据库初始化）。
                 </DialogDescription>
               </DialogHeader>
               <div className="mt-4 space-y-3">
@@ -1997,6 +2086,42 @@ export function DeploymentManager() {
                         className="bg-[#2a2c38] border-[#474951] text-white mt-1"
                       />
                     </div>
+                    {manifestTemplateKind !== 'redis' ? (
+                      <>
+                        <div className="col-span-1 md:col-span-3 flex items-center gap-3">
+                          <Switch
+                            checked={manifestTemplateSchemaInitEnabled}
+                            onCheckedChange={(checked) => setManifestTemplateSchemaInitEnabled(checked)}
+                          />
+                          <Label className="text-[#d5d5d5]">生成 Schema 初始化 Job</Label>
+                        </div>
+                        {manifestTemplateSchemaInitEnabled ? (
+                          <>
+                            <div className="col-span-1 md:col-span-3">
+                              <Label className="text-[#d5d5d5]">Schema 初始化镜像</Label>
+                              <Input
+                                value={manifestTemplateSchemaInitImage}
+                                onChange={(event) => setManifestTemplateSchemaInitImage(event.target.value)}
+                                placeholder="例如 mysql:8.4 / postgres:16 / 团队自定义 DB 客户端镜像"
+                                className="bg-[#2a2c38] border-[#474951] text-white mt-1"
+                              />
+                            </div>
+                            <div className="col-span-1 md:col-span-3">
+                              <Label className="text-[#d5d5d5]">Schema SQL</Label>
+                              <Textarea
+                                value={manifestTemplateSchemaSql}
+                                onChange={(event) => setManifestTemplateSchemaSql(event.target.value)}
+                                className="min-h-[160px] bg-[#2a2c38] border-[#474951] text-white font-mono text-xs mt-1"
+                              />
+                            </div>
+                          </>
+                        ) : null}
+                      </>
+                    ) : (
+                      <div className="col-span-1 md:col-span-3 rounded-lg border border-white/10 bg-black/10 px-3 py-2 text-xs text-[#d5d5d5]">
+                        Redis 模板不生成 Schema 初始化 Job。
+                      </div>
+                    )}
                   </div>
                   <div className="mt-3">
                     <Button

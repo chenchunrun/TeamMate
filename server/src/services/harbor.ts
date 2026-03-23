@@ -37,15 +37,29 @@ interface HarborArtifactApiItem {
   >;
 }
 
+interface HarborProjectMemberApiItem {
+  id: number;
+  entity_name?: string;
+  role_id?: number;
+}
+
+type PlatformRole = 'admin' | 'developer' | 'viewer';
+
 class HarborService {
   private readonly mode: HarborProviderMode;
   private readonly client?: AxiosInstance;
   private readonly missingConfig: string[];
   private readonly failOpen: boolean;
+  private readonly roleIdMap: Record<PlatformRole, number>;
 
   constructor() {
     this.mode = (process.env.HARBOR_PROVIDER || 'mock') as HarborProviderMode;
     this.failOpen = String(process.env.HARBOR_FAIL_OPEN || 'true').toLowerCase() !== 'false';
+    this.roleIdMap = {
+      admin: Number(process.env.HARBOR_ROLE_ID_ADMIN || 1),
+      developer: Number(process.env.HARBOR_ROLE_ID_DEVELOPER || 4),
+      viewer: Number(process.env.HARBOR_ROLE_ID_VIEWER || 3),
+    };
     this.missingConfig =
       this.mode === 'real'
         ? ['HARBOR_USERNAME', 'HARBOR_PASSWORD'].filter((key) => !process.env[key])
@@ -107,6 +121,82 @@ class HarborService {
         `[harbor] listProjects fallback to store: ${error instanceof Error ? error.message : String(error)}`
       );
       return store.getHarborProjects();
+    }
+  }
+
+  async ensureProjectMember(projectNameOrId: string, username: string, role: PlatformRole): Promise<void> {
+    if (this.mode === 'mock' || !this.client) {
+      return;
+    }
+    const targetProject = await this.resolveProjectName(projectNameOrId);
+    if (!targetProject) {
+      if (this.failOpen) {
+        console.warn(`[harbor] ensureProjectMember skipped: project not found (${projectNameOrId})`);
+        return;
+      }
+      throw new Error(`Harbor project not found: ${projectNameOrId}`);
+    }
+
+    try {
+      const members = await this.listProjectMembers(targetProject);
+      const existing = members.find((item) => item.entity_name === username);
+      const roleId = this.roleIdMap[role];
+
+      if (existing) {
+        if (existing.role_id === roleId) {
+          return;
+        }
+        await this.client.put(
+          `/projects/${encodeURIComponent(targetProject)}/members/${existing.id}`,
+          { role_id: roleId }
+        );
+        return;
+      }
+
+      await this.client.post(`/projects/${encodeURIComponent(targetProject)}/members`, {
+        role_id: roleId,
+        member_user: {
+          username,
+        },
+      });
+    } catch (error) {
+      if (!this.failOpen) {
+        throw error;
+      }
+      console.warn(
+        `[harbor] ensureProjectMember fail-open: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
+
+  async removeProjectMember(projectNameOrId: string, username: string): Promise<void> {
+    if (this.mode === 'mock' || !this.client) {
+      return;
+    }
+    const targetProject = await this.resolveProjectName(projectNameOrId);
+    if (!targetProject) {
+      if (this.failOpen) {
+        return;
+      }
+      throw new Error(`Harbor project not found: ${projectNameOrId}`);
+    }
+
+    try {
+      const members = await this.listProjectMembers(targetProject);
+      const existing = members.find((item) => item.entity_name === username);
+      if (!existing) {
+        return;
+      }
+      await this.client.delete(
+        `/projects/${encodeURIComponent(targetProject)}/members/${existing.id}`
+      );
+    } catch (error) {
+      if (!this.failOpen) {
+        throw error;
+      }
+      console.warn(
+        `[harbor] removeProjectMember fail-open: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
   }
 
@@ -263,6 +353,35 @@ class HarborService {
     );
 
     return artifacts.flat();
+  }
+
+  private async resolveProjectName(projectNameOrId: string): Promise<string | null> {
+    const projects = await this.listProjects();
+    const matched = projects.find((project) => project.id === projectNameOrId || project.name === projectNameOrId);
+    return matched?.name || null;
+  }
+
+  private async listProjectMembers(projectName: string): Promise<HarborProjectMemberApiItem[]> {
+    if (!this.client) {
+      return [];
+    }
+    const members: HarborProjectMemberApiItem[] = [];
+    let page = 1;
+    while (page <= 20) {
+      const { data } = await this.client.get<HarborProjectMemberApiItem[]>(
+        `/projects/${encodeURIComponent(projectName)}/members`,
+        { params: { page, page_size: 100 } }
+      );
+      if (!Array.isArray(data) || data.length === 0) {
+        break;
+      }
+      members.push(...data);
+      if (data.length < 100) {
+        break;
+      }
+      page += 1;
+    }
+    return members;
   }
 
   private extractRepositoryName(repositoryPath: string) {

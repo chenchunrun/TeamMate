@@ -4,7 +4,22 @@ import { runtimeConfig } from '../config/platform';
 import { store } from './store';
 import type { ImagePushPrecheckReport, ImagePushTask } from '../types';
 
-type ImagePushProvider = 'mock' | 'docker-cli';
+type ImagePushProvider = 'mock' | 'docker-cli' | 'workstation-agent';
+
+interface AgentPushExecutionRequest {
+  taskId: string;
+  sourceImage: string;
+  targetImage: string;
+  requestedByUserId: string;
+  requestedByName: string;
+  maxAttempts: number;
+}
+
+interface AgentPushExecutionResult {
+  logs: string[];
+}
+
+type AgentPushExecutor = (request: AgentPushExecutionRequest) => Promise<AgentPushExecutionResult>;
 
 interface CreatePushTaskInput {
   sourceImage: string;
@@ -20,6 +35,8 @@ class ImagePushService {
   private readonly provider: ImagePushProvider;
   private readonly tasks = new Map<string, ImagePushTask>();
   private readonly maxPushAttempts: number;
+  private readonly kindImageLoadEnabled: boolean;
+  private agentPushExecutor?: AgentPushExecutor;
 
   private appendTaskLog(task: ImagePushTask, message: string) {
     // Keep API payload JSON-safe by removing control characters from command output.
@@ -47,6 +64,7 @@ class ImagePushService {
     this.maxPushAttempts = Number.isFinite(configuredAttempts) && configuredAttempts > 0
       ? Math.floor(configuredAttempts)
       : 3;
+    this.kindImageLoadEnabled = String(process.env.IMAGE_PUSH_KIND_LOAD || 'true').toLowerCase() !== 'false';
   }
 
   getRuntimeStatus() {
@@ -55,7 +73,11 @@ class ImagePushService {
       configured: true,
       missingConfig: [] as string[],
       endpoint: runtimeConfig.harborEndpoint,
-      authMode: this.provider === 'docker-cli' ? 'docker-login' : 'mock',
+      authMode: this.provider === 'docker-cli'
+        ? 'docker-login'
+        : this.provider === 'workstation-agent'
+        ? 'workstation-agent'
+        : 'mock',
     };
   }
 
@@ -64,6 +86,19 @@ class ImagePushService {
       return {
         status: 'skipped' as const,
         details: '当前使用 mock provider，未执行真实 Docker 推送链路检查。',
+      };
+    }
+
+    if (this.provider === 'workstation-agent') {
+      if (!this.agentPushExecutor) {
+        return {
+          status: 'failed' as const,
+          details: '未注册开发机推送执行器，无法派发镜像推送任务。',
+        };
+      }
+      return {
+        status: 'passed' as const,
+        details: '开发机推送执行器已注册，可派发镜像推送任务。',
       };
     }
 
@@ -93,6 +128,10 @@ class ImagePushService {
 
   getProvider() {
     return this.provider;
+  }
+
+  setAgentPushExecutor(executor: AgentPushExecutor) {
+    this.agentPushExecutor = executor;
   }
 
   async runPushPrecheck(input: {
@@ -181,6 +220,21 @@ class ImagePushService {
           detail: '未检测到 HARBOR_USERNAME/HARBOR_PASSWORD，将依赖当前工作站已有 docker login 会话',
         });
       }
+    } else if (this.provider === 'workstation-agent') {
+      checks.push({
+        id: 'provider-mode',
+        name: '推送 provider 模式',
+        status: 'passed',
+        detail: '当前为 workstation-agent provider，将把推送任务派发至开发机执行',
+      });
+      checks.push({
+        id: 'agent-executor',
+        name: '开发机执行器可用性',
+        status: this.agentPushExecutor ? 'passed' : 'failed',
+        detail: this.agentPushExecutor
+          ? '已注册开发机执行器'
+          : '未注册开发机执行器，无法执行镜像推送',
+      });
     } else {
       checks.push({
         id: 'provider-mode',
@@ -235,6 +289,8 @@ class ImagePushService {
     try {
       if (task.provider === 'docker-cli') {
         await this.runDockerPush(task);
+      } else if (task.provider === 'workstation-agent') {
+        await this.runAgentPush(task, input);
       } else {
         await this.runMockPush(task);
       }
@@ -266,6 +322,11 @@ class ImagePushService {
       });
 
       task.imageId = image.id;
+
+      if (task.provider === 'docker-cli' && this.kindImageLoadEnabled) {
+        await this.tryLoadImageToKind(task, task.targetImage);
+      }
+
       task.status = 'succeeded';
       task.completedAt = new Date().toISOString();
       this.appendTaskLog(task, `推送完成，平台镜像记录已创建: ${image.fullName}`);
@@ -299,6 +360,9 @@ class ImagePushService {
 
     await this.runCommand('docker', ['image', 'inspect', task.sourceImage], task);
     await this.runCommand('docker', ['tag', task.sourceImage, pushTargetImage], task);
+    if (pushTargetImage !== task.targetImage) {
+      await this.runCommand('docker', ['tag', task.sourceImage, task.targetImage], task);
+    }
 
     if (process.env.HARBOR_USERNAME && process.env.HARBOR_PASSWORD) {
       await this.runCommand(
@@ -310,6 +374,27 @@ class ImagePushService {
     }
 
     await this.runDockerPushWithRetry(task, pushTargetImage);
+  }
+
+  private async runAgentPush(task: ImagePushTask, input: CreatePushTaskInput) {
+    if (!this.agentPushExecutor) {
+      throw new Error('开发机推送执行器未就绪');
+    }
+    if (!task.sourceImage.trim()) {
+      throw new Error('源镜像不能为空');
+    }
+
+    const pushTargetImage = this.resolvePushTargetImage(task.targetImage);
+    this.appendTaskLog(task, `派发开发机推送任务: ${task.sourceImage} -> ${pushTargetImage}`);
+    const result = await this.agentPushExecutor({
+      taskId: task.id,
+      sourceImage: task.sourceImage,
+      targetImage: pushTargetImage,
+      requestedByUserId: input.requestedByUserId,
+      requestedByName: input.requestedByName,
+      maxAttempts: this.maxPushAttempts,
+    });
+    result.logs.forEach((line) => this.appendTaskLog(task, line));
   }
 
   private async runDockerPushWithRetry(task: ImagePushTask, pushTargetImage: string) {
@@ -405,6 +490,36 @@ class ImagePushService {
         reject(new Error(`${command} ${args.join(' ')} exited with code ${code}: ${stderr || stdout}`));
       });
     });
+  }
+
+  private async tryLoadImageToKind(task: ImagePushTask, image: string) {
+    try {
+      const clusters = await this.runProbeCommand('kind', ['get', 'clusters']);
+      const names = clusters
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+      if (!names.length) {
+        this.appendTaskLog(task, '未检测到 kind 集群，跳过 kind load。');
+        return;
+      }
+
+      const preferred = process.env.K8S_KIND_CLUSTER_NAME?.trim();
+      const clusterName = preferred && names.includes(preferred)
+        ? preferred
+        : names.includes('teamwork-test')
+        ? 'teamwork-test'
+        : names[0];
+
+      this.appendTaskLog(task, `尝试预加载镜像到 kind 集群(${clusterName}): ${image}`);
+      await this.runCommand('kind', ['load', 'docker-image', image, '--name', clusterName], task);
+      this.appendTaskLog(task, `kind 预加载完成: ${clusterName}/${image}`);
+    } catch (error) {
+      this.appendTaskLog(
+        task,
+        `kind 预加载跳过: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
   }
 }
 

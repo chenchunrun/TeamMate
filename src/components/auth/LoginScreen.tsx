@@ -168,6 +168,12 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
             ? '接受邀请并登录'
             : '登录'}
         </Button>
+        {mode === 'login' ? (
+          <div className="mt-3 rounded-lg border border-[#474951] bg-[#2a2c38] px-3 py-2 text-xs text-[#d5d5d5]">
+            <p>测试账号：zhangsan@company.com / demo123（管理员）</p>
+            <p>测试账号：lisi@company.com / demo123（开发者）</p>
+          </div>
+        ) : null}
         {mode !== 'invite' ? (
           <button
             type="button"

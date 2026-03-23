@@ -15,6 +15,7 @@
     "workflow-smoke:local": "node tools/workflow-smoke-local.mjs",
     "workflow-smoke:local:strict": "node tools/workflow-smoke-local.mjs --strict",
     "workflow-smoke:compare": "node tools/workflow-smoke-compare.mjs",
+    "workflow:real-closed-loop": "node tools/real-closed-loop.mjs",
     "acceptance:local": "node tools/acceptance-gate-local.mjs",
     "acceptance:local:strict": "node tools/acceptance-gate-local.mjs --strict-ingress",
     "acceptance:local:strict:hard": "ACCEPTANCE_FAIL_ON_WARNING=true node tools/acceptance-gate-local.mjs --strict-ingress",

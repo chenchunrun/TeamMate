@@ -5,6 +5,7 @@ import { store } from '../services/store';
 import { ApiResponse } from '../types';
 import { inviteMailer } from '../services/inviteMailer';
 import { invitationsService } from '../services/invitations';
+import { harborService } from '../services/harbor';
 
 const router = Router();
 
@@ -347,7 +348,7 @@ router.post(
   '/projects/:id/members',
   requireRole('admin'),
   [body('userId').notEmpty().withMessage('User is required')],
-  (req: AuthRequest, res: Response) => {
+  async (req: AuthRequest, res: Response) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
       return res.status(400).json({
@@ -375,6 +376,9 @@ router.post(
       }
 
       const updatedProject = store.addUserToTeamProject(req.params.id, userId);
+      if (updatedProject) {
+        await harborService.ensureProjectMember(project.harborProjectId, user.email, user.role);
+      }
 
       store.addActivityLog({
         userId: req.user!.id,
@@ -400,7 +404,7 @@ router.post(
 );
 
 // Remove member from project (admin only)
-router.delete('/projects/:id/members/:userId', requireRole('admin'), (req: AuthRequest, res: Response) => {
+router.delete('/projects/:id/members/:userId', requireRole('admin'), async (req: AuthRequest, res: Response) => {
   try {
     const project = store.getTeamProjectById(req.params.id);
     if (!project) {
@@ -419,6 +423,9 @@ router.delete('/projects/:id/members/:userId', requireRole('admin'), (req: AuthR
     }
 
     const updatedProject = store.removeUserFromTeamProject(req.params.id, req.params.userId);
+    if (updatedProject) {
+      await harborService.removeProjectMember(project.harborProjectId, user.email);
+    }
 
     store.addActivityLog({
       userId: req.user!.id,
@@ -476,6 +483,7 @@ router.post(
       if (existing) {
         store.addUserToTeamProject(projectId, existing.id);
         const updated = store.updateUser(existing.id, { role }) ?? existing;
+        await harborService.ensureProjectMember(project.harborProjectId, updated.email, updated.role);
         const mailResult = await inviteMailer.sendInvite({
           to: updated.email,
           inviteeName: updated.name,
@@ -512,6 +520,7 @@ router.post(
 
       const user = store.createUser({ name, email, role });
       store.addUserToTeamProject(projectId, user.id);
+      await harborService.ensureProjectMember(project.harborProjectId, user.email, user.role);
       const invitation = invitationsService.create({
         userId: user.id,
         inviteeName: user.name,
@@ -568,7 +577,7 @@ router.post(
 );
 
 // Update user role (admin only)
-router.put('/users/:id/role', requireRole('admin'), (req: AuthRequest, res: Response) => {
+router.put('/users/:id/role', requireRole('admin'), async (req: AuthRequest, res: Response) => {
   try {
     const { role } = req.body;
     if (!['admin', 'developer', 'viewer'].includes(role)) {
@@ -584,6 +593,11 @@ router.put('/users/:id/role', requireRole('admin'), (req: AuthRequest, res: Resp
         success: false,
         error: 'User not found',
       } as ApiResponse);
+    }
+
+    const projects = store.getTeamProjects().filter((project) => project.members.includes(user.id));
+    for (const project of projects) {
+      await harborService.ensureProjectMember(project.harborProjectId, user.email, user.role);
     }
 
     store.addActivityLog({
@@ -609,8 +623,20 @@ router.put('/users/:id/role', requireRole('admin'), (req: AuthRequest, res: Resp
 });
 
 // Remove user from platform (admin only)
-router.delete('/users/:id', requireRole('admin'), (req: AuthRequest, res: Response) => {
+router.delete('/users/:id', requireRole('admin'), async (req: AuthRequest, res: Response) => {
   try {
+    const target = store.getUserById(req.params.id);
+    if (!target) {
+      return res.status(404).json({
+        success: false,
+        error: 'User not found',
+      } as ApiResponse);
+    }
+    const projects = store.getTeamProjects().filter((project) => project.members.includes(target.id));
+    for (const project of projects) {
+      await harborService.removeProjectMember(project.harborProjectId, target.email);
+    }
+
     const user = store.deleteUser(req.params.id);
     if (!user) {
       return res.status(404).json({

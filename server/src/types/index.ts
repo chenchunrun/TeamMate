@@ -216,7 +216,7 @@ export interface ImagePushRequest {
 
 export interface ImagePushTask {
   id: string;
-  provider: 'mock' | 'docker-cli';
+  provider: 'mock' | 'docker-cli' | 'workstation-agent';
   status: 'queued' | 'running' | 'succeeded' | 'failed';
   sourceImage: string;
   targetProject: string;
@@ -264,7 +264,7 @@ export interface ImagePushPrecheckItem {
 }
 
 export interface ImagePushPrecheckReport {
-  provider: 'mock' | 'docker-cli';
+  provider: 'mock' | 'docker-cli' | 'workstation-agent';
   checkedAt: string;
   passed: boolean;
   checks: ImagePushPrecheckItem[];

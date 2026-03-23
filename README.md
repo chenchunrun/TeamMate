@@ -76,7 +76,7 @@ node tools/workstation-agent.mjs \
   --interval 60
 ```
 
-该 agent 仅用于周期心跳上报（在线状态），不负责远程执行镜像推送任务。
+该 agent 既可用于周期心跳上报（在线状态），也可在 `IMAGE_PUSH_PROVIDER=workstation-agent` 模式下接收并执行镜像推送任务。
 
 ## 运行模式
 
@@ -85,7 +85,7 @@ node tools/workstation-agent.mjs \
 - `HARBOR_PROVIDER=mock|real`
 - `K8S_PROVIDER=mock|real`
 - `MONITOR_PROVIDER=mock|derived`
-- `IMAGE_PUSH_PROVIDER=mock|docker-cli`
+- `IMAGE_PUSH_PROVIDER=mock|docker-cli|workstation-agent`
 
 默认推荐：
 
@@ -124,12 +124,13 @@ HARBOR_PASSWORD=...
 镜像推送当前已支持任务执行模型：
 
 - `IMAGE_PUSH_PROVIDER=mock`：模拟执行 `tag/push`
-- `IMAGE_PUSH_PROVIDER=docker-cli`：调用本机 `docker image inspect/tag/push`
+- `IMAGE_PUSH_PROVIDER=docker-cli`：调用平台后端所在机器的 `docker image inspect/tag/push`
+- `IMAGE_PUSH_PROVIDER=workstation-agent`：通过 WebSocket 派发给开发机 agent 执行 `docker image inspect/tag/push`
 
 当前限制：
 
 - `docker-cli` 模式默认在平台后端所在机器执行，不等价于“办公电脑一键推送”
-- 如果要满足原始需求里的“个人电脑直连推送”，还需要后续补工作站代理或受控任务执行器
+- `workstation-agent` 需要开发机在线并启动 `tools/workstation-agent.mjs`，否则任务会超时失败
 
 ## 接入真实 Kubernetes
 
@@ -189,7 +190,7 @@ Ingress 暴露策略（已强制）：
 - 单部署监控详情
 - Pod 状态来源
 
-当前还没有接真实 `metrics-server` 或 Prometheus；CPU/内存曲线仍是派生值，不是集群真实采样值。
+在 `K8S_PROVIDER=real` 时会优先读取 `metrics.k8s.io` 的 Pod CPU/内存样本；若不可用则自动回退派生值。
 
 ## 运行时状态检查
 
@@ -276,6 +277,8 @@ npm run acceptance:real-env-check
 npm run acceptance:real-env-bootstrap
 # Harbor hosts 引导（写入主机与 kind 节点 hosts）
 npm run acceptance:harbor-hosts-bootstrap
+# 真实环境数据库+应用闭环验证（含 ConfigMap + Job schema 初始化）
+npm run workflow:real-closed-loop
 ```
 
 可选环境变量：
@@ -288,6 +291,10 @@ npm run acceptance:harbor-hosts-bootstrap
 - `E2E_REPORT_PATH=.runtime/reports/workflow-smoke.json`（输出 JSON 验收报告）
 - `E2E_REPORT_LATEST_PATH=.runtime/reports/workflow-smoke-latest.json`（覆盖写最新 JSON 快照）
 - `E2E_REPORT_MARKDOWN_PATH=.runtime/reports/workflow-smoke-latest.md`（输出 Markdown 摘要）
+- `E2E_NAMESPACE=default`（`workflow:real-closed-loop` 的目标命名空间）
+- `E2E_ENABLE_INGRESS=true|false`（是否为应用模板生成 Ingress）
+- `E2E_INGRESS_DOMAIN=ai-platform.office.local`（应用 Ingress 域名后缀）
+- `E2E_KEEP_RESOURCES=true`（闭环脚本执行后保留导入资源）
 
 `workflow-smoke:local` 默认会生成：
 
@@ -310,7 +317,7 @@ npm run acceptance:harbor-hosts-bootstrap
 
 `acceptance:real-ready` 仅用于真实环境，执行顺序：
 
-1. 运行态 provider 必须满足：`harbor=real`、`k8s=real`、`imagePush=real/docker-cli`
+1. 运行态 provider 必须满足：`harbor=real`、`k8s=real`、`imagePush=real/docker-cli/workstation-agent`
 2. 执行 `npm --prefix server run preflight-real`
 3. 执行 `npm run acceptance:local:strict`
 
