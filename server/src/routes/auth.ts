@@ -86,6 +86,28 @@ const verifyRefreshToken = (token: string): { userId: string } | null => {
   }
 };
 
+function issueAuthCookies(res: Response, token: string, refreshToken: string) {
+  const isProd = process.env.NODE_ENV === 'production';
+  res.setHeader('Set-Cookie', [
+    `auth_token=${token}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${7 * 24 * 60 * 60}`,
+    `auth_refresh_token=${refreshToken}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${30 * 24 * 60 * 60}`,
+  ]);
+}
+
+function readRefreshToken(req: Request) {
+  const bodyToken = typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : '';
+  const cookieToken = typeof req.cookies?.auth_refresh_token === 'string'
+    ? req.cookies.auth_refresh_token
+    : '';
+  return bodyToken || cookieToken;
+}
+
+function revokeRefreshToken(token: string | undefined) {
+  if (token) {
+    refreshTokenStore.delete(token);
+  }
+}
+
 // Login
 router.post(
   '/login',
@@ -129,12 +151,8 @@ router.post(
         avatar: user.avatar,
       });
 
-      const isProd = process.env.NODE_ENV === 'production';
       const refreshToken = issueRefreshToken(user.id);
-      res.setHeader('Set-Cookie', [
-        `auth_token=${token}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${7 * 24 * 60 * 60}`,
-        `auth_refresh_token=${refreshToken}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${30 * 24 * 60 * 60}`,
-      ]);
+      issueAuthCookies(res, token, refreshToken);
       res.json({
         success: true,
         data: {
@@ -146,7 +164,6 @@ router.post(
             avatar: user.avatar,
           },
           token,
-          refreshToken: issueRefreshToken(user.id),
         },
       } as ApiResponse);
     } catch (error) {
@@ -230,12 +247,8 @@ router.post(
         avatar: user.avatar,
       });
 
-      const isProd = process.env.NODE_ENV === 'production';
       const refreshToken = issueRefreshToken(user.id);
-      res.setHeader('Set-Cookie', [
-        `auth_token=${token}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${7 * 24 * 60 * 60}`,
-        `auth_refresh_token=${refreshToken}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${30 * 24 * 60 * 60}`,
-      ]);
+      issueAuthCookies(res, token, refreshToken);
 
       res.status(201).json({
         success: true,
@@ -248,7 +261,6 @@ router.post(
             avatar: user.avatar,
           },
           token,
-          refreshToken,
         },
       } as ApiResponse);
     } catch (error) {
@@ -370,11 +382,7 @@ router.post(
         avatar: updated.avatar,
       });
       const newRefreshToken = issueRefreshToken(updated.id);
-      const isProd = process.env.NODE_ENV === 'production';
-      res.setHeader('Set-Cookie', [
-        `auth_token=${token}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${7 * 24 * 60 * 60}`,
-        `auth_refresh_token=${newRefreshToken}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${30 * 24 * 60 * 60}`,
-      ]);
+      issueAuthCookies(res, token, newRefreshToken);
 
       return res.json({
         success: true,
@@ -387,7 +395,6 @@ router.post(
             avatar: updated.avatar,
           },
           token,
-          refreshToken: newRefreshToken,
         },
       } as ApiResponse);
     } catch (error) {
@@ -401,8 +408,7 @@ router.post(
 
 // Refresh token
 router.post('/refresh', (req: Request, res: Response) => {
-  const refreshToken =
-    typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : '';
+  const refreshToken = readRefreshToken(req);
 
   if (!refreshToken) {
     return res.status(400).json({
@@ -436,28 +442,20 @@ router.post('/refresh', (req: Request, res: Response) => {
   });
 
   const newRefreshToken = issueRefreshToken(user.id);
-  const isProd = process.env.NODE_ENV === 'production';
-  res.setHeader('Set-Cookie', [
-    `auth_token=${token}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${7 * 24 * 60 * 60}`,
-    `auth_refresh_token=${newRefreshToken}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${30 * 24 * 60 * 60}`,
-  ]);
+  issueAuthCookies(res, token, newRefreshToken);
 
   res.json({
     success: true,
     data: {
       token,
-      refreshToken: newRefreshToken,
     },
   } as ApiResponse);
 });
 
 // Logout
 router.post('/logout', (req: Request, res: Response) => {
-  const refreshToken =
-    typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : undefined;
-  if (refreshToken) {
-    refreshTokenStore.delete(refreshToken);
-  }
+  const refreshToken = readRefreshToken(req) || undefined;
+  revokeRefreshToken(refreshToken);
   // Clear auth cookies
   res.setHeader('Set-Cookie', [
     'auth_token=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0',

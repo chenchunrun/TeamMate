@@ -58,6 +58,7 @@ import type {
   PlatformPreflightTicketSlaReport,
   PlatformRollbackApprovalSlaReport,
   PlatformRuntime,
+  RequestMetricsSnapshot,
   ReleaseRollbackAlert,
   ProviderSelfCheckReport,
   TeamProject,
@@ -70,7 +71,6 @@ const AUTH_RETRY_EXCLUDED_PATHS = new Set(['/auth/login', '/auth/register', '/au
 interface AuthPayload {
   user: User;
   token: string;
-  refreshToken?: string;
 }
 
 type RequestOptions = Omit<RequestInit, 'headers'> & {
@@ -78,35 +78,10 @@ type RequestOptions = Omit<RequestInit, 'headers'> & {
 };
 const PERMISSION_DENIED_MESSAGE = '当前账号无该操作权限，请联系管理员或切换到具备发布权限的账号';
 
-function getStoredToken() {
-  const match = document.cookie.split('; ').find(row => row.startsWith('auth_token='));
-  return match ? decodeURIComponent(match.split('=')[1]) : null;
-}
-
-function getStoredRefreshToken() {
-  const match = document.cookie.split('; ').find(row => row.startsWith('auth_refresh_token='));
-  return match ? decodeURIComponent(match.split('=')[1]) : null;
-}
-
 function clearStoredAuth() {
-  // Expire the cookies by setting them with expired Max-Age
-  document.cookie = 'auth_token=; Max-Age=0; path=/';
-  document.cookie = 'auth_refresh_token=; Max-Age=0; path=/';
-}
-
-function authHeaders(extra: Record<string, string> = {}) {
-  const token = getStoredToken();
-  const isValidHeaderToken = typeof token === 'string'
-    && token.length > 0
-    && !/[\r\n]/.test(token)
-    && /^[A-Za-z0-9\-_.]+$/.test(token);
-  if (token && !isValidHeaderToken) {
-    clearStoredAuth();
-  }
-  return {
-    ...(isValidHeaderToken ? { Authorization: `Bearer ${token}` } : {}),
-    ...extra,
-  };
+  // Server-managed auth uses HttpOnly cookies; clearing is best-effort for any stale non-HttpOnly leftovers.
+  document.cookie = 'auth_token=; Max-Age=0; path=/; SameSite=Strict';
+  document.cookie = 'auth_refresh_token=; Max-Age=0; path=/; SameSite=Strict';
 }
 
 function toNetworkError(error: unknown) {
@@ -126,12 +101,10 @@ async function safeFetch(input: RequestInfo | URL, init?: RequestInit) {
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const useAuthHeader = !AUTH_RETRY_EXCLUDED_PATHS.has(path);
   const response = await safeFetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      ...(useAuthHeader ? authHeaders() : {}),
       ...options.headers,
     },
   });
@@ -155,12 +128,10 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 }
 
 async function requestWithPayload<T>(path: string, options: RequestOptions = {}) {
-  const useAuthHeader = !AUTH_RETRY_EXCLUDED_PATHS.has(path);
   const response = await safeFetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      ...(useAuthHeader ? authHeaders() : {}),
       ...options.headers,
     },
   });
@@ -180,21 +151,14 @@ async function requestWithPayload<T>(path: string, options: RequestOptions = {})
 }
 
 async function tryRefreshToken() {
-  const refreshToken = getStoredRefreshToken();
-  if (!refreshToken) {
-    clearStoredAuth();
-    return false;
-  }
-
   let response: Response;
   try {
     response = await safeFetch(`${API_BASE}/auth/refresh`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...authHeaders(),
       },
-      body: JSON.stringify({ refreshToken }),
+      body: JSON.stringify({}),
     });
   } catch {
     clearStoredAuth();
@@ -206,7 +170,7 @@ async function tryRefreshToken() {
     return false;
   }
 
-  const payload = (await response.json()) as ApiResponse<{ token: string; refreshToken?: string }>;
+  const payload = (await response.json()) as ApiResponse<{ token: string }>;
   if (!payload.success || !payload.data?.token) {
     clearStoredAuth();
     return false;
@@ -218,10 +182,6 @@ async function tryRefreshToken() {
 
 export const api = {
   async ensureAuth() {
-    const existingToken = getStoredToken();
-    if (existingToken) {
-      return existingToken;
-    }
     try {
       await request<User>('/auth/me');
       return 'cookie-auth';
@@ -280,17 +240,15 @@ export const api = {
       throw new Error('Refresh token is invalid');
     }
     return {
-      token: getStoredToken() || '',
-      refreshToken: getStoredRefreshToken() || undefined,
+      token: 'cookie-auth',
     };
   },
 
   async logout() {
-    const refreshToken = getStoredRefreshToken();
     try {
       await request('/auth/logout', {
         method: 'POST',
-        body: JSON.stringify({ refreshToken }),
+        body: JSON.stringify({}),
       });
     } finally {
       clearStoredAuth();
@@ -507,8 +465,8 @@ export const api = {
   },
 
   async downloadPlatformPreflightHistory(id: string): Promise<Blob> {
-    const response = await fetch(`${API_BASE}/platform/preflight-history/${id}/download`, {
-      headers: authHeaders(),
+    const response = await safeFetch(`${API_BASE}/platform/preflight-history/${id}/download`, {
+      headers: {},
     });
 
     if (!response.ok) {
@@ -526,8 +484,8 @@ export const api = {
   },
 
   async downloadPlatformOfficeIngressManifest(): Promise<Blob> {
-    const response = await fetch(`${API_BASE}/platform/office-ingress-manifest/download`, {
-      headers: authHeaders(),
+    const response = await safeFetch(`${API_BASE}/platform/office-ingress-manifest/download`, {
+      headers: {},
     });
     if (!response.ok) {
       let message = response.status === 403 ? PERMISSION_DENIED_MESSAGE : 'Failed to download platform ingress manifest';
@@ -809,6 +767,10 @@ export const api = {
     return request<ReleaseRollbackAlert[]>(`/monitor/release-alerts?limit=${limit}`);
   },
 
+  getRequestMetrics(limit = 10) {
+    return request<RequestMetricsSnapshot>(`/monitor/request-metrics?limit=${limit}`);
+  },
+
   getOpsAudits(params?: {
     deploymentId?: string;
     actionType?: 'all' | 'restart' | 'stop' | 'rollback';
@@ -880,8 +842,8 @@ export const api = {
     if (params?.from) search.set('from', params.from);
     if (params?.to) search.set('to', params.to);
     const query = search.toString();
-    const response = await fetch(`${API_BASE}/monitor/ops-audits/export${query ? `?${query}` : ''}`, {
-      headers: authHeaders(),
+    const response = await safeFetch(`${API_BASE}/monitor/ops-audits/export${query ? `?${query}` : ''}`, {
+      headers: {},
     });
     if (!response.ok) {
       let message = response.status === 403 ? PERMISSION_DENIED_MESSAGE : 'Failed to export ops audits';
@@ -912,8 +874,8 @@ export const api = {
     if (params?.from) search.set('from', params.from);
     if (params?.to) search.set('to', params.to);
     const query = search.toString();
-    const response = await fetch(`${API_BASE}/monitor/audit-digest-verifications/export${query ? `?${query}` : ''}`, {
-      headers: authHeaders(),
+    const response = await safeFetch(`${API_BASE}/monitor/audit-digest-verifications/export${query ? `?${query}` : ''}`, {
+      headers: {},
     });
     if (!response.ok) {
       let message = response.status === 403 ? PERMISSION_DENIED_MESSAGE : 'Failed to export audit digest verifications';
@@ -1248,8 +1210,8 @@ export const api = {
   },
 
   async downloadDeploymentAuditExportTask(taskId: string) {
-    const response = await fetch(`${API_BASE}/deployments/audit-export-tasks/${taskId}/download`, {
-      headers: authHeaders(),
+    const response = await safeFetch(`${API_BASE}/deployments/audit-export-tasks/${taskId}/download`, {
+      headers: {},
     });
     if (!response.ok) {
       let message = response.status === 403 ? PERMISSION_DENIED_MESSAGE : 'Failed to download audit export';
@@ -1317,4 +1279,4 @@ export const api = {
   },
 };
 
-export { getStoredToken, getStoredRefreshToken, clearStoredAuth };
+export { clearStoredAuth };

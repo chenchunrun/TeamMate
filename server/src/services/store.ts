@@ -288,6 +288,47 @@ const resolveDefaultStoreStateFile = () => {
 
 const storePersistenceFile = resolveDefaultStoreStateFile();
 
+function shouldSeedDemoUsers() {
+  if (process.env.NODE_ENV === 'test') {
+    return true;
+  }
+  return process.env.ENABLE_DEMO_USERS === 'true';
+}
+
+function buildBootstrapUsers() {
+  if (shouldSeedDemoUsers()) {
+    const demoPassword = process.env.DEMO_USER_PASSWORD || 'demo123';
+    const demoPasswordHash = bcrypt.hashSync(demoPassword, 10);
+    return [
+      { id: '1', name: '张三', email: 'zhangsan@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=zhangsan', role: 'admin', createdAt: '2024-01-15T08:00:00Z', updatedAt: '2024-01-15T08:00:00Z' },
+      { id: '2', name: '李四', email: 'lisi@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=lisi', role: 'developer', createdAt: '2024-02-20T10:30:00Z', updatedAt: '2024-02-20T10:30:00Z' },
+      { id: '3', name: '王五', email: 'wangwu@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=wangwu', role: 'developer', createdAt: '2024-03-10T14:15:00Z', updatedAt: '2024-03-10T14:15:00Z' },
+      { id: '4', name: '赵六', email: 'zhaoliu@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=zhaoliu', role: 'viewer', createdAt: '2024-04-05T09:45:00Z', updatedAt: '2024-04-05T09:45:00Z' },
+    ] satisfies User[];
+  }
+
+  const email = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim();
+  const password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
+  if (!email || !password) {
+    return [];
+  }
+
+  const name = process.env.BOOTSTRAP_ADMIN_NAME?.trim() || 'Platform Admin';
+  const now = new Date().toISOString();
+  return [
+    {
+      id: '1',
+      name,
+      email,
+      password: bcrypt.hashSync(password, 10),
+      avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(email)}`,
+      role: 'admin',
+      createdAt: now,
+      updatedAt: now,
+    },
+  ] satisfies User[];
+}
+
 // Mock data store
 class DataStore {
   private users: User[] = [];
@@ -303,9 +344,6 @@ class DataStore {
   private persistTimer: NodeJS.Timeout | undefined;
 
   constructor() {
-    // Deterministic demo password for local联调/自动化；可通过环境变量覆盖
-    const demoPassword = process.env.DEMO_USER_PASSWORD || 'demo123';
-    const demoPasswordHash = bcrypt.hashSync(demoPassword, 10);
     // Initialize K8s cluster first
     const k8sNodes: K8sNode[] = platformNodes.map((node, index) => ({
       name: node.name,
@@ -331,12 +369,7 @@ class DataStore {
     };
 
     // Initialize users
-    this.users = [
-      { id: '1', name: '张三', email: 'zhangsan@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=zhangsan', role: 'admin', createdAt: '2024-01-15T08:00:00Z', updatedAt: '2024-01-15T08:00:00Z' },
-      { id: '2', name: '李四', email: 'lisi@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=lisi', role: 'developer', createdAt: '2024-02-20T10:30:00Z', updatedAt: '2024-02-20T10:30:00Z' },
-      { id: '3', name: '王五', email: 'wangwu@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=wangwu', role: 'developer', createdAt: '2024-03-10T14:15:00Z', updatedAt: '2024-03-10T14:15:00Z' },
-      { id: '4', name: '赵六', email: 'zhaoliu@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=zhaoliu', role: 'viewer', createdAt: '2024-04-05T09:45:00Z', updatedAt: '2024-04-05T09:45:00Z' },
-    ];
+    this.users = buildBootstrapUsers();
 
     // Initialize team projects
     this.teamProjects = [

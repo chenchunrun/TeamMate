@@ -8,6 +8,7 @@ interface LoginScreenProps {
 }
 
 export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
+  const showDemoHint = import.meta.env.VITE_ENABLE_DEMO_USERS === 'true';
   const [mode, setMode] = useState<'login' | 'register' | 'invite'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -24,6 +25,7 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
   const [loadingInvite, setLoadingInvite] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const passwordPolicyMessage = '密码至少 12 位，且包含大小写字母、数字和特殊字符';
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -56,11 +58,16 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
       return;
     }
     if (!email.trim() || !password.trim()) {
-      setError(mode === 'login' ? '请输入邮箱和密码' : '请输入邮箱和密码（至少 6 位）');
+      setError(mode === 'login' ? '请输入邮箱和密码' : `请输入邮箱和密码（${passwordPolicyMessage}）`);
       return;
     }
-    if ((mode === 'register' || mode === 'invite') && password.trim().length < 6) {
-      setError(mode === 'invite' ? '激活密码至少 6 位' : '注册密码至少 6 位');
+    const isStrongPassword = password.trim().length >= 12
+      && /[A-Z]/.test(password)
+      && /[a-z]/.test(password)
+      && /[0-9]/.test(password)
+      && /[^A-Za-z0-9]/.test(password);
+    if ((mode === 'register' || mode === 'invite') && !isStrongPassword) {
+      setError(mode === 'invite' ? `激活密码不符合要求：${passwordPolicyMessage}` : `注册密码不符合要求：${passwordPolicyMessage}`);
       return;
     }
     setSubmitting(true);
@@ -168,7 +175,7 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
             ? '接受邀请并登录'
             : '登录'}
         </Button>
-        {mode === 'login' ? (
+        {mode === 'login' && showDemoHint ? (
           <div className="mt-3 rounded-lg border border-[#474951] bg-[#2a2c38] px-3 py-2 text-xs text-[#d5d5d5]">
             <p>测试账号：zhangsan@company.com / demo123（管理员）</p>
             <p>测试账号：lisi@company.com / demo123（开发者）</p>

@@ -30,11 +30,15 @@ if (process.env.NODE_ENV === 'production' && JWT_SECRET === DEFAULT_JWT_SECRET) 
   throw new Error('JWT_SECRET must be configured in production');
 }
 
-export interface AuthRequest extends Request {
-  user?: AuthUser;
+export function verifyAccessToken(token: string): AuthUser | null {
+  try {
+    return jwt.verify(token, JWT_SECRET) as AuthUser;
+  } catch {
+    return null;
+  }
 }
 
-export const authMiddleware = (req: Request, res: Response, next: NextFunction) => {
+export function resolveRequestAuthUser(req: Request): AuthUser | null {
   const authHeader = req.headers.authorization;
   const bearerToken = authHeader && authHeader.startsWith('Bearer ')
     ? authHeader.split(' ')[1]
@@ -43,22 +47,27 @@ export const authMiddleware = (req: Request, res: Response, next: NextFunction) 
   const token = bearerToken || cookieToken;
 
   if (!token) {
+    return null;
+  }
+
+  return verifyAccessToken(token);
+}
+
+export interface AuthRequest extends Request {
+  user?: AuthUser;
+}
+
+export const authMiddleware = (req: Request, res: Response, next: NextFunction) => {
+  const user = resolveRequestAuthUser(req);
+  if (!user) {
     return res.status(401).json({
       success: false,
       error: 'Authentication required',
     } as ApiResponse);
   }
 
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET) as AuthUser;
-    (req as AuthRequest).user = decoded;
-    next();
-  } catch (error) {
-    return res.status(401).json({
-      success: false,
-      error: 'Invalid or expired token',
-    } as ApiResponse);
-  }
+  (req as AuthRequest).user = user;
+  next();
 };
 
 export const requireRole = (...roles: string[]) => {

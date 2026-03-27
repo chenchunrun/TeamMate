@@ -29,10 +29,12 @@ import { monitorService } from './services/monitor';
 import { imagePushService } from './services/imagePush';
 import { store } from './services/store';
 import { environmentBindingService } from './services/environmentBinding';
+import { requestMetricsService } from './services/requestMetrics';
+import type { AuthUser } from './types';
 
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
-import { authMiddleware } from './middleware/auth';
+import { authMiddleware, verifyAccessToken } from './middleware/auth';
 
 const app = express();
 const server = createServer(app);
@@ -142,16 +144,75 @@ app.use(compression());
 
 // Logging middleware - avoid logging Authorization header to prevent JWT leakage
 app.use(morgan(':method :url :status :res[content-length] - :response-time ms'));
+app.use(requestMetricsService.middleware());
 
-// Health check endpoint
-app.get('/health', (req, res) => {
+const emitHealth = (req: express.Request, res: express.Response) => {
   res.status(200).json({
     status: 'ok',
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
     version: process.env.npm_package_version || '1.0.0',
   });
-});
+};
+
+const emitReady = async (req: express.Request, res: express.Response) => {
+  const harborRuntime = harborService.getRuntimeStatus();
+  const k8sRuntime = k8sService.getRuntimeStatus();
+  const monitorRuntime = monitorService.getRuntimeStatus();
+  const imagePushRuntime = imagePushService.getRuntimeStatus();
+  const imagePushCheck = await imagePushService.runSelfCheck();
+
+  const checks = [
+    {
+      name: 'harbor',
+      status: harborRuntime.configured ? 'ready' : 'failed',
+      detail: harborRuntime.configured
+        ? `provider=${harborRuntime.provider}`
+        : `missing=${harborRuntime.missingConfig.join(',') || '-'}`,
+    },
+    {
+      name: 'k8s',
+      status: k8sRuntime.configured ? 'ready' : 'failed',
+      detail: k8sRuntime.configured
+        ? `provider=${k8sRuntime.provider}, cluster=${k8sRuntime.clusterName}`
+        : `missing=${k8sRuntime.missingConfig.join(',') || '-'}, initError=${k8sRuntime.initError || '-'}`,
+    },
+    {
+      name: 'monitor',
+      status: monitorRuntime.configured ? 'ready' : 'failed',
+      detail: monitorRuntime.configured
+        ? `provider=${monitorRuntime.provider}`
+        : `missing=${monitorRuntime.missingConfig.join(',') || '-'}`,
+    },
+    {
+      name: 'imagePush',
+      status:
+        imagePushRuntime.configured && imagePushCheck.status !== 'failed'
+          ? 'ready'
+          : imagePushCheck.status === 'skipped'
+          ? 'warning'
+          : 'failed',
+      detail: imagePushCheck.details || `provider=${imagePushRuntime.provider}`,
+    },
+  ];
+
+  const hasFailed = checks.some((item) => item.status === 'failed');
+  const hasWarning = checks.some((item) => item.status === 'warning');
+
+  res.status(hasFailed ? 503 : 200).json({
+    status: hasFailed ? 'degraded' : hasWarning ? 'warning' : 'ready',
+    timestamp: new Date().toISOString(),
+    uptime: process.uptime(),
+    version: process.env.npm_package_version || '1.0.0',
+    checks,
+  });
+};
+
+// Health check endpoint
+app.get('/health', emitHealth);
+app.get('/api/health', emitHealth);
+app.get('/ready', emitReady);
+app.get('/api/ready', emitReady);
 
 // API routes
 // Auth routes with specific rate limiting for sensitive endpoints
@@ -175,7 +236,7 @@ app.use('/api/platform', authMiddleware, platformRoutes);
 // WebSocket connection for real-time updates
 interface WSClient {
   ws: WebSocket;
-  userId?: string;
+  user?: AuthUser;
   subscriptions: Set<string>;
   agentSession?: {
     environmentId: string;
@@ -186,6 +247,7 @@ interface WSClient {
 }
 
 const clients = new Set<WSClient>();
+const PROTECTED_WS_CHANNELS = new Set(['deployment']);
 const pendingAgentPushTasks = new Map<
   string,
   {
@@ -228,6 +290,37 @@ function findOnlineAgentClientByUserId(userId: string) {
   return null;
 }
 
+function parseCookieHeader(header: string | undefined) {
+  const cookies = new Map<string, string>();
+  if (!header) {
+    return cookies;
+  }
+  header.split(';').forEach((entry) => {
+    const [name, ...rest] = entry.trim().split('=');
+    if (!name || rest.length === 0) {
+      return;
+    }
+    cookies.set(name, decodeURIComponent(rest.join('=')));
+  });
+  return cookies;
+}
+
+function authenticateClientByCookie(cookieHeader: string | undefined) {
+  const cookies = parseCookieHeader(cookieHeader);
+  const accessToken = cookies.get('auth_token');
+  if (!accessToken) {
+    return null;
+  }
+  return verifyAccessToken(accessToken);
+}
+
+function canSubscribe(client: WSClient, channel: string) {
+  if (!PROTECTED_WS_CHANNELS.has(channel)) {
+    return false;
+  }
+  return Boolean(client.user || client.agentSession);
+}
+
 imagePushService.setAgentPushExecutor((request) => {
   const matched = findOnlineAgentClientByUserId(request.requestedByUserId);
   if (!matched) {
@@ -267,8 +360,12 @@ imagePushService.setAgentPushExecutor((request) => {
   });
 });
 
-wss.on('connection', (ws) => {
-  const client: WSClient = { ws, subscriptions: new Set() };
+wss.on('connection', (ws, req) => {
+  const client: WSClient = {
+    ws,
+    subscriptions: new Set(),
+    user: authenticateClientByCookie(req.headers.cookie) || undefined,
+  };
   clients.add(client);
 
   console.log('WebSocket client connected');
@@ -280,7 +377,21 @@ wss.on('connection', (ws) => {
       switch (data.type) {
         case 'subscribe':
           if (Array.isArray(data.channels)) {
-            data.channels.forEach((channel: string) => client.subscriptions.add(channel));
+            data.channels.forEach((channel: string) => {
+              if (typeof channel !== 'string') {
+                return;
+              }
+              if (!canSubscribe(client, channel)) {
+                ws.send(JSON.stringify({
+                  type: 'subscription_error',
+                  channel,
+                  error: 'authentication required or channel is not allowed',
+                  timestamp: new Date().toISOString(),
+                }));
+                return;
+              }
+              client.subscriptions.add(channel);
+            });
           }
           break;
         case 'unsubscribe':
@@ -289,7 +400,23 @@ wss.on('connection', (ws) => {
           }
           break;
         case 'auth':
-          client.userId = data.userId;
+          if (typeof data.token !== 'string' || !data.token.trim()) {
+            ws.send(JSON.stringify({
+              type: 'auth_result',
+              ok: false,
+              error: 'token is required',
+              timestamp: new Date().toISOString(),
+            }));
+            break;
+          }
+          client.user = verifyAccessToken(data.token.trim()) || undefined;
+          ws.send(JSON.stringify({
+            type: 'auth_result',
+            ok: Boolean(client.user),
+            error: client.user ? undefined : 'invalid or expired token',
+            data: client.user ? { id: client.user.id, role: client.user.role } : undefined,
+            timestamp: new Date().toISOString(),
+          }));
           break;
         case 'agent_auth': {
           const environmentId = typeof data.environmentId === 'string' ? data.environmentId : '';
@@ -448,7 +575,13 @@ wss.on('connection', (ws) => {
 export function broadcast(channel: string, data: any) {
   const message = JSON.stringify({ channel, data, timestamp: new Date().toISOString() });
   clients.forEach((client) => {
-    if (client.subscriptions.has(channel) && client.ws.readyState === WebSocket.OPEN) {
+    if (!client.subscriptions.has(channel) || client.ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    if (!canSubscribe(client, channel)) {
+      return;
+    }
+    if (client.ws.readyState === WebSocket.OPEN) {
       client.ws.send(message);
     }
   });

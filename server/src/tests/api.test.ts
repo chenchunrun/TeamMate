@@ -2,6 +2,15 @@ import request from 'supertest';
 import { app, shutdownServer } from '../index';
 import { store } from '../services/store';
 
+function getCookieValue(cookies: string[] | string | undefined, name: string) {
+  const prefix = `${name}=`;
+  const values = Array.isArray(cookies) ? cookies : cookies ? [cookies] : undefined;
+  return values
+    ?.map((entry) => entry.split(';')[0])
+    .find((entry) => entry.startsWith(prefix))
+    ?.slice(prefix.length);
+}
+
 describe('API Endpoints', () => {
   afterAll(async () => {
     await shutdownServer();
@@ -42,7 +51,7 @@ describe('API Endpoints', () => {
         .send({
           name: 'Test User',
           email: `test${Date.now()}@test.com`,
-          password: 'password123',
+          password: 'Password123!',
         });
 
       expect(response.status).toBe(201);
@@ -99,15 +108,20 @@ describe('API Endpoints', () => {
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
 
+      const initialRefreshToken = getCookieValue(loginResponse.headers['set-cookie'], 'auth_refresh_token');
+      expect(typeof initialRefreshToken).toBe('string');
+
       const refreshResponse = await request(app)
         .post('/api/auth/refresh')
-        .send({ refreshToken: loginResponse.body.data.refreshToken });
+        .set('Cookie', [`auth_refresh_token=${initialRefreshToken}`])
+        .send({});
 
       expect(refreshResponse.status).toBe(200);
       expect(refreshResponse.body.success).toBe(true);
       expect(typeof refreshResponse.body.data.token).toBe('string');
-      expect(typeof refreshResponse.body.data.refreshToken).toBe('string');
-      expect(refreshResponse.body.data.refreshToken).not.toBe(loginResponse.body.data.refreshToken);
+      const rotatedRefreshToken = getCookieValue(refreshResponse.headers['set-cookie'], 'auth_refresh_token');
+      expect(typeof rotatedRefreshToken).toBe('string');
+      expect(rotatedRefreshToken).not.toBe(initialRefreshToken);
     });
   });
 

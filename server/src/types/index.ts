@@ -689,6 +689,29 @@ export interface DashboardStats {
   };
 }
 
+export interface RequestMetricItem {
+  method: string;
+  route: string;
+  count: number;
+  errorCount: number;
+  lastStatus: number;
+  lastDurationMs: number;
+  avgDurationMs: number;
+  maxDurationMs: number;
+  lastSeenAt: string;
+}
+
+export interface RequestMetricsSnapshot {
+  generatedAt: string;
+  summary: {
+    totalRequests: number;
+    totalErrors: number;
+    routeCount: number;
+    windowSize: number;
+  };
+  items: RequestMetricItem[];
+}
+
 export interface ReleaseRollbackAlert {
   deploymentId: string;
   deploymentName: string;
@@ -1032,7 +1055,6 @@ export interface LoginRequest {
 export interface LoginResponse {
   user: AuthUser;
   token: string;
-  refreshToken: string;
 }
 
 export interface RegisterRequest {
