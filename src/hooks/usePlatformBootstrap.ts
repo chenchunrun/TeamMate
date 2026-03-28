@@ -19,6 +19,18 @@ function isAuthSessionError(error: unknown) {
   );
 }
 
+function isNetworkBootstrapError(error: unknown) {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  return (
+    error.message.includes('无法连接平台服务') ||
+    error.message.includes('Failed to fetch') ||
+    error.message.includes('NetworkError') ||
+    error.message.includes('Load failed')
+  );
+}
+
 export function usePlatformBootstrap() {
   const {
     setCurrentUser,
@@ -42,8 +54,27 @@ export function usePlatformBootstrap() {
 
     const bootstrap = async () => {
       try {
-        await api.ensureAuth();
-        const currentUser = await api.getCurrentUser();
+        let currentUser: User | null = null;
+        let authed = false;
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          try {
+            await api.ensureAuth();
+            currentUser = await api.getCurrentUser();
+            authed = true;
+            break;
+          } catch (error) {
+            if (isAuthSessionError(error)) {
+              throw error;
+            }
+            if (!isNetworkBootstrapError(error) || attempt === 3) {
+              throw error;
+            }
+            await new Promise((resolve) => window.setTimeout(resolve, attempt * 800));
+          }
+        }
+        if (!authed || !currentUser) {
+          throw new Error('平台初始化失败');
+        }
         if (!mounted) {
           return;
         }

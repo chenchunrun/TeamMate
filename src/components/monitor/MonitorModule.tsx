@@ -10,6 +10,7 @@ import type {
   OpsAuditRecord,
   PlatformPreflightRemediationTicket,
   PlatformPreflightTicketSlaReport,
+  RequestMetricsSnapshot,
   ReleaseRollbackAlert,
 } from '@/types';
 import {
@@ -47,6 +48,12 @@ import {
 } from 'recharts';
 import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
+
+const MONITOR_AUTO_REFRESH_MS = 30000;
+const REQUEST_ERROR_RATE_WARNING = 2;
+const REQUEST_ERROR_RATE_CRITICAL = 5;
+const REQUEST_LATENCY_WARNING_MS = 1000;
+const REQUEST_LATENCY_CRITICAL_MS = 3000;
 
 interface MetricCardProps {
   title: string;
@@ -222,6 +229,8 @@ export function MonitorModule() {
   const [anomalyActionLoading, setAnomalyActionLoading] = useState<string | null>(null);
   const [releaseRollbackAlerts, setReleaseRollbackAlerts] = useState<ReleaseRollbackAlert[]>([]);
   const [releaseRollbackAlertsLoading, setReleaseRollbackAlertsLoading] = useState(false);
+  const [requestMetrics, setRequestMetrics] = useState<RequestMetricsSnapshot | null>(null);
+  const [requestMetricsLoading, setRequestMetricsLoading] = useState(false);
   const [opsAudits, setOpsAudits] = useState<OpsAuditRecord[]>([]);
   const [opsAuditsLoading, setOpsAuditsLoading] = useState(false);
   const [opsAuditActionFilter, setOpsAuditActionFilter] = useState<'all' | 'restart' | 'stop' | 'rollback'>('all');
@@ -241,6 +250,7 @@ export function MonitorModule() {
   const [commentingTicketId, setCommentingTicketId] = useState<string | null>(null);
   const [ticketSla, setTicketSla] = useState<PlatformPreflightTicketSlaReport | null>(null);
   const [expandedTicketIds, setExpandedTicketIds] = useState<Record<string, boolean>>({});
+  const [lastAutoRefreshAt, setLastAutoRefreshAt] = useState<string | null>(null);
   const [podLogs, setPodLogs] = useState<Record<string, {
     open: boolean;
     loading: boolean;
@@ -264,6 +274,30 @@ export function MonitorModule() {
       );
     }
   }, []);
+
+  useEffect(() => {
+    if (!selectedDeployment) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') {
+        return;
+      }
+      void handleRefresh({ silent: true, markAutoRefresh: true });
+    }, MONITOR_AUTO_REFRESH_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [
+    selectedDeployment,
+    currentUser?.role,
+    opsAuditActionFilter,
+    opsAuditOperatorFilter,
+    auditDigestResultFilter,
+    auditDigestTaskIdFilter,
+    auditDigestOperatorFilter,
+    ticketStatusFilter,
+  ]);
 
   useEffect(() => {
     if (!selectedDeployment) {
@@ -371,6 +405,31 @@ export function MonitorModule() {
   }, [selectedDeployment]);
 
   useEffect(() => {
+    if (currentUser?.role !== 'admin') {
+      setRequestMetrics(null);
+      return;
+    }
+    let mounted = true;
+    setRequestMetricsLoading(true);
+    api.getRequestMetrics(10)
+      .then((snapshot) => {
+        if (!mounted) return;
+        setRequestMetrics(snapshot);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        setError(err instanceof Error ? err.message : '加载接口稳定性指标失败');
+      })
+      .finally(() => {
+        if (!mounted) return;
+        setRequestMetricsLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [currentUser?.role]);
+
+  useEffect(() => {
     void loadPreflightTickets();
   }, [ticketStatusFilter]);
 
@@ -476,7 +535,7 @@ export function MonitorModule() {
     };
   }, [monitorContext]);
 
-  const handleRefresh = async () => {
+  const handleRefresh = async (options?: { silent?: boolean; markAutoRefresh?: boolean }) => {
     if (!selectedDeployment) return;
     try {
       const [metric, observation, anomaly] = await Promise.all([
@@ -490,6 +549,10 @@ export function MonitorModule() {
       setAnomalyReport(anomaly);
       const alerts = await api.getReleaseRollbackAlerts(8);
       setReleaseRollbackAlerts(alerts);
+      if (currentUser?.role === 'admin') {
+        const metricsSnapshot = await api.getRequestMetrics(10);
+        setRequestMetrics(metricsSnapshot);
+      }
       const audits = await api.getOpsAudits({
         deploymentId: selectedDeployment,
         actionType: opsAuditActionFilter,
@@ -508,9 +571,16 @@ export function MonitorModule() {
       });
       setAuditDigestVerifications(digestAudits.items);
       await loadPreflightTickets();
-      setError(null);
+      if (!options?.silent) {
+        setError(null);
+      }
+      if (options?.markAutoRefresh) {
+        setLastAutoRefreshAt(new Date().toISOString());
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '刷新监控数据失败');
+      if (!options?.silent) {
+        setError(err instanceof Error ? err.message : '刷新监控数据失败');
+      }
     }
   };
 
@@ -764,6 +834,27 @@ export function MonitorModule() {
   const offlineEnvironmentNotifications = notifications
     .filter((notification) => notification.targetModule === 'environment')
     .slice(0, 3);
+  const requestErrorRate = requestMetrics && requestMetrics.totalRequests > 0
+    ? Math.round((requestMetrics.totalErrors / requestMetrics.totalRequests) * 1000) / 10
+    : 0;
+  const slowestRoute = requestMetrics?.items[0];
+  const requestHealthTone = requestErrorRate >= REQUEST_ERROR_RATE_CRITICAL
+    || (slowestRoute?.maxDurationMs ?? 0) >= REQUEST_LATENCY_CRITICAL_MS
+    ? 'critical'
+    : requestErrorRate >= REQUEST_ERROR_RATE_WARNING
+      || (slowestRoute?.maxDurationMs ?? 0) >= REQUEST_LATENCY_WARNING_MS
+      ? 'warning'
+      : 'healthy';
+  const requestHealthLabel = requestHealthTone === 'critical'
+    ? '需立即处理'
+    : requestHealthTone === 'warning'
+      ? '需关注'
+      : '稳定';
+  const requestHealthClass = requestHealthTone === 'critical'
+    ? 'bg-red-500/15 text-red-300 border-red-500/30'
+    : requestHealthTone === 'warning'
+      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+      : 'bg-green-500/15 text-green-300 border-green-500/30';
 
   const cpuData = currentMetrics?.cpu.history.map((point) => ({
     time: new Date(point.timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
@@ -790,7 +881,7 @@ export function MonitorModule() {
         </div>
         <Button
           variant="outline"
-          onClick={handleRefresh}
+          onClick={() => void handleRefresh()}
           className="border-[#474951] text-[#d5d5d5] hover:text-white"
         >
           <RefreshCw className="w-4 h-4 mr-2" />
@@ -927,6 +1018,138 @@ export function MonitorModule() {
                   </div>
                 ))}
               </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+      {currentUser?.role === 'admin' && (
+        <div className="animate-section">
+          <Card className="bg-[#474951]/50 border-[#474951]">
+            <CardHeader>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <CardTitle className="text-white text-lg flex items-center gap-2">
+                  <Activity className="w-5 h-5 text-[#ff6a3d]" />
+                  接口稳定性
+                </CardTitle>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={cn('rounded-full border px-2 py-1 text-xs', requestHealthClass)}>
+                    {requestHealthLabel}
+                  </span>
+                  <span className="text-xs text-[#9ca3af]">
+                    自动轮询 {MONITOR_AUTO_REFRESH_MS / 1000}s
+                    {lastAutoRefreshAt ? ` · 上次 ${new Date(lastAutoRefreshAt).toLocaleTimeString('zh-CN')}` : ''}
+                  </span>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {requestMetricsLoading ? (
+                <p className="text-sm text-[#d5d5d5]">正在加载接口指标...</p>
+              ) : requestMetrics ? (
+                <>
+                  <div className="grid gap-3 md:grid-cols-4">
+                    <div className="rounded-lg border border-white/10 bg-[#1f2129]/60 p-3">
+                      <p className="text-xs text-[#d5d5d5]">总请求数</p>
+                      <p className="mt-2 text-2xl font-semibold text-white">{requestMetrics.totalRequests}</p>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-[#1f2129]/60 p-3">
+                      <p className="text-xs text-[#d5d5d5]">错误数</p>
+                      <p className="mt-2 text-2xl font-semibold text-red-300">{requestMetrics.totalErrors}</p>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-[#1f2129]/60 p-3">
+                      <p className="text-xs text-[#d5d5d5]">错误率</p>
+                      <p
+                        className={cn(
+                          'mt-2 text-2xl font-semibold',
+                          requestErrorRate >= REQUEST_ERROR_RATE_CRITICAL
+                            ? 'text-red-300'
+                            : requestErrorRate >= REQUEST_ERROR_RATE_WARNING
+                              ? 'text-amber-300'
+                              : 'text-green-300'
+                        )}
+                      >
+                        {requestErrorRate}%
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-white/10 bg-[#1f2129]/60 p-3">
+                      <p className="text-xs text-[#d5d5d5]">已观测路由</p>
+                      <p className="mt-2 text-2xl font-semibold text-white">{requestMetrics.routeCount}</p>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-[#1f2129]/60 p-3 text-sm">
+                    <p className="text-[#d5d5d5]">
+                      最近采样时间:
+                      <span className="ml-2 text-white">
+                        {new Date(requestMetrics.collectedAt).toLocaleString('zh-CN')}
+                      </span>
+                    </p>
+                    <p className="mt-1 text-[#d5d5d5]">
+                      最慢接口:
+                      <span className="ml-2 text-white">
+                        {slowestRoute ? `${slowestRoute.route} · ${Math.round(slowestRoute.maxDurationMs)}ms` : '暂无'}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    {requestMetrics.items.length > 0 ? (
+                      requestMetrics.items.map((item) => (
+                        <div
+                          key={item.route}
+                          className="rounded-lg border border-white/10 bg-[#1f2129]/60 px-3 py-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-mono text-sm text-white break-all">{item.route}</p>
+                            <span
+                              className={cn(
+                                'rounded-full px-2 py-1 text-xs',
+                                item.errorCount > 0 || (item.lastStatus ?? 200) >= 500
+                                  ? 'bg-red-500/15 text-red-300'
+                                  : 'bg-green-500/15 text-green-300'
+                              )}
+                            >
+                              最近状态 {item.lastStatus ?? '-'}
+                            </span>
+                          </div>
+                          <div className="mt-2 grid gap-2 text-xs text-[#d5d5d5] md:grid-cols-5">
+                            <div>请求 {item.count}</div>
+                            <div className={item.errorCount > 0 ? 'text-red-300' : undefined}>错误 {item.errorCount}</div>
+                            <div
+                              className={
+                                item.avgDurationMs >= REQUEST_LATENCY_CRITICAL_MS
+                                  ? 'text-red-300'
+                                  : item.avgDurationMs >= REQUEST_LATENCY_WARNING_MS
+                                    ? 'text-amber-300'
+                                    : undefined
+                              }
+                            >
+                              平均 {Math.round(item.avgDurationMs)}ms
+                            </div>
+                            <div>最近 {Math.round(item.lastDurationMs)}ms</div>
+                            <div
+                              className={
+                                item.maxDurationMs >= REQUEST_LATENCY_CRITICAL_MS
+                                  ? 'text-red-300'
+                                  : item.maxDurationMs >= REQUEST_LATENCY_WARNING_MS
+                                    ? 'text-amber-300'
+                                    : undefined
+                              }
+                            >
+                              峰值 {Math.round(item.maxDurationMs)}ms
+                            </div>
+                          </div>
+                          <p className="mt-2 text-xs text-[#9ca3af]">
+                            最后访问 {item.lastSeenAt ? new Date(item.lastSeenAt).toLocaleString('zh-CN') : '暂无'}
+                          </p>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-sm text-[#d5d5d5]">当前还没有接口采样数据。</p>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-[#d5d5d5]">当前无法获取接口稳定性指标。</p>
+              )}
             </CardContent>
           </Card>
         </div>

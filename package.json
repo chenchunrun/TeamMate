@@ -26,7 +26,11 @@
     "acceptance:real-env-bootstrap": "node tools/real-env-bootstrap.mjs",
     "acceptance:harbor-diagnose": "node tools/harbor-diagnose.mjs",
     "acceptance:harbor-diagnose:strict": "HARBOR_DIAG_STRICT=true node tools/harbor-diagnose.mjs",
-    "acceptance:harbor-hosts-bootstrap": "node tools/harbor-hosts-bootstrap.mjs"
+    "acceptance:harbor-hosts-bootstrap": "node tools/harbor-hosts-bootstrap.mjs",
+    "stack:start": "npm --prefix server run build && node tools/local-stack.mjs start",
+    "stack:status": "node tools/local-stack.mjs status",
+    "stack:stop": "node tools/local-stack.mjs stop",
+    "stack:repair": "npm --prefix server run build && node tools/local-stack.mjs repair"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",

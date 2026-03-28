@@ -4,6 +4,7 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { Header } from '@/components/layout/Header';
 import { LoginScreen } from '@/components/auth/LoginScreen';
 import { usePlatformBootstrap } from '@/hooks/usePlatformBootstrap';
+import { useServiceHealth } from '@/hooks/useServiceHealth';
 
 const Dashboard = lazy(() =>
   import('@/components/dashboard/Dashboard').then((module) => ({ default: module.Dashboard }))
@@ -199,6 +200,7 @@ function MainContent() {
 function App() {
   const { isBootstrapping, bootstrapError } = usePlatformBootstrap();
   const { currentUser } = useStore();
+  const serviceHealth = useServiceHealth();
 
   return (
     <div className="min-h-screen bg-[#2a2c38] grid-pattern relative overflow-x-hidden">
@@ -228,6 +230,22 @@ function App() {
           平台初始化失败：{bootstrapError}
         </div>
       )}
+
+      {serviceHealth.status === 'offline' ? (
+        <div className="fixed top-20 left-1/2 z-[65] flex max-w-[min(92vw,760px)] -translate-x-1/2 items-center gap-3 rounded-xl border border-yellow-500/40 bg-[#1f2129]/95 px-4 py-3 text-sm text-yellow-200 shadow-2xl">
+          <span>
+            平台服务连接中断，正在自动重试。
+            {serviceHealth.lastOkAt ? ` 最近一次可用时间：${new Date(serviceHealth.lastOkAt).toLocaleString('zh-CN')}` : ''}
+          </span>
+          <button
+            type="button"
+            className="rounded-md border border-[#474951] px-3 py-1 text-xs text-white hover:border-[#ff6a3d] hover:text-[#ffb49e]"
+            onClick={() => window.location.reload()}
+          >
+            立即重试
+          </button>
+        </div>
+      ) : null}
 
       {!isBootstrapping && !currentUser ? (
         <LoginScreen onLoginSuccess={() => window.location.reload()} />

@@ -52,7 +52,7 @@ export function Sidebar() {
           </div>
           {!sidebarCollapsed && (
             <span className="font-semibold text-white whitespace-nowrap transition-opacity duration-300">
-              AI平台
+              AI TeamWork
             </span>
           )}
         </div>

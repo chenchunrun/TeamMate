@@ -57,6 +57,8 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 
+const IMAGE_PUSH_DRAFT_KEY = 'teamwork:image-push-draft';
+
 function formatSize(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let size = bytes;
@@ -119,6 +121,32 @@ export function ImageManager() {
   const [precheckLoading, setPrecheckLoading] = useState(false);
   const canManage = canManagePlatform(currentUser);
   const isCurrentAdmin = isAdmin(currentUser);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(IMAGE_PUSH_DRAFT_KEY);
+      if (!raw) return;
+      const draft = JSON.parse(raw) as typeof pushForm;
+      setPushForm((current) => ({ ...current, ...draft }));
+    } catch {
+      window.localStorage.removeItem(IMAGE_PUSH_DRAFT_KEY);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const hasDraft = Object.values(pushForm).some((value) => value.trim().length > 0);
+    if (!hasDraft) {
+      window.localStorage.removeItem(IMAGE_PUSH_DRAFT_KEY);
+      return;
+    }
+    window.localStorage.setItem(IMAGE_PUSH_DRAFT_KEY, JSON.stringify(pushForm));
+  }, [pushForm]);
 
   useEffect(() => {
     if (sectionRef.current) {
@@ -252,6 +280,9 @@ export function ImageManager() {
       }
       setShowPushDialog(false);
       setPushForm({ sourceImage: '', targetProject: '', targetName: '', targetTag: '', reason: '' });
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem(IMAGE_PUSH_DRAFT_KEY);
+      }
       setPushPrecheck(null);
       if (isCurrentAdmin) {
         const tasks = await api.getImagePushTasks();
@@ -406,6 +437,47 @@ export function ImageManager() {
     window.open(`${harborPortalUrl}${path}`, '_blank', 'noopener,noreferrer');
   };
 
+  const refillPushForm = (payload: {
+    sourceImage: string;
+    targetProject: string;
+    targetName: string;
+    targetTag: string;
+    reason?: string;
+  }) => {
+    setPushForm({
+      sourceImage: payload.sourceImage,
+      targetProject: payload.targetProject,
+      targetName: payload.targetName,
+      targetTag: payload.targetTag,
+      reason: payload.reason || '',
+    });
+    setPushPrecheck(null);
+    setShowPushDialog(true);
+  };
+
+  const handleRetryPushTask = async (task: Pick<ImagePushTask, 'id' | 'sourceImage' | 'targetProject' | 'targetName' | 'targetTag'>) => {
+    if (!canManage) {
+      setError(WRITE_PERMISSION_HINT);
+      return;
+    }
+    try {
+      setSubmitting(true);
+      setError(null);
+      const nextTask = await api.createImagePushTask({
+        sourceImage: task.sourceImage,
+        targetProject: task.targetProject,
+        targetName: task.targetName,
+        targetTag: task.targetTag,
+      });
+      setPushTasks((current) => [nextTask, ...current.filter((item) => item.id !== nextTask.id)].slice(0, 10));
+      void pollPushTask(nextTask.id);
+    } catch (err) {
+      setError(formatActionError(err, '重试镜像推送失败', 'image-push'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div ref={sectionRef} className="p-6 space-y-6">
       {/* Page Title */}
@@ -535,6 +607,9 @@ export function ImageManager() {
                   <p className="mt-2 text-xs text-[#9aa0b5]">建议先执行校验，再发起推送。</p>
                 )}
               </div>
+              {Object.values(pushForm).some((value) => value.trim().length > 0) ? (
+                <p className="text-xs text-emerald-300">当前推送参数已自动保存为本地草稿，刷新页面后仍可恢复。</p>
+              ) : null}
               {error && <p className="text-sm text-red-400">{error}</p>}
             </div>
             <DialogFooter className="mt-6">
@@ -646,6 +721,35 @@ export function ImageManager() {
                     <p>最新日志: {task.logs[task.logs.length - 1] || '暂无'}</p>
                     {task.error ? <p className="mt-2 text-red-300">失败原因: {task.error}</p> : null}
                   </div>
+                  {task.status === 'failed' ? (
+                    <div className="mt-3 flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!canManage || submitting}
+                        className="border-[#ff6a3d]/50 text-[#ff6a3d] hover:bg-[#ff6a3d]/10"
+                        onClick={() => void handleRetryPushTask(task)}
+                      >
+                        直接重试
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-[#d5d5d5] hover:text-white"
+                        onClick={() =>
+                          refillPushForm({
+                            sourceImage: task.sourceImage,
+                            targetProject: task.targetProject,
+                            targetName: task.targetName,
+                            targetTag: task.targetTag,
+                            reason: `重试失败任务 ${task.id}`,
+                          })
+                        }
+                      >
+                        回填参数
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -713,6 +817,45 @@ export function ImageManager() {
                         onClick={() => void handleRejectPushRequest(requestItem.id)}
                       >
                         驳回
+                      </Button>
+                    </div>
+                  ) : null}
+                  {(requestItem.status === 'failed' || requestItem.status === 'rejected') ? (
+                    <div className="mt-3 flex gap-2">
+                      {isCurrentAdmin ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!canManage || submitting}
+                          className="border-[#ff6a3d]/50 text-[#ff6a3d] hover:bg-[#ff6a3d]/10"
+                          onClick={() =>
+                            void handleRetryPushTask({
+                              id: requestItem.taskId || requestItem.id,
+                              sourceImage: requestItem.sourceImage,
+                              targetProject: requestItem.targetProject,
+                              targetName: requestItem.targetName,
+                              targetTag: requestItem.targetTag,
+                            })
+                          }
+                        >
+                          直接重试执行
+                        </Button>
+                      ) : null}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-[#d5d5d5] hover:text-white"
+                        onClick={() =>
+                          refillPushForm({
+                            sourceImage: requestItem.sourceImage,
+                            targetProject: requestItem.targetProject,
+                            targetName: requestItem.targetName,
+                            targetTag: requestItem.targetTag,
+                            reason: '重新提交失败的推送申请',
+                          })
+                        }
+                      >
+                        回填并重提
                       </Button>
                     </div>
                   ) : null}

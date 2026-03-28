@@ -31,6 +31,8 @@ class MonitorService {
   getRuntimeStatus() {
     return {
       provider: this.mode,
+      configured: true,
+      missingConfig: [] as string[],
     };
   }
 

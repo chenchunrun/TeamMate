@@ -80,6 +80,31 @@ import { Switch } from '@/components/ui/switch';
 import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 
+const DEPLOYMENT_CREATE_DRAFT_KEY = 'teamwork:deployment-create-draft';
+const DEPLOYMENT_RELEASE_DRAFT_KEY = 'teamwork:deployment-release-draft';
+const DEFAULT_CREATE_FORM = {
+  name: '',
+  namespace: 'default',
+  imageId: '',
+  image: '',
+  tag: '',
+  replicas: 1,
+  containerPort: 8080,
+  servicePort: 80,
+  ingressEnabled: false,
+  ingressHost: '',
+  persistenceEnabled: false,
+  pvcName: '',
+  mountPath: '/data',
+  storageSize: '10Gi',
+  storageClassName: '',
+  accessMode: 'ReadWriteOnce' as 'ReadWriteOnce' | 'ReadWriteMany' | 'ReadOnlyMany',
+};
+const DEFAULT_RELEASE_DRAFT = {
+  targetImage: '',
+  reason: '升级镜像版本',
+};
+
 type GovernanceQueryState = {
   deploymentId?: string;
   changeOperatorFilter?: string;
@@ -537,6 +562,8 @@ export function DeploymentManager() {
   const [exportTemplate, setExportTemplate] = useState<'summary' | 'detailed'>('detailed');
   const [auditDigestChecks, setAuditDigestChecks] = useState<Record<string, { status: 'passed' | 'failed' | 'error'; message: string }>>({});
   const [auditDigestCheckingTaskId, setAuditDigestCheckingTaskId] = useState<string | null>(null);
+  const [createDraftRestored, setCreateDraftRestored] = useState(false);
+  const [releaseDraftRestored, setReleaseDraftRestored] = useState(false);
   const initialGovernanceStateRef = useRef<GovernanceQueryState | null>(null);
   const hasInitializedQueryStateRef = useRef(false);
   const canManage = canManagePlatform(currentUser);
@@ -570,24 +597,64 @@ export function DeploymentManager() {
   const releaseActionBlocked = runtimeHardBlocked || releaseReadinessBlocked;
 
   // Form state
-  const [formData, setFormData] = useState({
-    name: '',
-    namespace: 'default',
-    imageId: '',
-    image: '',
-    tag: '',
-    replicas: 1,
-    containerPort: 8080,
-    servicePort: 80,
-    ingressEnabled: false,
-    ingressHost: '',
-    persistenceEnabled: false,
-    pvcName: '',
-    mountPath: '/data',
-    storageSize: '10Gi',
-    storageClassName: '',
-    accessMode: 'ReadWriteOnce' as 'ReadWriteOnce' | 'ReadWriteMany' | 'ReadOnlyMany',
-  });
+  const [formData, setFormData] = useState(DEFAULT_CREATE_FORM);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    try {
+      const rawCreateDraft = window.localStorage.getItem(DEPLOYMENT_CREATE_DRAFT_KEY);
+      if (rawCreateDraft) {
+        setFormData((current) => ({
+          ...current,
+          ...(JSON.parse(rawCreateDraft) as typeof formData),
+        }));
+        setCreateDraftRestored(true);
+      }
+      const rawReleaseDraft = window.localStorage.getItem(DEPLOYMENT_RELEASE_DRAFT_KEY);
+      if (rawReleaseDraft) {
+        const draft = JSON.parse(rawReleaseDraft) as { targetImage?: string; reason?: string };
+        if (draft.targetImage) {
+          setReleaseTargetImage(draft.targetImage);
+        }
+        if (draft.reason) {
+          setReleaseReason(draft.reason);
+        }
+        setReleaseDraftRestored(true);
+      }
+    } catch {
+      window.localStorage.removeItem(DEPLOYMENT_CREATE_DRAFT_KEY);
+      window.localStorage.removeItem(DEPLOYMENT_RELEASE_DRAFT_KEY);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const hasDraft = JSON.stringify(formData) !== JSON.stringify(DEFAULT_CREATE_FORM);
+    if (!hasDraft) {
+      window.localStorage.removeItem(DEPLOYMENT_CREATE_DRAFT_KEY);
+      return;
+    }
+    window.localStorage.setItem(DEPLOYMENT_CREATE_DRAFT_KEY, JSON.stringify(formData));
+  }, [formData]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const draftPayload = {
+      targetImage: releaseTargetImage,
+      reason: releaseReason,
+    };
+    if (JSON.stringify(draftPayload) === JSON.stringify(DEFAULT_RELEASE_DRAFT)) {
+      window.localStorage.removeItem(DEPLOYMENT_RELEASE_DRAFT_KEY);
+      return;
+    }
+    window.localStorage.setItem(DEPLOYMENT_RELEASE_DRAFT_KEY, JSON.stringify(draftPayload));
+  }, [releaseTargetImage, releaseReason]);
 
   useEffect(() => {
     if (sectionRef.current) {
@@ -864,24 +931,11 @@ export function DeploymentManager() {
   };
 
   const resetForm = () => {
-    setFormData({
-      name: '',
-      namespace: 'default',
-      imageId: '',
-      image: '',
-      tag: '',
-      replicas: 1,
-      containerPort: 8080,
-      servicePort: 80,
-      ingressEnabled: false,
-      ingressHost: '',
-      persistenceEnabled: false,
-      pvcName: '',
-      mountPath: '/data',
-      storageSize: '10Gi',
-      storageClassName: '',
-      accessMode: 'ReadWriteOnce',
-    });
+    setFormData(DEFAULT_CREATE_FORM);
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(DEPLOYMENT_CREATE_DRAFT_KEY);
+    }
+    setCreateDraftRestored(false);
   };
 
   const handleRefresh = async () => {
@@ -1453,6 +1507,11 @@ export function DeploymentManager() {
         reason: releaseReason,
       });
       setReleaseTargetImage('');
+      setReleaseReason('升级镜像版本');
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem(DEPLOYMENT_RELEASE_DRAFT_KEY);
+      }
+      setReleaseDraftRestored(false);
       if (releaseRequest.status === 'approved') {
         const latestDeployments = await api.getDeployments();
         setDeployments(latestDeployments);
@@ -2296,6 +2355,11 @@ export function DeploymentManager() {
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-4 mt-4">
+              {(createDraftRestored || Object.values(formData).some((value) => typeof value === 'string' ? value.trim().length > 0 : Boolean(value))) ? (
+                <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-3 text-xs text-emerald-300">
+                  创建部署表单已自动保存为本地草稿，页面刷新或误关闭后可继续恢复。
+                </div>
+              ) : null}
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <Label className="text-[#d5d5d5]">应用名称</Label>
@@ -2940,6 +3004,9 @@ export function DeploymentManager() {
               <div className="grid gap-4 lg:grid-cols-2">
                 <div className="rounded-xl border border-white/10 bg-[#262935]/70 p-3 space-y-3">
                   <p className="text-sm text-white font-medium">提交发布审批</p>
+                  {(releaseDraftRestored || Boolean(releaseTargetImage) || Boolean(releaseReason.trim())) ? (
+                    <p className="text-xs text-emerald-300">发布参数已自动保存为本地草稿，失败或刷新后可继续提交。</p>
+                  ) : null}
                   <Select value={releaseTargetImage} onValueChange={setReleaseTargetImage}>
                     <SelectTrigger className="bg-[#1f2129] border-[#474951] text-white">
                       <SelectValue placeholder="选择目标镜像" />

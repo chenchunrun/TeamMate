@@ -3,6 +3,7 @@ import { AuthRequest, requireRole } from '../middleware/auth';
 import { store } from '../services/store';
 import { ApiResponse } from '../types';
 import { monitorService } from '../services/monitor';
+import { requestMetricsService } from '../services/requestMetrics';
 
 const router = Router();
 
@@ -19,6 +20,15 @@ router.get('/dashboard', requireRole('admin', 'developer'), (req: AuthRequest, r
       error: 'Failed to fetch dashboard stats',
     } as ApiResponse);
   });
+});
+
+router.get('/request-metrics', requireRole('admin'), (req: AuthRequest, res: Response) => {
+  const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 50;
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 50;
+  res.json({
+    success: true,
+    data: requestMetricsService.getSnapshot(limit),
+  } as ApiResponse);
 });
 
 // Get app metrics

@@ -211,6 +211,26 @@ GET /api/platform/runtime
 
 ## 验证
 
+本地栈管理：
+
+```bash
+npm run stack:start
+npm run stack:status
+npm run stack:repair
+npm run stack:stop
+```
+
+默认地址：
+
+- 前端：`http://127.0.0.1:5174`
+- 后端：`http://127.0.0.1:3001`
+- 存活检查：`http://127.0.0.1:3001/health`
+- 就绪检查：`http://127.0.0.1:3001/ready`
+
+运行日志与 PID 状态写入：`.runtime/local-stack/`
+
+- `stack:repair` 会在检测到前端/后端异常时，只重启异常的一侧。
+
 前端构建：
 
 ```bash

@@ -709,6 +709,25 @@ export interface ReleaseRollbackAlert {
   suggestion: string;
 }
 
+export interface RequestMetricItem {
+  route: string;
+  count: number;
+  errorCount: number;
+  lastStatus: number | null;
+  lastDurationMs: number;
+  avgDurationMs: number;
+  maxDurationMs: number;
+  lastSeenAt: string | null;
+}
+
+export interface RequestMetricsSnapshot {
+  collectedAt: string;
+  totalRequests: number;
+  totalErrors: number;
+  routeCount: number;
+  items: RequestMetricItem[];
+}
+
 // Harbor Integration Types
 export interface HarborProject {
   id: string;
