@@ -702,13 +702,10 @@ export interface RequestMetricItem {
 }
 
 export interface RequestMetricsSnapshot {
-  generatedAt: string;
-  summary: {
-    totalRequests: number;
-    totalErrors: number;
-    routeCount: number;
-    windowSize: number;
-  };
+  collectedAt: string;
+  totalRequests: number;
+  totalErrors: number;
+  routeCount: number;
   items: RequestMetricItem[];
 }
 
