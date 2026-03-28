@@ -1,7 +1,9 @@
 import { useStore } from '@/hooks/useStore';
+import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
 import { api } from '@/lib/api';
 import { canManagePlatform, isAdmin, WRITE_PERMISSION_HINT } from '@/lib/permissions';
 import { formatActionError } from '@/lib/errorHints';
+import { cn } from '@/lib/utils';
 import type {
   HarborDiagnostics,
   HarborRepository,
@@ -108,6 +110,8 @@ export function ImageManager() {
   const [diagnostics, setDiagnostics] = useState<HarborDiagnostics | null>(null);
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
+  const [lastRealtimeEventAt, setLastRealtimeEventAt] = useState<string | null>(null);
+  const realtimeRefreshTimerRef = useRef<number | null>(null);
   const [pushForm, setPushForm] = useState({
     sourceImage: '',
     targetProject: '',
@@ -241,12 +245,40 @@ export function ImageManager() {
   const handleRefresh = async () => {
     try {
       setError(null);
-      const nextImages = await api.getImages();
+      const [nextImages, nextTasks, nextRequests] = await Promise.all([
+        api.getImages(),
+        api.getImagePushTasks().catch(() => pushTasks),
+        api.getImagePushRequests().catch(() => pushRequests),
+      ]);
       setImages(nextImages);
+      setPushTasks(nextTasks);
+      setPushRequests(nextRequests);
     } catch (err) {
       setError(formatActionError(err, '刷新镜像失败'));
     }
   };
+
+  const realtime = useRealtimeChannel(
+    'image',
+    () => {
+      setLastRealtimeEventAt(new Date().toISOString());
+      if (realtimeRefreshTimerRef.current !== null) {
+        window.clearTimeout(realtimeRefreshTimerRef.current);
+      }
+      realtimeRefreshTimerRef.current = window.setTimeout(() => {
+        void handleRefresh();
+      }, 300);
+    },
+    Boolean(currentUser),
+  );
+
+  useEffect(() => {
+    return () => {
+      if (realtimeRefreshTimerRef.current !== null) {
+        window.clearTimeout(realtimeRefreshTimerRef.current);
+      }
+    };
+  }, []);
 
   const handlePush = async () => {
     if (!canManage) {
@@ -487,6 +519,23 @@ export function ImageManager() {
           <p className="text-[#d5d5d5] mt-1">
             对接 Harbor 镜像库，管理 AI 应用镜像的推送、查看和删除
           </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            <span
+              className={cn(
+                'rounded-full border px-2 py-1',
+                realtime.connected
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+              )}
+            >
+              实时同步 {realtime.connected ? '已连接' : '重连中'}
+            </span>
+            {lastRealtimeEventAt ? (
+              <span className="text-[#9ca3af]">
+                最近事件 {new Date(lastRealtimeEventAt).toLocaleTimeString('zh-CN')}
+              </span>
+            ) : null}
+          </div>
           {!canManage ? <p className="mt-2 text-xs text-amber-300">{WRITE_PERMISSION_HINT}</p> : null}
         </div>
         <Dialog

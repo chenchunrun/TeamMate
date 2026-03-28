@@ -1,4 +1,5 @@
 import { useStore } from '@/hooks/useStore';
+import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
 import { api } from '@/lib/api';
 import { canManagePlatform, WRITE_PERMISSION_HINT } from '@/lib/permissions';
 import { formatActionError } from '@/lib/errorHints';
@@ -91,6 +92,14 @@ const DEFAULT_CREATE_FORM = {
   replicas: 1,
   containerPort: 8080,
   servicePort: 80,
+  dependencyTemplate: 'none' as 'none' | 'mysql' | 'postgres' | 'redis',
+  dependencyService: '',
+  dependencyPort: '',
+  dependencyDatabase: '',
+  dependencyUsername: '',
+  dependencyPassword: '',
+  dependencyUseSecretRefs: true,
+  dependencySecretName: '',
   ingressEnabled: false,
   ingressHost: '',
   persistenceEnabled: false,
@@ -117,6 +126,7 @@ type GovernanceQueryState = {
 };
 
 type DatabaseTemplateKind = 'mysql' | 'postgres' | 'redis';
+type DependencyTemplateKind = 'none' | DatabaseTemplateKind;
 
 type DatabaseTemplateForm = {
   kind: DatabaseTemplateKind;
@@ -147,6 +157,7 @@ type AppBundleTemplateForm = {
 
 function buildDatabaseManifestYaml(form: DatabaseTemplateForm) {
   const pvcName = `${form.appName}-data`;
+  const secretName = `${form.appName}-credentials`;
   const mountPath =
     form.kind === 'mysql'
       ? '/var/lib/mysql'
@@ -157,13 +168,19 @@ function buildDatabaseManifestYaml(form: DatabaseTemplateForm) {
     form.kind === 'mysql'
       ? [
           `        - name: MYSQL_ROOT_PASSWORD`,
-          `          value: "${form.password}"`,
+          '          valueFrom:',
+          '            secretKeyRef:',
+          `              name: ${secretName}`,
+          '              key: root-password',
           `        - name: MYSQL_DATABASE`,
           `          value: "${form.database}"`,
           `        - name: MYSQL_USER`,
           `          value: "${form.username}"`,
           `        - name: MYSQL_PASSWORD`,
-          `          value: "${form.password}"`,
+          '          valueFrom:',
+          '            secretKeyRef:',
+          `              name: ${secretName}`,
+          '              key: password',
         ]
       : form.kind === 'postgres'
       ? [
@@ -172,16 +189,36 @@ function buildDatabaseManifestYaml(form: DatabaseTemplateForm) {
           `        - name: POSTGRES_USER`,
           `          value: "${form.username}"`,
           `        - name: POSTGRES_PASSWORD`,
-          `          value: "${form.password}"`,
+          '          valueFrom:',
+          '            secretKeyRef:',
+          `              name: ${secretName}`,
+          '              key: password',
         ]
       : [];
   const commandLines =
     form.kind === 'redis'
+      ? form.password.trim()
+        ? [
+            '      command:',
+            '        - /bin/sh',
+            '        - -c',
+            '        - redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"',
+          ]
+        : [
+            '      command:',
+            '        - redis-server',
+            '        - --appendonly',
+            '        - "yes"',
+          ]
+      : [];
+  const redisEnvLines =
+    form.kind === 'redis' && form.password.trim()
       ? [
-          '      command:',
-          '        - redis-server',
-          '        - --appendonly',
-          '        - "yes"',
+          '        - name: REDIS_PASSWORD',
+          '          valueFrom:',
+          '            secretKeyRef:',
+          `              name: ${secretName}`,
+          '              key: password',
         ]
       : [];
 
@@ -207,6 +244,16 @@ function buildDatabaseManifestYaml(form: DatabaseTemplateForm) {
         ];
 
   return [
+    'apiVersion: v1',
+    'kind: Secret',
+    'metadata:',
+    `  name: ${secretName}`,
+    `  namespace: ${form.namespace}`,
+    'type: Opaque',
+    'stringData:',
+    `  password: "${form.password}"`,
+    form.kind === 'mysql' ? `  root-password: "${form.password}"` : '',
+    '---',
     'apiVersion: v1',
     'kind: PersistentVolumeClaim',
     'metadata:',
@@ -240,6 +287,7 @@ function buildDatabaseManifestYaml(form: DatabaseTemplateForm) {
     '        ports:',
     `        - containerPort: ${form.servicePort}`,
     ...envLines,
+    ...redisEnvLines,
     ...commandLines,
     '        volumeMounts:',
     '        - name: data',
@@ -295,7 +343,10 @@ function buildDatabaseManifestYaml(form: DatabaseTemplateForm) {
     shouldGenerateSchemaInit ? '        - name: DB_USER' : '',
     shouldGenerateSchemaInit ? `          value: "${form.username}"` : '',
     shouldGenerateSchemaInit ? '        - name: DB_PASSWORD' : '',
-    shouldGenerateSchemaInit ? `          value: "${form.password}"` : '',
+    shouldGenerateSchemaInit ? '          valueFrom:' : '',
+    shouldGenerateSchemaInit ? '            secretKeyRef:' : '',
+    shouldGenerateSchemaInit ? `              name: ${secretName}` : '',
+    shouldGenerateSchemaInit ? '              key: password' : '',
     ...(shouldGenerateSchemaInit ? schemaJobScript : []),
     shouldGenerateSchemaInit ? '        volumeMounts:' : '',
     shouldGenerateSchemaInit ? '        - name: schema' : '',
@@ -310,8 +361,232 @@ function buildDatabaseManifestYaml(form: DatabaseTemplateForm) {
     .join('\n');
 }
 
+function buildDependencyDefaults(kind: DependencyTemplateKind, appName: string) {
+  const safeAppName = appName.trim() || 'app';
+  if (kind === 'mysql') {
+    return {
+      dependencyService: `${safeAppName}-mysql`,
+      dependencyPort: '3306',
+      dependencyDatabase: safeAppName.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase(),
+      dependencyUsername: `${safeAppName}_user`.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase(),
+      dependencyPassword: 'change-me',
+    };
+  }
+  if (kind === 'postgres') {
+    return {
+      dependencyService: `${safeAppName}-postgres`,
+      dependencyPort: '5432',
+      dependencyDatabase: safeAppName.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase(),
+      dependencyUsername: `${safeAppName}_user`.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase(),
+      dependencyPassword: 'change-me',
+    };
+  }
+  if (kind === 'redis') {
+    return {
+      dependencyService: `${safeAppName}-redis`,
+      dependencyPort: '6379',
+      dependencyDatabase: '',
+      dependencyUsername: '',
+      dependencyPassword: '',
+    };
+  }
+  return {
+    dependencyService: '',
+    dependencyPort: '',
+    dependencyDatabase: '',
+    dependencyUsername: '',
+    dependencyPassword: '',
+  };
+}
+
+function getDependencyDatabaseImage(kind: DatabaseTemplateKind) {
+  if (kind === 'mysql') {
+    return 'mysql:8.4';
+  }
+  if (kind === 'postgres') {
+    return 'postgres:16';
+  }
+  return 'redis:7.2';
+}
+
+function inferManifestRiskHints(input: {
+  bundleAppName: string;
+  bundleAppImage: string;
+  bundleIngressEnabled: boolean;
+  bundleIngressHost: string;
+  namespace: string;
+  dbKind: DatabaseTemplateKind;
+  dbImage: string;
+  dbServicePort: number;
+  dbPassword: string;
+  dbStorageSize: string;
+  dbStorageClass: string;
+  schemaInitEnabled: boolean;
+  schemaInitImage: string;
+}) {
+  const risks: string[] = [];
+  if (!input.bundleAppImage.trim()) {
+    risks.push('业务应用镜像为空，导入后 Deployment 无法拉起。');
+  }
+  if (!input.bundleAppName.trim()) {
+    risks.push('业务应用名为空，资源命名会回退默认值，建议显式设置。');
+  }
+  if (input.dbServicePort <= 0) {
+    risks.push('数据库服务端口无效，Service/连接串会不可用。');
+  }
+  if (!input.dbStorageSize.trim()) {
+    risks.push('数据库未设置存储容量，PVC 申请可能失败。');
+  }
+  if (!input.dbStorageClass.trim()) {
+    risks.push('数据库未指定 StorageClass，将依赖集群默认存储类。');
+  }
+  if (input.bundleIngressEnabled && !input.bundleIngressHost.trim()) {
+    risks.push(`已启用 Ingress，但未显式填写 Host，将使用默认办公网域名规则 (${input.namespace}.ai-platform.office.local 风格)。`);
+  }
+  if (input.dbPassword.trim() === 'change-me') {
+    risks.push(`${input.dbKind} 仍使用默认密码 change-me，发布前应替换。`);
+  }
+  if (input.dbKind === 'redis' && !input.dbPassword.trim()) {
+    risks.push('Redis 未配置密码，若办公网内共享访问面较大，建议启用认证。');
+  }
+  if (input.schemaInitEnabled && !input.schemaInitImage.trim()) {
+    risks.push('已启用 Schema 初始化 Job，但未指定初始化镜像。');
+  }
+  if (input.schemaInitEnabled && input.schemaInitImage.trim() && input.schemaInitImage.trim() !== input.dbImage.trim()) {
+    risks.push('Schema 初始化镜像与数据库镜像不同，请确认其中包含对应数据库客户端。');
+  }
+  return risks;
+}
+
+function buildManifestConnectionInfo(input: {
+  namespace: string;
+  ingressDomain: string;
+  appName: string;
+  appPort: number;
+  ingressEnabled: boolean;
+  ingressHost: string;
+  dbKind: DatabaseTemplateKind;
+  dbServiceName: string;
+  dbPort: number;
+  dbName: string;
+  dbUser: string;
+  dbPassword: string;
+}) {
+  const appName = input.appName.trim() || 'ai-service';
+  const namespace = input.namespace.trim() || 'default';
+  const internalAppService = `${appName}.${namespace}.svc.cluster.local:${input.appPort > 0 ? input.appPort : 8080}`;
+  const appAccess = input.ingressEnabled
+    ? `http://${input.ingressHost.trim() || `${appName.toLowerCase()}-${namespace}.${input.ingressDomain}`}`
+    : `集群内访问 ${internalAppService}`;
+  const dbServiceName = input.dbServiceName.trim() || `${appName}-${input.dbKind}`;
+  const dbPort = input.dbPort > 0 ? input.dbPort : (input.dbKind === 'mysql' ? 3306 : input.dbKind === 'postgres' ? 5432 : 6379);
+  const dbHost = `${dbServiceName}.${namespace}.svc.cluster.local`;
+  const dbSecretName = `${dbServiceName}-credentials`;
+
+  if (input.dbKind === 'redis') {
+    const authSegment = input.dbPassword.trim() ? `:${input.dbPassword.trim()}@` : '';
+    return {
+      appAccess,
+      internalAppService,
+      dbService: `${dbServiceName}:${dbPort}`,
+      dbHost,
+      dbSecretName,
+      connectionTemplate: `redis://${authSegment}${dbHost}:${dbPort}/0`,
+    };
+  }
+
+  const dbName = input.dbName.trim() || `${appName.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase()}db`;
+  const dbUser = input.dbUser.trim() || 'app';
+  const dbPassword = input.dbPassword.trim() || 'change-me';
+  const protocol = input.dbKind === 'mysql' ? 'mysql' : 'postgresql';
+  return {
+    appAccess,
+    internalAppService,
+    dbService: `${dbServiceName}:${dbPort}`,
+    dbHost,
+    dbSecretName,
+    connectionTemplate: `${protocol}://${encodeURIComponent(dbUser)}:${encodeURIComponent(dbPassword)}@${dbHost}:${dbPort}/${dbName}`,
+  };
+}
+
+function buildDependencyEnv(form: typeof DEFAULT_CREATE_FORM): Record<string, string> {
+  const service = form.dependencyService.trim();
+  const port = form.dependencyPort.trim();
+  if (form.dependencyTemplate === 'none' || !service || !port) {
+    return {};
+  }
+
+  if (form.dependencyTemplate === 'redis') {
+    const password = form.dependencyPassword.trim();
+    const authSegment = password ? `:${password}@` : '';
+    const env: Record<string, string> = {
+      REDIS_HOST: service,
+      REDIS_PORT: port,
+      REDIS_PASSWORD: password,
+      REDIS_URL: `redis://${authSegment}${service}:${port}/0`,
+    };
+    return env;
+  }
+
+  const database = form.dependencyDatabase.trim() || form.name.trim().replace(/[^a-zA-Z0-9]/g, '_').toLowerCase();
+  const username = form.dependencyUsername.trim() || 'app';
+  const password = form.dependencyPassword.trim() || 'change-me';
+  const protocol = form.dependencyTemplate === 'mysql' ? 'mysql' : 'postgresql';
+  const envPrefix = form.dependencyTemplate === 'mysql' ? 'MYSQL' : 'POSTGRES';
+
+  const env: Record<string, string> = {
+    DB_HOST: service,
+    DB_PORT: port,
+    DB_NAME: database,
+    DB_USER: username,
+    DB_PASSWORD: password,
+    DATABASE_URL: `${protocol}://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${service}:${port}/${database}`,
+    [`${envPrefix}_HOST`]: service,
+    [`${envPrefix}_PORT`]: port,
+    [`${envPrefix}_DATABASE`]: database,
+    [`${envPrefix}_USER`]: username,
+    [`${envPrefix}_PASSWORD`]: password,
+  };
+  return env;
+}
+
+function buildDependencySecretRefs(form: typeof DEFAULT_CREATE_FORM) {
+  if (form.dependencyTemplate === 'none' || !form.dependencyUseSecretRefs) {
+    return [];
+  }
+  const secretName = form.dependencySecretName.trim();
+  if (!secretName) {
+    return [];
+  }
+
+  if (form.dependencyTemplate === 'redis') {
+    return [
+      {
+        envName: 'REDIS_PASSWORD',
+        secretName,
+        secretKey: 'redis-password',
+      },
+    ];
+  }
+
+  const passwordEnv = form.dependencyTemplate === 'mysql' ? 'MYSQL_PASSWORD' : 'POSTGRES_PASSWORD';
+  return [
+    {
+      envName: 'DB_PASSWORD',
+      secretName,
+      secretKey: 'db-password',
+    },
+    {
+      envName: passwordEnv,
+      secretName,
+      secretKey: 'password',
+    },
+  ];
+}
+
 function buildAppWithDatabaseManifestYaml(form: AppBundleTemplateForm) {
   const dbYaml = buildDatabaseManifestYaml(form.db);
+  const dbSecretName = `${form.db.appName}-credentials`;
   const appEnvLines =
     form.db.kind === 'redis'
       ? [
@@ -319,6 +594,11 @@ function buildAppWithDatabaseManifestYaml(form: AppBundleTemplateForm) {
           `          value: "${form.db.appName}"`,
           `        - name: REDIS_PORT`,
           `          value: "${form.db.servicePort}"`,
+          `        - name: REDIS_PASSWORD`,
+          '          valueFrom:',
+          '            secretKeyRef:',
+          `              name: ${dbSecretName}`,
+          '              key: password',
         ]
       : [
           `        - name: DB_HOST`,
@@ -330,7 +610,10 @@ function buildAppWithDatabaseManifestYaml(form: AppBundleTemplateForm) {
           `        - name: DB_USER`,
           `          value: "${form.db.username}"`,
           `        - name: DB_PASSWORD`,
-          `          value: "${form.db.password}"`,
+          '          valueFrom:',
+          '            secretKeyRef:',
+          `              name: ${dbSecretName}`,
+          '              key: password',
         ];
   const ingressYaml = form.ingressEnabled
     ? [
@@ -564,8 +847,10 @@ export function DeploymentManager() {
   const [auditDigestCheckingTaskId, setAuditDigestCheckingTaskId] = useState<string | null>(null);
   const [createDraftRestored, setCreateDraftRestored] = useState(false);
   const [releaseDraftRestored, setReleaseDraftRestored] = useState(false);
+  const [lastRealtimeEventAt, setLastRealtimeEventAt] = useState<string | null>(null);
   const initialGovernanceStateRef = useRef<GovernanceQueryState | null>(null);
   const hasInitializedQueryStateRef = useRef(false);
+  const governanceRefreshTimerRef = useRef<number | null>(null);
   const canManage = canManagePlatform(currentUser);
   const runtimeHardBlockers = [
     platformRuntime?.providers.harbor.provider === 'real' && platformRuntime.providers.harbor.configured === false
@@ -895,6 +1180,12 @@ export function DeploymentManager() {
     }
   }, [filteredDeployments, selectedDeployment]);
 
+  const selectedDeploymentSecretRefs = selectedDeployment?.envSecrets || [];
+  const selectedDeploymentPersistence = selectedDeployment?.persistence;
+  const selectedDeploymentSecretNames = Array.from(
+    new Set(selectedDeploymentSecretRefs.map((item) => item.secretName))
+  );
+
   const getStatusBadge = (status: string) => {
     switch (status) {
       case 'running':
@@ -1024,11 +1315,67 @@ export function DeploymentManager() {
         { name: 'data-science', status: 'Active' },
       ];
   const hasAvailableImages = images.length > 0;
+  const dependencyEnvPreview = buildDependencyEnv(formData);
+  const dependencySecretRefs = buildDependencySecretRefs(formData);
+  const manifestBundleSummary = [
+    { label: '业务应用', value: bundleTemplateAppName.trim() || 'ai-service' },
+    { label: '业务镜像', value: bundleTemplateAppImage.trim() || 'nginx:1.27' },
+    { label: '命名空间', value: manifestTemplateNamespace.trim() || 'default' },
+    { label: '数据库模板', value: manifestTemplateKind },
+    { label: '数据库镜像', value: manifestTemplateImage.trim() || getDependencyDatabaseImage(manifestTemplateKind) },
+    { label: '存储', value: `${manifestTemplateStorageSize.trim() || '20Gi'} / ${manifestTemplateAccessMode}` },
+    { label: 'Ingress', value: bundleTemplateIngressEnabled ? (bundleTemplateIngressHost.trim() || '使用默认办公网域名') : '未启用' },
+  ];
+  const manifestBundleRiskHints = inferManifestRiskHints({
+    bundleAppName: bundleTemplateAppName,
+    bundleAppImage: bundleTemplateAppImage,
+    bundleIngressEnabled: bundleTemplateIngressEnabled,
+    bundleIngressHost: bundleTemplateIngressHost,
+    namespace: manifestTemplateNamespace.trim() || 'default',
+    dbKind: manifestTemplateKind,
+    dbImage: manifestTemplateImage.trim() || getDependencyDatabaseImage(manifestTemplateKind),
+    dbServicePort: manifestTemplateServicePort,
+    dbPassword: manifestTemplatePassword,
+    dbStorageSize: manifestTemplateStorageSize,
+    dbStorageClass: manifestTemplateStorageClass,
+    schemaInitEnabled: manifestTemplateSchemaInitEnabled,
+    schemaInitImage: manifestTemplateSchemaInitImage,
+  });
+  const manifestConnectionInfo = buildManifestConnectionInfo({
+    namespace: manifestTemplateNamespace.trim() || 'default',
+    ingressDomain: platformRuntime?.platform.ingressDomain || 'ai-platform.office.local',
+    appName: bundleTemplateAppName.trim() || 'ai-service',
+    appPort: bundleTemplateAppPort > 0 ? bundleTemplateAppPort : 8080,
+    ingressEnabled: bundleTemplateIngressEnabled,
+    ingressHost: bundleTemplateIngressHost.trim(),
+    dbKind: manifestTemplateKind,
+    dbServiceName: manifestTemplateAppName.trim() || `${bundleTemplateAppName.trim() || 'ai-service'}-${manifestTemplateKind}`,
+    dbPort: manifestTemplateServicePort,
+    dbName: manifestTemplateDatabase.trim(),
+    dbUser: manifestTemplateUser.trim(),
+    dbPassword: manifestTemplatePassword.trim(),
+  });
+  const dependencyConfigured =
+    formData.dependencyTemplate === 'none'
+    || (
+      formData.dependencyService.trim()
+      && formData.dependencyPort.trim()
+      && (!formData.dependencyUseSecretRefs || formData.dependencySecretName.trim())
+      && (
+        formData.dependencyTemplate === 'redis'
+        || (
+          formData.dependencyDatabase.trim()
+          && formData.dependencyUsername.trim()
+          && formData.dependencyPassword.trim()
+        )
+      )
+    );
   const canSubmitCreateDeployment = Boolean(
     formData.name.trim()
       && formData.namespace.trim()
       && formData.image.trim()
       && formData.tag.trim()
+      && dependencyConfigured
       && (
         !formData.persistenceEnabled
         || (
@@ -1051,6 +1398,24 @@ export function DeploymentManager() {
       tag: first.tag,
     }));
   }, [showCreateDialog, formData.imageId, images]);
+
+  useEffect(() => {
+    setFormData((current) => {
+      const defaults = buildDependencyDefaults(current.dependencyTemplate, current.name);
+      const next = {
+        ...current,
+        ...defaults,
+        dependencySecretName:
+          current.dependencyTemplate === 'none'
+            ? ''
+            : current.dependencySecretName || `${(current.name.trim() || 'app').toLowerCase()}-${current.dependencyTemplate}-secret`,
+      };
+      if (JSON.stringify(next) === JSON.stringify(current)) {
+        return current;
+      }
+      return next;
+    });
+  }, [formData.dependencyTemplate, formData.name]);
 
   useEffect(() => {
     if (manifestTemplateKind === 'mysql') {
@@ -1108,7 +1473,8 @@ export function DeploymentManager() {
         ],
         ingressEnabled: formData.ingressEnabled,
         ingressHost: formData.ingressEnabled ? (formData.ingressHost.trim() || undefined) : undefined,
-        env: {},
+        env: dependencyEnvPreview,
+        envSecrets: dependencySecretRefs,
         persistence: formData.persistenceEnabled
           ? {
               enabled: true,
@@ -1259,6 +1625,73 @@ export function DeploymentManager() {
     });
     setManifestYaml(yaml);
     setManifestResult('应用+数据库组合模板 YAML 已生成，可直接导入联调。');
+  };
+
+  const handleGenerateBundleFromCreateForm = () => {
+    if (formData.dependencyTemplate === 'none') {
+      setError('请先在创建部署中选择依赖模板，再生成应用+数据库组合编排。');
+      return;
+    }
+
+    const dbKind = formData.dependencyTemplate as DatabaseTemplateKind;
+    const namespace = formData.namespace.trim() || 'default';
+    const appName = formData.name.trim() || 'ai-service';
+    const dbImage = getDependencyDatabaseImage(dbKind);
+
+    setManifestTemplateKind(dbKind);
+    setManifestTemplateNamespace(namespace);
+    setManifestTemplateAppName(formData.dependencyService.trim() || `${appName}-${dbKind}`);
+    setManifestTemplateImage(dbImage);
+    setManifestTemplateServicePort(parseInt(formData.dependencyPort, 10) || (dbKind === 'mysql' ? 3306 : dbKind === 'postgres' ? 5432 : 6379));
+    setManifestTemplateStorageSize(formData.storageSize.trim() || '20Gi');
+    setManifestTemplateStorageClass(formData.storageClassName.trim());
+    setManifestTemplateAccessMode(formData.accessMode);
+    setManifestTemplateUser(formData.dependencyUsername.trim() || 'app');
+    setManifestTemplatePassword(formData.dependencyPassword.trim() || 'change-me');
+    setManifestTemplateDatabase(formData.dependencyDatabase.trim() || `${appName.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase()}db`);
+    setManifestTemplateSchemaInitEnabled(dbKind !== 'redis');
+    setManifestTemplateSchemaInitImage(dbImage);
+    setBundleTemplateAppName(appName);
+    setBundleTemplateAppImage(formData.image.trim() || 'nginx:1.27');
+    setBundleTemplateAppPort(formData.containerPort > 0 ? formData.containerPort : 8080);
+    setBundleTemplateIngressEnabled(formData.ingressEnabled);
+    setBundleTemplateIngressHost(formData.ingressHost.trim());
+
+    const ingressHost = formData.ingressEnabled
+      ? (
+        formData.ingressHost.trim()
+        || `${appName.toLowerCase()}-${namespace}.${platformRuntime?.platform.ingressDomain || 'ai-platform.office.local'}`
+      )
+      : '';
+    const yaml = buildAppWithDatabaseManifestYaml({
+      namespace,
+      appName,
+      appImage: formData.image.trim() || 'nginx:1.27',
+      appPort: formData.containerPort > 0 ? formData.containerPort : 8080,
+      ingressEnabled: formData.ingressEnabled,
+      ingressHost,
+      db: {
+        kind: dbKind,
+        namespace,
+        appName: formData.dependencyService.trim() || `${appName}-${dbKind}`,
+        image: dbImage,
+        servicePort: parseInt(formData.dependencyPort, 10) || (dbKind === 'mysql' ? 3306 : dbKind === 'postgres' ? 5432 : 6379),
+        storageSize: formData.storageSize.trim() || '20Gi',
+        storageClassName: formData.storageClassName.trim(),
+        accessMode: formData.accessMode,
+        username: formData.dependencyUsername.trim() || 'app',
+        password: formData.dependencyPassword.trim() || 'change-me',
+        database: formData.dependencyDatabase.trim() || `${appName.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase()}db`,
+        schemaInitEnabled: dbKind !== 'redis',
+        schemaInitImage: dbImage,
+        schemaSql: manifestTemplateSchemaSql,
+      },
+    });
+
+    setManifestYaml(yaml);
+    setManifestResult('已根据当前创建部署表单生成应用+数据库组合 YAML，可直接导入。');
+    setShowCreateDialog(false);
+    setShowImportDialog(true);
   };
 
   const handleRunImportedDeploymentHealthCheck = async (deploymentIds?: string[]) => {
@@ -1735,6 +2168,21 @@ export function DeploymentManager() {
     ]);
   };
 
+  const realtime = useRealtimeChannel<{ type?: string; deployment?: { id?: string }; deploymentId?: string }>(
+    'deployment',
+    () => {
+      setLastRealtimeEventAt(new Date().toISOString());
+      void handleRefresh();
+      if (governanceRefreshTimerRef.current !== null) {
+        window.clearTimeout(governanceRefreshTimerRef.current);
+      }
+      governanceRefreshTimerRef.current = window.setTimeout(() => {
+        void handleRefreshGovernance();
+      }, 300);
+    },
+    Boolean(currentUser),
+  );
+
   const downloadTextFile = (filename: string, content: string) => {
     const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -1896,6 +2344,14 @@ export function DeploymentManager() {
     releaseReviewerFilter,
   ]);
 
+  useEffect(() => {
+    return () => {
+      if (governanceRefreshTimerRef.current !== null) {
+        window.clearTimeout(governanceRefreshTimerRef.current);
+      }
+    };
+  }, []);
+
   return (
     <div ref={sectionRef} className="p-6 space-y-6">
       <Card className="animate-section bg-[#474951]/40 border-[#474951]">
@@ -2007,6 +2463,23 @@ export function DeploymentManager() {
           <p className="text-[#d5d5d5] mt-1">
             管理 K8s 应用部署，支持镜像选择、端口配置和 Ingress 规则关联
           </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            <span
+              className={cn(
+                'rounded-full border px-2 py-1',
+                realtime.connected
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+              )}
+            >
+              实时同步 {realtime.connected ? '已连接' : '重连中'}
+            </span>
+            {lastRealtimeEventAt ? (
+              <span className="text-[#9ca3af]">
+                最近事件 {new Date(lastRealtimeEventAt).toLocaleTimeString('zh-CN')}
+              </span>
+            ) : null}
+          </div>
           {!canManage ? <p className="mt-2 text-xs text-amber-300">{WRITE_PERMISSION_HINT}</p> : null}
         </div>
         <div className="flex items-center gap-2">
@@ -2257,6 +2730,54 @@ export function DeploymentManager() {
                   placeholder={'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: app\n  namespace: default\n...'}
                   className="min-h-[280px] bg-[#2a2c38] border-[#474951] text-white font-mono text-xs"
                 />
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1.2fr,0.8fr]">
+                  <div className="rounded-lg border border-white/10 bg-[#252833]/60 p-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-sm font-medium text-white">组合编排摘要</p>
+                      <Badge className="border-0 bg-white/10 text-[#d5d5d5]">
+                        {manifestTemplateKind.toUpperCase()}
+                      </Badge>
+                    </div>
+                    <div className="mt-3 grid grid-cols-1 gap-2 text-xs text-[#d5d5d5] md:grid-cols-2">
+                      {manifestBundleSummary.map((item) => (
+                        <div key={item.label} className="rounded-md bg-black/10 px-3 py-2">
+                          <p className="text-[#9ca3af]">{item.label}</p>
+                          <p className="mt-1 font-mono text-[#f3f4f6] break-all">{item.value}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div
+                    className={cn(
+                      'rounded-lg border p-3',
+                      manifestBundleRiskHints.length
+                        ? 'border-amber-400/30 bg-amber-500/10'
+                        : 'border-emerald-400/30 bg-emerald-500/10'
+                    )}
+                  >
+                    <p
+                      className={cn(
+                        'text-sm font-medium',
+                        manifestBundleRiskHints.length ? 'text-amber-200' : 'text-emerald-200'
+                      )}
+                    >
+                      发布前风险提示
+                    </p>
+                    <div className="mt-3 space-y-2 text-xs">
+                      {manifestBundleRiskHints.length ? (
+                        manifestBundleRiskHints.map((risk) => (
+                          <p key={risk} className="rounded-md bg-black/10 px-3 py-2 text-amber-100">
+                            {risk}
+                          </p>
+                        ))
+                      ) : (
+                        <p className="rounded-md bg-black/10 px-3 py-2 text-emerald-100">
+                          当前组合模板未发现明显风险项，仍建议导入前执行一次预检。
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
                 {manifestResult ? <p className="text-xs text-[#d5d5d5]">{manifestResult}</p> : null}
                 {manifestAppliedDetails.length ? (
                   <div className="rounded-lg border border-emerald-400/30 bg-emerald-500/10 p-3">
@@ -2266,6 +2787,45 @@ export function DeploymentManager() {
                         <p key={item}>{item}</p>
                       ))}
                     </div>
+                  </div>
+                ) : null}
+                {manifestAppliedDetails.length || manifestImportedDeploymentIds.length ? (
+                  <div className="rounded-lg border border-cyan-400/30 bg-cyan-500/10 p-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-xs font-medium text-cyan-200">访问与连接信息</p>
+                      <Badge className="border-0 bg-black/20 text-cyan-100">
+                        导入后联调
+                      </Badge>
+                    </div>
+                    <div className="mt-3 grid grid-cols-1 gap-2 text-xs text-cyan-50 md:grid-cols-2">
+                      <div className="rounded-md bg-black/10 px-3 py-2">
+                        <p className="text-cyan-200/80">应用访问地址</p>
+                        <p className="mt-1 break-all font-mono">{manifestConnectionInfo.appAccess}</p>
+                      </div>
+                      <div className="rounded-md bg-black/10 px-3 py-2">
+                        <p className="text-cyan-200/80">应用集群内 Service</p>
+                        <p className="mt-1 break-all font-mono">{manifestConnectionInfo.internalAppService}</p>
+                      </div>
+                      <div className="rounded-md bg-black/10 px-3 py-2">
+                        <p className="text-cyan-200/80">数据库 Service</p>
+                        <p className="mt-1 break-all font-mono">{manifestConnectionInfo.dbService}</p>
+                      </div>
+                      <div className="rounded-md bg-black/10 px-3 py-2">
+                        <p className="text-cyan-200/80">数据库集群内主机名</p>
+                        <p className="mt-1 break-all font-mono">{manifestConnectionInfo.dbHost}</p>
+                      </div>
+                      <div className="rounded-md bg-black/10 px-3 py-2">
+                        <p className="text-cyan-200/80">凭据 Secret</p>
+                        <p className="mt-1 break-all font-mono">{manifestConnectionInfo.dbSecretName}</p>
+                      </div>
+                      <div className="rounded-md bg-black/10 px-3 py-2 md:col-span-2">
+                        <p className="text-cyan-200/80">连接串模板</p>
+                        <p className="mt-1 break-all font-mono">{manifestConnectionInfo.connectionTemplate}</p>
+                      </div>
+                    </div>
+                    <p className="mt-3 text-xs text-cyan-100/80">
+                      以上信息根据当前模板推导生成，适合作为开发联调默认值；若你手工修改了 YAML，请以最终导入内容为准。
+                    </p>
                   </div>
                 ) : null}
                 {manifestSkippedDetails.length ? (
@@ -2466,6 +3026,161 @@ export function DeploymentManager() {
                 </div>
               </div>
 
+              <div className="rounded-xl border border-white/10 bg-[#252833]/70 p-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <Label className="text-[#d5d5d5]">依赖服务模板</Label>
+                    <p className="mt-1 text-xs text-[#9ca3af]">
+                      为应用自动注入数据库或缓存连接变量，适合对接已部署的 MySQL、Postgres、Redis。
+                    </p>
+                  </div>
+                  <Database className="h-5 w-5 text-[#ff6a3d]" />
+                </div>
+                <div className="mt-4 grid grid-cols-2 gap-4">
+                  <div>
+                    <Label className="text-[#d5d5d5]">模板类型</Label>
+                    <Select
+                      value={formData.dependencyTemplate}
+                      onValueChange={(value: DependencyTemplateKind) =>
+                        setFormData((current) => ({
+                          ...current,
+                          dependencyTemplate: value,
+                        }))
+                      }
+                    >
+                      <SelectTrigger className="mt-1 bg-[#2a2c38] border-[#474951] text-white">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="bg-[#1f2129] border-[#474951] text-white">
+                        <SelectItem value="none" className="text-white focus:text-white">不注入依赖</SelectItem>
+                        <SelectItem value="mysql" className="text-white focus:text-white">MySQL</SelectItem>
+                        <SelectItem value="postgres" className="text-white focus:text-white">Postgres</SelectItem>
+                        <SelectItem value="redis" className="text-white focus:text-white">Redis</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="text-[#d5d5d5]">服务名</Label>
+                    <Input
+                      value={formData.dependencyService}
+                      onChange={(e) => setFormData({ ...formData, dependencyService: e.target.value })}
+                      placeholder="my-app-mysql"
+                      className="mt-1 bg-[#2a2c38] border-[#474951] text-white"
+                      disabled={formData.dependencyTemplate === 'none'}
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-[#d5d5d5]">服务端口</Label>
+                    <Input
+                      value={formData.dependencyPort}
+                      onChange={(e) => setFormData({ ...formData, dependencyPort: e.target.value })}
+                      placeholder="3306 / 5432 / 6379"
+                      className="mt-1 bg-[#2a2c38] border-[#474951] text-white"
+                      disabled={formData.dependencyTemplate === 'none'}
+                    />
+                  </div>
+                  {formData.dependencyTemplate !== 'none' && formData.dependencyTemplate !== 'redis' ? (
+                    <>
+                      <div>
+                        <Label className="text-[#d5d5d5]">库名</Label>
+                        <Input
+                          value={formData.dependencyDatabase}
+                          onChange={(e) => setFormData({ ...formData, dependencyDatabase: e.target.value })}
+                          placeholder="app_db"
+                          className="mt-1 bg-[#2a2c38] border-[#474951] text-white"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-[#d5d5d5]">用户名</Label>
+                        <Input
+                          value={formData.dependencyUsername}
+                          onChange={(e) => setFormData({ ...formData, dependencyUsername: e.target.value })}
+                          placeholder="app_user"
+                          className="mt-1 bg-[#2a2c38] border-[#474951] text-white"
+                        />
+                      </div>
+                      <div className="col-span-2">
+                        <Label className="text-[#d5d5d5]">密码</Label>
+                        <Input
+                          type="password"
+                          value={formData.dependencyPassword}
+                          onChange={(e) => setFormData({ ...formData, dependencyPassword: e.target.value })}
+                          placeholder="change-me"
+                          className="mt-1 bg-[#2a2c38] border-[#474951] text-white"
+                        />
+                      </div>
+                    </>
+                  ) : null}
+                  {formData.dependencyTemplate === 'redis' ? (
+                    <div className="col-span-2">
+                      <Label className="text-[#d5d5d5]">Redis 密码（可选）</Label>
+                      <Input
+                        type="password"
+                        value={formData.dependencyPassword}
+                        onChange={(e) => setFormData({ ...formData, dependencyPassword: e.target.value })}
+                        placeholder="留空表示无密码"
+                        className="mt-1 bg-[#2a2c38] border-[#474951] text-white"
+                      />
+                    </div>
+                  ) : null}
+                  {formData.dependencyTemplate !== 'none' ? (
+                    <>
+                      <div className="col-span-2 flex items-center gap-3">
+                        <Switch
+                          checked={formData.dependencyUseSecretRefs}
+                          onCheckedChange={(checked) =>
+                            setFormData((current) => ({
+                              ...current,
+                              dependencyUseSecretRefs: checked,
+                              dependencySecretName: checked
+                                ? (current.dependencySecretName || `${(current.name.trim() || 'app').toLowerCase()}-${current.dependencyTemplate}-secret`)
+                                : '',
+                            }))
+                          }
+                        />
+                        <Label className="text-[#d5d5d5]">密码通过 Kubernetes Secret 注入</Label>
+                      </div>
+                      {formData.dependencyUseSecretRefs ? (
+                        <div className="col-span-2">
+                          <Label className="text-[#d5d5d5]">Secret 名称</Label>
+                          <Input
+                            value={formData.dependencySecretName}
+                            onChange={(e) => setFormData({ ...formData, dependencySecretName: e.target.value })}
+                            placeholder="my-app-mysql-secret"
+                            className="mt-1 bg-[#2a2c38] border-[#474951] text-white"
+                          />
+                        </div>
+                      ) : null}
+                    </>
+                  ) : null}
+                </div>
+                {formData.dependencyTemplate !== 'none' ? (
+                  <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <p className="text-sm font-medium text-[#f3f4f6]">将注入以下环境变量</p>
+                      <Badge className="border-0 bg-[#ff6a3d]/15 text-[#ffb49d]">
+                        {Object.keys(dependencyEnvPreview).length} 项
+                      </Badge>
+                    </div>
+                    <div className="mt-3 grid gap-2 text-xs text-[#cbd5e1]">
+                      {Object.entries(dependencyEnvPreview).map(([key, value]) => (
+                        <div key={key} className="flex items-center justify-between gap-4 rounded-md bg-white/5 px-3 py-2">
+                          <span className="font-mono text-[#f8fafc]">{key}</span>
+                          <span className="max-w-[60%] truncate font-mono text-[#94a3b8]">{value || '(empty)'}</span>
+                        </div>
+                      ))}
+                    </div>
+                    {dependencySecretRefs.length ? (
+                      <div className="mt-3 rounded-md bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">
+                        将通过 Secret `{formData.dependencySecretName}` 注入:
+                        {' '}
+                        {dependencySecretRefs.map((item) => item.envName).join(', ')}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
               <div className="flex items-center gap-4">
                 <Switch
                   checked={formData.ingressEnabled}
@@ -2563,6 +3278,15 @@ export function DeploymentManager() {
               </div>
             </div>
             <DialogFooter className="mt-6">
+              <Button
+                variant="outline"
+                onClick={handleGenerateBundleFromCreateForm}
+                disabled={!canManage || formData.dependencyTemplate === 'none'}
+                className="border-[#474951] text-[#d5d5d5]"
+              >
+                <Boxes className="w-4 h-4 mr-2" />
+                生成应用+数据库编排
+              </Button>
               <Button
                 variant="outline"
                 onClick={() => setShowCreateDialog(false)}
@@ -3415,7 +4139,7 @@ export function DeploymentManager() {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-3 gap-3 xl:grid-cols-5">
               <div className="rounded-2xl bg-[#1f2129]/80 p-4">
                 <p className="text-xs text-[#d5d5d5]">Pods</p>
                 <p className="mt-2 text-lg font-semibold text-white">{deploymentPods.length}</p>
@@ -3428,9 +4152,17 @@ export function DeploymentManager() {
                 <p className="text-xs text-[#d5d5d5]">Ingresses</p>
                 <p className="mt-2 text-lg font-semibold text-white">{deploymentIngresses.length}</p>
               </div>
+              <div className="rounded-2xl bg-[#1f2129]/80 p-4">
+                <p className="text-xs text-[#d5d5d5]">Secrets</p>
+                <p className="mt-2 text-lg font-semibold text-white">{selectedDeploymentSecretNames.length}</p>
+              </div>
+              <div className="rounded-2xl bg-[#1f2129]/80 p-4">
+                <p className="text-xs text-[#d5d5d5]">PVC</p>
+                <p className="mt-2 text-lg font-semibold text-white">{selectedDeploymentPersistence?.enabled ? 1 : 0}</p>
+              </div>
             </div>
 
-            <div className="grid gap-4 xl:grid-cols-4">
+            <div className="grid gap-4 xl:grid-cols-5">
               <div className="rounded-2xl border border-white/10 bg-[#1f2129]/80 p-4">
                 <div className="flex items-center gap-2">
                   <Database className="w-4 h-4 text-[#ff6a3d]" />
@@ -3503,6 +4235,57 @@ export function DeploymentManager() {
                   )) : (
                     <div className="rounded-xl border border-dashed border-white/10 bg-[#262935] p-3 text-[#d5d5d5]">
                       {resourceLoading ? '正在读取 Ingresses...' : '未匹配到 Ingresses'}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-[#1f2129]/80 p-4">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#ff6a3d]" />
+                  <p className="font-medium text-white">Secrets</p>
+                </div>
+                <div className="mt-4 space-y-3 text-sm">
+                  {selectedDeploymentSecretNames.length ? selectedDeploymentSecretNames.map((secretName) => {
+                    const refs = selectedDeploymentSecretRefs.filter((item) => item.secretName === secretName);
+                    return (
+                      <div key={secretName} className="rounded-xl bg-[#262935] p-3">
+                        <p className="text-white break-all">{secretName}</p>
+                        <p className="mt-1 text-[#d5d5d5]">
+                          注入变量: {refs.map((item) => item.envName).join(', ')}
+                        </p>
+                        <p className="mt-1 text-xs text-[#9ea0a8]">
+                          Secret Keys: {refs.map((item) => item.secretKey).join(', ')}
+                        </p>
+                      </div>
+                    );
+                  }) : (
+                    <div className="rounded-xl border border-dashed border-white/10 bg-[#262935] p-3 text-[#d5d5d5]">
+                      当前部署未登记 Secret 环境变量引用
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-[#1f2129]/80 p-4">
+                <div className="flex items-center gap-2">
+                  <Database className="w-4 h-4 text-[#ff6a3d]" />
+                  <p className="font-medium text-white">持久化</p>
+                </div>
+                <div className="mt-4 space-y-3 text-sm">
+                  {selectedDeploymentPersistence?.enabled ? (
+                    <div className="rounded-xl bg-[#262935] p-3">
+                      <p className="text-white break-all">{selectedDeploymentPersistence.pvcName}</p>
+                      <p className="mt-1 text-[#d5d5d5]">挂载路径: {selectedDeploymentPersistence.mountPath}</p>
+                      <p className="mt-1 text-[#d5d5d5]">容量: {selectedDeploymentPersistence.size}</p>
+                      <p className="mt-1 text-[#d5d5d5]">访问模式: {selectedDeploymentPersistence.accessMode || 'ReadWriteOnce'}</p>
+                      <p className="mt-1 text-xs text-[#9ea0a8]">
+                        StorageClass: {selectedDeploymentPersistence.storageClassName || 'cluster default'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-white/10 bg-[#262935] p-3 text-[#d5d5d5]">
+                      当前部署未启用 PVC 持久化
                     </div>
                   )}
                 </div>

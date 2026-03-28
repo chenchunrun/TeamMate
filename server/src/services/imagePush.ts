@@ -31,12 +31,15 @@ interface CreatePushTaskInput {
   requestedByName: string;
 }
 
+type ImagePushTaskListener = (task: ImagePushTask) => void;
+
 class ImagePushService {
   private readonly provider: ImagePushProvider;
   private readonly tasks = new Map<string, ImagePushTask>();
   private readonly maxPushAttempts: number;
   private readonly kindImageLoadEnabled: boolean;
   private agentPushExecutor?: AgentPushExecutor;
+  private taskListener?: ImagePushTaskListener;
 
   private appendTaskLog(task: ImagePushTask, message: string) {
     // Keep API payload JSON-safe by removing control characters from command output.
@@ -128,6 +131,14 @@ class ImagePushService {
 
   getProvider() {
     return this.provider;
+  }
+
+  setTaskListener(listener: ImagePushTaskListener) {
+    this.taskListener = listener;
+  }
+
+  private notifyTaskUpdated(task: ImagePushTask) {
+    this.taskListener?.(task);
   }
 
   setAgentPushExecutor(executor: AgentPushExecutor) {
@@ -274,6 +285,7 @@ class ImagePushService {
     };
 
     this.tasks.set(task.id, task);
+    this.notifyTaskUpdated(task);
     void this.runTask(task.id, input);
     return task;
   }
@@ -285,6 +297,7 @@ class ImagePushService {
     task.status = 'running';
     task.startedAt = new Date().toISOString();
     this.appendTaskLog(task, `开始执行推送 provider=${task.provider}`);
+    this.notifyTaskUpdated(task);
 
     try {
       if (task.provider === 'docker-cli') {
@@ -330,11 +343,13 @@ class ImagePushService {
       task.status = 'succeeded';
       task.completedAt = new Date().toISOString();
       this.appendTaskLog(task, `推送完成，平台镜像记录已创建: ${image.fullName}`);
+      this.notifyTaskUpdated(task);
     } catch (error) {
       task.status = 'failed';
       task.completedAt = new Date().toISOString();
       task.error = error instanceof Error ? error.message : '镜像推送失败';
       this.appendTaskLog(task, `推送失败: ${task.error}`);
+      this.notifyTaskUpdated(task);
     }
   }
 

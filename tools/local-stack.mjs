@@ -8,11 +8,18 @@ const root = process.cwd();
 const runtimeDir = resolve(root, '.runtime/local-stack');
 const logDir = resolve(runtimeDir, 'logs');
 const statePath = resolve(runtimeDir, 'state.json');
-const backendPort = Number(process.env.STACK_BACKEND_PORT || '3001');
+const defaultBackendPort = Number(process.env.STACK_BACKEND_PORT || '3001');
 const frontendPort = Number(process.env.STACK_FRONTEND_PORT || '5174');
-const backendHealthUrl = `http://127.0.0.1:${backendPort}/health`;
-const backendReadyUrl = `http://127.0.0.1:${backendPort}/ready`;
 const frontendUrl = `http://127.0.0.1:${frontendPort}/`;
+
+function getBackendUrls(port) {
+  return {
+    healthUrl: `http://127.0.0.1:${port}/health`,
+    readyUrl: `http://127.0.0.1:${port}/ready`,
+    apiHealthUrl: `http://127.0.0.1:${port}/api/health`,
+    apiReadyUrl: `http://127.0.0.1:${port}/api/ready`,
+  };
+}
 
 function ensureDirs() {
   mkdirSync(logDir, { recursive: true });
@@ -54,24 +61,81 @@ async function isHealthy(url, expectText) {
   }
 }
 
+async function isBackendHealthy(port) {
+  const urls = getBackendUrls(port);
+  return (
+    await isHealthy(urls.apiReadyUrl, '"version":"1.0.0"')
+  ) || (
+    await isHealthy(urls.readyUrl, '"version":"1.0.0"')
+  );
+}
+
+async function isBackendReady(port) {
+  const urls = getBackendUrls(port);
+  return (
+    await isHealthy(urls.apiReadyUrl, '"status":"ready"')
+  ) || (
+    await isHealthy(urls.readyUrl, '"status":"ready"')
+  );
+}
+
+function findAvailableBackendPort(preferredPort) {
+  const candidates = [preferredPort, preferredPort + 1, preferredPort + 2, 3101, 3201];
+  for (const port of candidates) {
+    if (!detectListeningPid(port)) {
+      return port;
+    }
+  }
+  return preferredPort;
+}
+
+function getProcessCommand(pid) {
+  if (!pid) {
+    return '';
+  }
+  const result = spawnSync('ps', ['-p', String(pid), '-o', 'command='], {
+    encoding: 'utf-8',
+  });
+  if (result.status !== 0) {
+    return '';
+  }
+  return result.stdout.trim();
+}
+
+function isManagedBackendProcess(pid) {
+  const command = getProcessCommand(pid);
+  return command.includes('/Users/newmba/Downloads/TeamWork/server')
+    || command.includes('node dist/index.js');
+}
+
+function isManagedFrontendProcess(pid) {
+  const command = getProcessCommand(pid);
+  return command.includes('/Users/newmba/Downloads/TeamWork/node_modules/.bin/vite')
+    || command.includes('vite --host 127.0.0.1 --port 5174');
+}
+
 async function getStackSnapshot() {
   const state = readState();
-  const detectedBackendPid = detectListeningPid(state.backendPort || backendPort);
+  const backendPort = state.backendPort || defaultBackendPort;
+  const detectedBackendPid = detectListeningPid(backendPort);
   const detectedFrontendPid = detectListeningPid(state.frontendPort || frontendPort);
-  const backendPid = detectedBackendPid
-    || (state.backendPid && isProcessAlive(state.backendPid) ? state.backendPid : null);
-  const frontendPid = detectedFrontendPid
-    || (state.frontendPid && isProcessAlive(state.frontendPid) ? state.frontendPid : null);
-  const backendHealthy = await isHealthy(backendHealthUrl);
-  const backendReady = await isHealthy(backendReadyUrl);
-  const frontendHealthy = await isHealthy(frontendUrl, '<!doctype html>');
+  const backendPid = detectedBackendPid && isManagedBackendProcess(detectedBackendPid)
+    ? detectedBackendPid
+    : (state.backendPid && isProcessAlive(state.backendPid) && isManagedBackendProcess(state.backendPid) ? state.backendPid : null);
+  const frontendPid = detectedFrontendPid && isManagedFrontendProcess(detectedFrontendPid)
+    ? detectedFrontendPid
+    : (state.frontendPid && isProcessAlive(state.frontendPid) && isManagedFrontendProcess(state.frontendPid) ? state.frontendPid : null);
+  const backendHealthy = backendPid ? await isBackendHealthy(backendPort) : false;
+  const backendReady = backendPid ? await isBackendReady(backendPort) : false;
+  const frontendHealthy = frontendPid ? await isHealthy(frontendUrl, '<!doctype html>') : false;
 
   return {
     state,
+    backendPort,
     backendPid: backendPid || null,
     frontendPid: frontendPid || null,
-    backendAlive: Boolean(backendPid),
-    frontendAlive: Boolean(frontendPid),
+    backendAlive: Boolean(backendPid && isProcessAlive(backendPid)),
+    frontendAlive: Boolean(frontendPid && isProcessAlive(frontendPid)),
     backendHealthy,
     backendReady,
     frontendHealthy,
@@ -114,7 +178,14 @@ async function start() {
   ensureDirs();
   const snapshot = await getStackSnapshot();
   const { state } = snapshot;
-  const detectedBackendPid = snapshot.backendHealthy ? snapshot.backendPid : null;
+  const desiredBackendPort = state.backendPort || defaultBackendPort;
+  const selectedBackendPort = (!snapshot.backendPid || !snapshot.backendHealthy)
+    ? findAvailableBackendPort(desiredBackendPort)
+    : desiredBackendPort;
+  const selectedBackendPid = selectedBackendPort !== snapshot.backendPort
+    ? null
+    : snapshot.backendPid;
+  const detectedBackendPid = snapshot.backendHealthy ? selectedBackendPid : null;
   const detectedFrontendPid = snapshot.frontendHealthy ? snapshot.frontendPid : null;
   const needsBackend = !detectedBackendPid;
   const needsFrontend = !detectedFrontendPid;
@@ -126,18 +197,23 @@ async function start() {
       startedAt: state.startedAt || new Date().toISOString(),
       backendPid,
       frontendPid,
-      backendPort,
+      backendPort: selectedBackendPort,
       frontendPort,
     });
     console.log(`stack already running: backend=${backendPid}, frontend=${frontendPid}`);
     console.log(`frontend: http://127.0.0.1:${frontendPort}`);
-    console.log(`backend:  http://127.0.0.1:${backendPort}`);
+    console.log(`backend:  http://127.0.0.1:${selectedBackendPort}`);
     return;
   }
 
   const { openSync } = await import('node:fs');
   const backendOut = openSync(resolve(logDir, 'backend.log'), 'a');
   const frontendOut = openSync(resolve(logDir, 'frontend.log'), 'a');
+
+  if (needsBackend && snapshot.backendPid && !snapshot.backendHealthy && selectedBackendPort === snapshot.backendPort) {
+    console.error(`backend port ${selectedBackendPort} is occupied by another service (pid=${snapshot.backendPid})`);
+    process.exit(1);
+  }
 
   const backendPid = needsBackend
     ? spawnDetached(
@@ -147,7 +223,7 @@ async function start() {
           cwd: resolve(root, 'server'),
           env: {
             HOST: '127.0.0.1',
-            PORT: String(backendPort),
+            PORT: String(selectedBackendPort),
           },
           outFd: backendOut,
           errFd: backendOut,
@@ -157,7 +233,7 @@ async function start() {
 
   if (needsBackend) {
     for (let i = 0; i < 20; i += 1) {
-      if (await isHealthy(`http://127.0.0.1:${backendPort}/health`)) {
+      if (await isBackendHealthy(selectedBackendPort)) {
         break;
       }
       await sleep(500);
@@ -170,7 +246,11 @@ async function start() {
         ['run', 'dev', '--', '--host', '127.0.0.1', '--port', String(frontendPort)],
         {
           cwd: root,
-          env: {},
+          env: {
+            VITE_PROXY_TARGET: `http://127.0.0.1:${selectedBackendPort}`,
+            VITE_API_BASE_URL: `http://127.0.0.1:${selectedBackendPort}/api`,
+            VITE_WS_URL: `ws://127.0.0.1:${selectedBackendPort}`,
+          },
           outFd: frontendOut,
           errFd: frontendOut,
         }
@@ -190,13 +270,13 @@ async function start() {
     startedAt: new Date().toISOString(),
     backendPid,
     frontendPid,
-    backendPort,
+    backendPort: selectedBackendPort,
     frontendPort,
   });
 
   console.log(`stack ready: backend=${backendPid}, frontend=${frontendPid}`);
   console.log(`frontend: http://127.0.0.1:${frontendPort}`);
-  console.log(`backend:  http://127.0.0.1:${backendPort}`);
+  console.log(`backend:  http://127.0.0.1:${selectedBackendPort}`);
 }
 
 function stopPid(pid) {
@@ -264,7 +344,7 @@ async function status() {
       alive: snapshot.backendAlive,
       healthy: snapshot.backendHealthy,
       ready: snapshot.backendReady,
-      url: `http://127.0.0.1:${state.backendPort || backendPort}`,
+      url: `http://127.0.0.1:${snapshot.backendPort}`,
     },
     frontend: {
       pid: snapshot.frontendPid,

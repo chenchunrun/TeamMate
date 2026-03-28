@@ -153,6 +153,38 @@ function loadPersistedGovernanceState() {
 
 loadPersistedGovernanceState();
 
+function sanitizeDeploymentForResponse(deployment: Deployment): Deployment {
+  const env = { ...(deployment.env || {}) };
+  const envSecrets = [...(deployment.envSecrets || [])];
+  const sensitiveKeys: Array<[string, string]> = [
+    ['DB_PASSWORD', 'db-password'],
+    ['MYSQL_PASSWORD', 'password'],
+    ['MYSQL_ROOT_PASSWORD', 'root-password'],
+    ['POSTGRES_PASSWORD', 'password'],
+    ['REDIS_PASSWORD', 'redis-password'],
+  ];
+
+  for (const [envName, secretKey] of sensitiveKeys) {
+    if (!(envName in env)) {
+      continue;
+    }
+    if (!envSecrets.some((item) => item.envName === envName)) {
+      envSecrets.push({
+        envName,
+        secretName: `${deployment.name}-credentials`,
+        secretKey,
+      });
+    }
+    delete env[envName];
+  }
+
+  return {
+    ...deployment,
+    env,
+    envSecrets,
+  };
+}
+
 function ensureBaselineChange(deployment: Deployment) {
   const hasHistory = changeRecords.some((record) => record.deploymentId === deployment.id);
   if (hasHistory) {
@@ -1428,7 +1460,7 @@ router.get('/audit-export-tasks/:taskId/download', (req: AuthRequest, res: Respo
 // Get all deployments
 router.get('/', async (_req: AuthRequest, res: Response) => {
   try {
-    const deployments = await k8sService.listDeployments();
+    const deployments = (await k8sService.listDeployments()).map(sanitizeDeploymentForResponse);
     deployments.forEach((deployment) => ensureBaselineChange(deployment));
     res.json({
       success: true,
@@ -1455,7 +1487,7 @@ router.get('/:id', async (req: AuthRequest, res: Response) => {
     ensureBaselineChange(deployment);
     res.json({
       success: true,
-      data: deployment,
+      data: sanitizeDeploymentForResponse(deployment),
     } as ApiResponse);
   } catch {
     res.status(500).json({
@@ -1767,6 +1799,20 @@ router.post(
     const config = req.body as DeploymentConfig;
     const normalizedConfig: DeploymentConfig = {
       ...config,
+      env: Object.fromEntries(
+        Object.entries(config.env || {})
+          .map(([key, value]) => [String(key).trim(), String(value ?? '')])
+          .filter(([key]) => Boolean(key))
+      ),
+      envSecrets: Array.isArray(config.envSecrets)
+        ? config.envSecrets
+            .map((item) => ({
+              envName: String(item.envName || '').trim(),
+              secretName: String(item.secretName || '').trim(),
+              secretKey: String(item.secretKey || '').trim(),
+            }))
+            .filter((item) => item.envName && item.secretName && item.secretKey)
+        : undefined,
       ingressHost: config.ingressEnabled
         ? (typeof config.ingressHost === 'string' && config.ingressHost.trim()
             ? config.ingressHost.trim().toLowerCase()
@@ -1835,6 +1881,35 @@ router.post(
       }
     }
 
+    if (normalizedConfig.envSecrets?.length) {
+      for (const item of normalizedConfig.envSecrets) {
+        if (!/^[A-Z_][A-Z0-9_]*$/.test(item.envName)) {
+          return res.status(400).json({
+            success: false,
+            error: `Secret 环境变量名不合法: ${item.envName}`,
+          } as ApiResponse);
+        }
+        if (!isValidK8sName(item.secretName)) {
+          return res.status(400).json({
+            success: false,
+            error: `Secret 名称不合法: ${item.secretName}`,
+          } as ApiResponse);
+        }
+        if (!/^[A-Za-z0-9._-]+$/.test(item.secretKey)) {
+          return res.status(400).json({
+            success: false,
+            error: `Secret Key 不合法: ${item.secretKey}`,
+          } as ApiResponse);
+        }
+        if (!(item.envName in normalizedConfig.env)) {
+          return res.status(400).json({
+            success: false,
+            error: `Secret 环境变量 ${item.envName} 缺少对应值`,
+          } as ApiResponse);
+        }
+      }
+    }
+
     const idempotencyKey = req.header('Idempotency-Key');
     const operationScope = 'deployments.create';
     const fingerprint = JSON.stringify({
@@ -1867,6 +1942,7 @@ router.post(
       retries: 2,
       baseDelayMs: 120,
     }).then((deployment) => {
+      const sanitizedDeployment = sanitizeDeploymentForResponse(deployment);
       ensureBaselineChange(deployment);
       addChangeRecord({
         deployment,
@@ -1888,7 +1964,7 @@ router.post(
 
       const responseBody = {
         success: true,
-        data: deployment,
+        data: sanitizedDeployment,
         message: 'Deployment created successfully',
       } as ApiResponse;
 

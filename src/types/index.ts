@@ -294,7 +294,14 @@ export interface Deployment {
   updatedAt: string;
   labels: Record<string, string>;
   env: Record<string, string>;
+  envSecrets?: DeploymentEnvSecretRef[];
   persistence?: DeploymentPersistence;
+}
+
+export interface DeploymentEnvSecretRef {
+  envName: string;
+  secretName: string;
+  secretKey: string;
 }
 
 export interface PortMapping {
@@ -314,6 +321,7 @@ export interface DeploymentConfig {
   ingressHost?: string;
   resources?: ResourceRequirements;
   env: Record<string, string>;
+  envSecrets?: DeploymentEnvSecretRef[];
   persistence?: DeploymentPersistence;
 }
 

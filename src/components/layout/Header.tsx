@@ -1,4 +1,5 @@
 import { useStore } from '@/hooks/useStore';
+import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
 import { cn } from '@/lib/utils';
 import { api } from '@/lib/api';
 import {
@@ -27,7 +28,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 
 export function Header() {
   const {
@@ -36,6 +37,7 @@ export function Header() {
     sidebarCollapsed,
     markNotificationAsRead,
     clearNotifications,
+    setNotifications,
     setActiveModule,
     setFocusedDeploymentId,
     setFocusedPlatformRollbackApprovalId,
@@ -54,11 +56,50 @@ export function Header() {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [notificationFilter, setNotificationFilter] = useState<'all' | 'rollback-remind'>('all');
+  const refreshNotificationsTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  const refreshNotifications = async () => {
+    try {
+      const latest = await api.getNotifications();
+      setNotifications(latest);
+    } catch {
+      // Keep current notifications on transient realtime refresh failures.
+    }
+  };
+
+  const scheduleNotificationRefresh = () => {
+    if (refreshNotificationsTimerRef.current !== null) {
+      window.clearTimeout(refreshNotificationsTimerRef.current);
+    }
+    refreshNotificationsTimerRef.current = window.setTimeout(() => {
+      void refreshNotifications();
+    }, 250);
+  };
+
+  useRealtimeChannel('notification', () => {
+    scheduleNotificationRefresh();
+  }, Boolean(currentUser));
+
+  useRealtimeChannel('deployment', () => {
+    scheduleNotificationRefresh();
+  }, Boolean(currentUser));
+
+  useRealtimeChannel('image', () => {
+    scheduleNotificationRefresh();
+  }, Boolean(currentUser));
+
+  useEffect(() => {
+    return () => {
+      if (refreshNotificationsTimerRef.current !== null) {
+        window.clearTimeout(refreshNotificationsTimerRef.current);
+      }
+    };
+  }, [refreshNotificationsTimerRef]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
   const filteredNotifications = notifications.filter((notification) =>

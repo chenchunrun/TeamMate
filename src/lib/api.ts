@@ -23,6 +23,7 @@ import type {
   DeploymentManifestValidationResult,
   DeploymentHealthCheckReport,
   Deployment,
+  DeploymentEnvSecretRef,
   HarborAccessCheckResult,
   HarborAccessReport,
   HarborProject,
@@ -1021,6 +1022,7 @@ export const api = {
     ingressEnabled: boolean;
     ingressHost?: string;
     env: Record<string, string>;
+    envSecrets?: DeploymentEnvSecretRef[];
     persistence?: {
       enabled: boolean;
       pvcName: string;

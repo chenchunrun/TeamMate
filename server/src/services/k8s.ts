@@ -536,6 +536,49 @@ class K8sService {
           rule.http?.paths?.some((path: k8s.V1HTTPIngressPath) => path.backend.service?.name === name)
         )
       );
+      const envEntries = (container?.env || []).flatMap((envVar: k8s.V1EnvVar) => {
+        if (!envVar.name) {
+          return [];
+        }
+        if (typeof envVar.value === 'string') {
+          return [[envVar.name, envVar.value] as const];
+        }
+        return [];
+      });
+      const envSecrets = (container?.env || []).flatMap((envVar: k8s.V1EnvVar) => {
+        const secretRef = envVar.valueFrom?.secretKeyRef;
+        if (!envVar.name || !secretRef?.name || !secretRef.key) {
+          return [];
+        }
+        return [{
+          envName: envVar.name,
+          secretName: secretRef.name,
+          secretKey: secretRef.key,
+        }];
+      });
+      const normalizedEnvEntries = new Map(envEntries);
+      const normalizedEnvSecrets = [...envSecrets];
+      const knownSecretEnvNames = new Set(normalizedEnvSecrets.map((item) => item.envName));
+      for (const [envName] of normalizedEnvEntries.entries()) {
+        if (!['DB_PASSWORD', 'MYSQL_PASSWORD', 'MYSQL_ROOT_PASSWORD', 'POSTGRES_PASSWORD', 'REDIS_PASSWORD'].includes(envName)) {
+          continue;
+        }
+        if (!knownSecretEnvNames.has(envName)) {
+          normalizedEnvSecrets.push({
+            envName,
+            secretName: `${name}-credentials`,
+            secretKey:
+              envName === 'DB_PASSWORD'
+                ? 'db-password'
+                : envName === 'MYSQL_ROOT_PASSWORD'
+                ? 'root-password'
+                : envName === 'REDIS_PASSWORD'
+                ? 'redis-password'
+                : 'password',
+          });
+        }
+        normalizedEnvEntries.delete(envName);
+      }
 
       return {
         id: deployment.metadata?.uid || `${namespace}:${name}`,
@@ -555,10 +598,8 @@ class K8sService {
         createdAt: deployment.metadata?.creationTimestamp?.toString() || new Date().toISOString(),
         updatedAt: deployment.metadata?.creationTimestamp?.toString() || new Date().toISOString(),
         labels: deployment.metadata?.labels || {},
-        env:
-          Object.fromEntries(
-            (container?.env || []).map((envVar: k8s.V1EnvVar) => [envVar.name, envVar.value || ''])
-          ) || {},
+        env: Object.fromEntries(normalizedEnvEntries),
+        envSecrets: normalizedEnvSecrets,
         createdBy: deployment.metadata?.annotations?.['teamwork/created-by'] || 'system',
         persistence: claimName
           ? {
@@ -580,6 +621,11 @@ class K8sService {
   }
 
   async createDeployment(config: DeploymentConfig, createdBy: string): Promise<Deployment> {
+    const secretEnvNames = new Set((config.envSecrets || []).map((item) => item.envName));
+    const persistedEnv = Object.fromEntries(
+      Object.entries(config.env || {}).filter(([name]) => !secretEnvNames.has(name))
+    );
+
     if (this.mode === 'mock' || !this.appsApi || !this.coreApi) {
       return store.createDeployment({
         name: config.name,
@@ -590,10 +636,50 @@ class K8sService {
         ingressEnabled: config.ingressEnabled || false,
         ingressHost: config.ingressHost,
         labels: { app: config.name },
-        env: config.env || {},
+        env: persistedEnv,
+        envSecrets: config.envSecrets || [],
         createdBy,
         persistence: config.persistence?.enabled ? config.persistence : undefined,
       });
+    }
+
+    if (config.envSecrets?.length) {
+      const secretMap = new Map<string, Record<string, string>>();
+      for (const ref of config.envSecrets) {
+        const value = config.env?.[ref.envName];
+        if (typeof value !== 'string' || !value.length) {
+          continue;
+        }
+        const current = secretMap.get(ref.secretName) || {};
+        current[ref.secretKey] = value;
+        secretMap.set(ref.secretName, current);
+      }
+
+      for (const [secretName, stringData] of secretMap.entries()) {
+        const secretPayload: k8s.V1Secret = {
+          apiVersion: 'v1',
+          kind: 'Secret',
+          metadata: {
+            name: secretName,
+            namespace: config.namespace,
+            labels: {
+              app: config.name,
+              'teamwork-managed': 'true',
+            },
+          },
+          type: 'Opaque',
+          stringData,
+        };
+        try {
+          await this.coreApi.createNamespacedSecret(config.namespace, secretPayload);
+        } catch (error) {
+          if (error instanceof k8s.HttpError && error.statusCode === 409) {
+            await this.coreApi.replaceNamespacedSecret(secretName, config.namespace, secretPayload);
+          } else {
+            throw error;
+          }
+        }
+      }
     }
 
     if (config.persistence?.enabled) {
@@ -628,6 +714,20 @@ class K8sService {
     }
 
     const persistenceVolumeName = config.persistence?.enabled ? 'app-data' : undefined;
+    const containerEnv = [
+      ...Object.entries(config.env || {})
+        .filter(([name]) => !secretEnvNames.has(name))
+        .map(([name, value]) => ({ name, value })),
+      ...(config.envSecrets || []).map((item) => ({
+        name: item.envName,
+        valueFrom: {
+          secretKeyRef: {
+            name: item.secretName,
+            key: item.secretKey,
+          },
+        },
+      })),
+    ];
 
     await this.appsApi.createNamespacedDeployment(config.namespace, {
         apiVersion: 'apps/v1',
@@ -651,7 +751,7 @@ class K8sService {
                   name: config.name,
                   image: config.image,
                   ports: (config.ports || []).map((port) => ({ containerPort: port.containerPort, protocol: port.protocol })),
-                  env: Object.entries(config.env || {}).map(([name, value]) => ({ name, value })),
+                  env: containerEnv,
                   volumeMounts: persistenceVolumeName
                     ? [
                         {
@@ -1768,9 +1868,26 @@ class K8sService {
           if (!envName) {
             return null;
           }
-          return [envName, String(envObj.value || '')] as const;
+          if ('value' in envObj && envObj.value !== undefined) {
+            return [envName, String(envObj.value || '')] as const;
+          }
+          return null;
         })
         .filter((entry): entry is readonly [string, string] => Boolean(entry));
+      const envSecrets = (Array.isArray(primaryContainer.env) ? primaryContainer.env : [])
+        .map((entry) => {
+          const envObj = (entry || {}) as Record<string, unknown>;
+          const envName = String(envObj.name || '').trim();
+          const valueFrom = (envObj.valueFrom || {}) as Record<string, unknown>;
+          const secretKeyRef = (valueFrom.secretKeyRef || {}) as Record<string, unknown>;
+          const secretName = String(secretKeyRef.name || '').trim();
+          const secretKey = String(secretKeyRef.key || '').trim();
+          if (!envName || !secretName || !secretKey) {
+            return null;
+          }
+          return { envName, secretName, secretKey };
+        })
+        .filter((entry): entry is { envName: string; secretName: string; secretKey: string } => Boolean(entry));
       const replicas = Number(spec.replicas || 1);
       const ingressHost = ingressByService.get(`${namespace}/${name}`);
 
@@ -1814,6 +1931,7 @@ class K8sService {
         ingressHost,
         labels: { app: name },
         env: Object.fromEntries(envEntries),
+        envSecrets,
         createdBy,
         persistence,
       };

@@ -116,6 +116,11 @@ interface Deployment {
   updatedAt: string;
   labels: Record<string, string>;
   env: Record<string, string>;
+  envSecrets?: Array<{
+    envName: string;
+    secretName: string;
+    secretKey: string;
+  }>;
   createdBy: string;
   persistence?: {
     enabled: boolean;
@@ -159,6 +164,11 @@ interface Notification {
   targetModule?: string;
   targetResourceId?: string;
 }
+
+type NotificationEvent =
+  | { type: 'created'; notification: Notification }
+  | { type: 'updated'; notification: Notification }
+  | { type: 'cleared' };
 
 interface HarborProject {
   id: string;
@@ -329,6 +339,63 @@ function buildBootstrapUsers() {
   ] satisfies User[];
 }
 
+const SENSITIVE_DEPLOYMENT_ENV_KEYS = new Set([
+  'DB_PASSWORD',
+  'MYSQL_PASSWORD',
+  'MYSQL_ROOT_PASSWORD',
+  'POSTGRES_PASSWORD',
+  'REDIS_PASSWORD',
+]);
+
+function inferSecretKeyFromEnvName(envName: string) {
+  switch (envName) {
+    case 'DB_PASSWORD':
+      return 'db-password';
+    case 'MYSQL_ROOT_PASSWORD':
+      return 'root-password';
+    case 'REDIS_PASSWORD':
+      return 'redis-password';
+    default:
+      return 'password';
+  }
+}
+
+function sanitizeDeploymentSecrets(deployment: Deployment) {
+  const env = { ...(deployment.env || {}) };
+  const envSecrets = [...(deployment.envSecrets || [])];
+  const knownSecretKeys = new Set(envSecrets.map((item) => item.envName));
+  let changed = false;
+
+  for (const [key, value] of Object.entries(env)) {
+    if (!SENSITIVE_DEPLOYMENT_ENV_KEYS.has(key) || typeof value !== 'string' || !value.length) {
+      continue;
+    }
+    if (!knownSecretKeys.has(key)) {
+      envSecrets.push({
+        envName: key,
+        secretName: `${deployment.name}-credentials`,
+        secretKey: inferSecretKeyFromEnvName(key),
+      });
+      knownSecretKeys.add(key);
+    }
+    delete env[key];
+    changed = true;
+  }
+
+  if (!changed && envSecrets.length === (deployment.envSecrets || []).length) {
+    return { deployment, changed: false };
+  }
+
+  return {
+    deployment: {
+      ...deployment,
+      env,
+      envSecrets,
+    },
+    changed: true,
+  };
+}
+
 // Mock data store
 class DataStore {
   private users: User[] = [];
@@ -342,6 +409,7 @@ class DataStore {
   private k8sCluster: K8sCluster;
   private auditDigestAlertStates: Map<string, AuditDigestAlertState> = new Map();
   private persistTimer: NodeJS.Timeout | undefined;
+  private notificationListener?: (event: NotificationEvent) => void;
 
   constructor() {
     // Initialize K8s cluster first
@@ -448,11 +516,20 @@ class DataStore {
       if (!snapshot || snapshot.version !== 1) {
         return;
       }
+      let sanitizedDeploymentSnapshot = false;
       if (Array.isArray(snapshot.users)) this.users = snapshot.users;
       if (Array.isArray(snapshot.teamProjects)) this.teamProjects = snapshot.teamProjects;
       if (Array.isArray(snapshot.devEnvironments)) this.devEnvironments = snapshot.devEnvironments;
       if (Array.isArray(snapshot.images)) this.images = snapshot.images;
-      if (Array.isArray(snapshot.deployments)) this.deployments = snapshot.deployments;
+      if (Array.isArray(snapshot.deployments)) {
+        this.deployments = snapshot.deployments.map((item) => {
+          const sanitized = sanitizeDeploymentSecrets(item as Deployment);
+          if (sanitized.changed) {
+            sanitizedDeploymentSnapshot = true;
+          }
+          return sanitized.deployment;
+        });
+      }
       if (Array.isArray(snapshot.activityLogs)) this.activityLogs = snapshot.activityLogs;
       if (Array.isArray(snapshot.notifications)) this.notifications = snapshot.notifications;
       if (Array.isArray(snapshot.harborProjects)) this.harborProjects = snapshot.harborProjects;
@@ -462,6 +539,9 @@ class DataStore {
             .filter((item) => Boolean(item?.alertId))
             .map((item) => [item.alertId, item] as const)
         );
+      }
+      if (sanitizedDeploymentSnapshot) {
+        this.persistToDisk();
       }
     } catch (error) {
       console.error('Failed to load store state:', error);
@@ -696,13 +776,11 @@ class DataStore {
         type: 'warning',
       });
 
-      this.notifications.unshift({
+      this.addNotification({
         id: uuidv4(),
         title: '开发环境离线',
         message: `${transition.deviceName} 心跳超时，已自动标记离线`,
         type: 'warning',
-        timestamp: new Date().toISOString(),
-        read: false,
         targetModule: 'environment',
         targetResourceId: transition.id,
       });
@@ -780,6 +858,7 @@ class DataStore {
       updatedAt: new Date().toISOString(),
       labels: data.labels || {},
       env: data.env || {},
+      envSecrets: data.envSecrets || [],
       createdBy: data.createdBy || '',
       persistence: data.persistence,
     };
@@ -866,6 +945,7 @@ class DataStore {
     };
     this.notifications.unshift(next);
     this.schedulePersist();
+    this.notificationListener?.({ type: 'created', notification: next });
     return next;
   }
 
@@ -874,12 +954,18 @@ class DataStore {
     if (!notification) return false;
     notification.read = true;
     this.schedulePersist();
+    this.notificationListener?.({ type: 'updated', notification });
     return true;
   }
 
   clearNotifications(): void {
     this.notifications = [];
     this.schedulePersist();
+    this.notificationListener?.({ type: 'cleared' });
+  }
+
+  setNotificationListener(listener: ((event: NotificationEvent) => void) | undefined) {
+    this.notificationListener = listener;
   }
 
   getAuditDigestAlertState(alertId: string): AuditDigestAlertState | undefined {

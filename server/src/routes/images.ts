@@ -9,6 +9,7 @@ import { operationControlService, withRetry } from '../services/operationControl
 import { v4 as uuidv4 } from 'uuid';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
+import { broadcast } from '../index';
 
 const router = Router();
 const pushApprovalRequests: ImagePushApprovalRequest[] = [];
@@ -58,6 +59,13 @@ function loadPersistedPushRequests() {
 }
 
 loadPersistedPushRequests();
+
+imagePushService.setTaskListener((task) => {
+  broadcast('image', {
+    type: 'task_updated',
+    task,
+  });
+});
 
 // Get all images
 router.get('/', (req: AuthRequest, res: Response) => {
@@ -191,6 +199,10 @@ router.post(
       };
       pushApprovalRequests.unshift(requestEntry);
       persistPushRequests();
+      broadcast('image', {
+        type: 'request_updated',
+        request: requestEntry,
+      });
 
       if (lightweightDeliveryMode) {
         const targetProjects = await harborService.listProjects();
@@ -201,6 +213,10 @@ router.post(
           requestEntry.status = 'failed';
           requestEntry.error = 'Target Harbor project not found';
           persistPushRequests();
+          broadcast('image', {
+            type: 'request_updated',
+            request: requestEntry,
+          });
           if (scopedKey) {
             operationControlService.fail(scopedKey);
           }
@@ -234,6 +250,10 @@ router.post(
             name: req.user!.name,
           };
           persistPushRequests();
+          broadcast('image', {
+            type: 'request_updated',
+            request: requestEntry,
+          });
 
           store.addActivityLog({
             userId: req.user!.id,
@@ -248,6 +268,10 @@ router.post(
           requestEntry.status = 'failed';
           requestEntry.error = error instanceof Error ? error.message : 'Failed to execute push task';
           persistPushRequests();
+          broadcast('image', {
+            type: 'request_updated',
+            request: requestEntry,
+          });
           if (scopedKey) {
             operationControlService.fail(scopedKey);
           }
@@ -329,6 +353,10 @@ router.post('/push-requests/:id/approve', requireRole('admin'), async (req: Auth
     requestEntry.reviewedAt = new Date().toISOString();
     requestEntry.reviewComment = typeof req.body?.comment === 'string' ? req.body.comment : '审批通过';
     persistPushRequests();
+    broadcast('image', {
+      type: 'request_updated',
+      request: requestEntry,
+    });
 
     const task = await withRetry(
       () =>
@@ -346,6 +374,10 @@ router.post('/push-requests/:id/approve', requireRole('admin'), async (req: Auth
     requestEntry.taskId = task.id;
     requestEntry.status = 'executed';
     persistPushRequests();
+    broadcast('image', {
+      type: 'request_updated',
+      request: requestEntry,
+    });
 
     store.addActivityLog({
       userId: req.user!.id,
@@ -368,6 +400,10 @@ router.post('/push-requests/:id/approve', requireRole('admin'), async (req: Auth
     requestEntry.status = 'failed';
     requestEntry.error = error instanceof Error ? error.message : 'Failed to execute push task';
     persistPushRequests();
+    broadcast('image', {
+      type: 'request_updated',
+      request: requestEntry,
+    });
     return res.status(500).json({
       success: false,
       error: requestEntry.error,
@@ -399,6 +435,10 @@ router.post('/push-requests/:id/reject', requireRole('admin'), (req: AuthRequest
   requestEntry.reviewedAt = new Date().toISOString();
   requestEntry.reviewComment = typeof req.body?.comment === 'string' ? req.body.comment : '审批驳回';
   persistPushRequests();
+  broadcast('image', {
+    type: 'request_updated',
+    request: requestEntry,
+  });
 
   store.addActivityLog({
     userId: req.user!.id,
@@ -571,6 +611,10 @@ router.post(
         data: task,
         message: 'Image push task created',
       } as ApiResponse;
+      broadcast('image', {
+        type: 'task_updated',
+        task,
+      });
 
       if (scopedKey) {
         operationControlService.complete(scopedKey, {
@@ -604,6 +648,10 @@ router.delete('/:id', requireRole('admin'), (req: AuthRequest, res: Response) =>
     }
 
     await harborService.deleteImage(image);
+    broadcast('image', {
+      type: 'image_deleted',
+      imageId: req.params.id,
+    });
 
     store.addActivityLog({
       userId: req.user!.id,

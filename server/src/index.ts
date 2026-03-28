@@ -247,7 +247,7 @@ interface WSClient {
 }
 
 const clients = new Set<WSClient>();
-const PROTECTED_WS_CHANNELS = new Set(['deployment']);
+const PROTECTED_WS_CHANNELS = new Set(['deployment', 'image', 'notification']);
 const pendingAgentPushTasks = new Map<
   string,
   {
@@ -358,6 +358,10 @@ imagePushService.setAgentPushExecutor((request) => {
       reject(error instanceof Error ? error : new Error('开发机任务派发失败'));
     }
   });
+});
+
+store.setNotificationListener((event) => {
+  broadcast('notification', event);
 });
 
 wss.on('connection', (ws, req) => {
