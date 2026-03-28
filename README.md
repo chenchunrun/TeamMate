@@ -18,10 +18,10 @@
 
 ## 目录
 
-- 前端：`/Users/newmba/Downloads/TeamWork/src`
-- 后端：`/Users/newmba/Downloads/TeamWork/server/src`
-- 前端环境变量示例：`/Users/newmba/Downloads/TeamWork/.env.example`
-- 后端环境变量示例：`/Users/newmba/Downloads/TeamWork/server/.env.example`
+- 前端：`/Users/newmba/TeamWork/src`
+- 后端：`/Users/newmba/TeamWork/server/src`
+- 前端环境变量示例：`/Users/newmba/TeamWork/.env.example`
+- 后端环境变量示例：`/Users/newmba/TeamWork/server/.env.example`
 
 ## 本地开发
 
@@ -243,6 +243,12 @@ npm run build
 npm --prefix server test -- --runInBand
 ```
 
+当前基线：
+
+- Jest 测试已固定使用 `mock/derived` provider 组合
+- 当前仓库状态下后端 API 用例已验证 `76 passed, 76 total`
+- 该结果用于保证本地回归稳定，不等价于真实 Harbor / Kubernetes 网络已验证
+
 Provider 自检：
 
 ```bash
@@ -411,10 +417,16 @@ curl -H "Authorization: Bearer <token>" \
 ## 已知限制
 
 - 前端包体较大，生产构建会有 chunk size warning
-- Jest 结束后仍有 open handle 提示，需要单独排查服务端异步资源释放
 - Harbor 真实推送依赖宿主机 Docker CLI 与登录态，需在联调前完成 `docker login` 与内网连通性校验
 - 监控真实模式暂未接 metrics-server 或 Prometheus
 - 前端仍以自动登录演示账号为主，未做正式登录流程配置页
+
+## 当前验证结论
+
+- 前端生产构建已通过：`npm run build`
+- 后端 TypeScript 构建已通过：`npm --prefix server run build`
+- 后端 API Jest 已通过：`npm --prefix server test -- --runInBand`
+- 真实环境 readiness 仍需以 `acceptance:real-env-check`、`preflight-real`、`acceptance:real-ready*` 报告为准
 
 ## 联调 Checklist
 

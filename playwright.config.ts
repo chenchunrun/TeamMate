@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const frontendPort = Number(process.env.PLAYWRIGHT_FRONTEND_PORT || 5173);
+const backendPort = Number(process.env.PLAYWRIGHT_BACKEND_PORT || 33003);
+
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
@@ -8,7 +11,7 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: 'html',
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL: `http://127.0.0.1:${frontendPort}`,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
   },
@@ -18,10 +21,18 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
   ],
-  webServer: {
-    command: 'npm run dev',
-    url: 'http://localhost:5173',
-    reuseExistingServer: !process.env.CI,
-    timeout: 120000,
-  },
+  webServer: [
+    {
+      command: `npm --prefix server run build && PORT=${backendPort} HARBOR_PROVIDER=mock K8S_PROVIDER=mock MONITOR_PROVIDER=derived IMAGE_PUSH_PROVIDER=mock AUTH_LOGIN_RATE_LIMIT_MAX=1000 AUTH_REFRESH_RATE_LIMIT_MAX=1000 node server/dist/index.js`,
+      url: `http://127.0.0.1:${backendPort}/health`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 120000,
+    },
+    {
+      command: `VITE_PROXY_TARGET=http://127.0.0.1:${backendPort} npm run dev -- --host 127.0.0.1 --port ${frontendPort}`,
+      url: `http://127.0.0.1:${frontendPort}`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 120000,
+    },
+  ],
 });

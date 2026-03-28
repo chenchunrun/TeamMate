@@ -1,4 +1,6 @@
-# TeamMate AI 应用发布管理平台 - 测试报告
+# TeamWork AI 应用发布管理平台 - 测试报告
+
+> 最近验证时间：2026-03-28 09:27:54 +0800
 
 ## 📋 项目概述
 
@@ -97,8 +99,9 @@
 ### 测试摘要
 ```
 测试套件: 1 passed, 1 total
-测试用例: 17 passed, 17 total
+测试用例: 76 passed, 76 total
 通过率: 100%
+执行命令: npm --prefix server test -- --runInBand
 ```
 
 ### 详细测试结果
@@ -154,10 +157,17 @@
 
 ### 后端构建
 ```
-✓ TypeScript编译成功
+✓ TypeScript 编译成功
 ✓ 无类型错误
 ✓ 所有依赖正确解析
 ```
+
+### 当前结论
+
+- 前端生产构建通过
+- 后端 TypeScript 构建通过
+- 后端 API Jest 用例 76/76 通过
+- 自动化测试基线已固定为 mock/derived 测试环境，避免误读真实环境配置
 
 ---
 
@@ -241,8 +251,13 @@
 
 ### 非功能需求 (3/3)
 - [x] 界面简洁易用，操作步骤少
-- [x] 与K8s集群、Harbor镜像库无缝集成
+- [x] 与 K8s 集群、Harbor 镜像库完成 mock/real 双模式接入
 - [x] 保障工作区闭环通信
+
+## ⚠️ 说明
+
+- 上述自动化结果基于测试环境基线，不等价于真实 Harbor/Kubernetes 网络已全部联通
+- 真实环境 readiness 仍应以 `.runtime/reports/` 下的 preflight / acceptance 报告为准
 
 ---
 

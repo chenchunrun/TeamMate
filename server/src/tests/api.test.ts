@@ -79,7 +79,7 @@ describe('API Endpoints', () => {
       const token = loginResponse.body.data.token;
 
       const nextName = `张三-${Date.now()}`;
-      const nextAvatar = `https://avatar.local/${Date.now()}.png`;
+      const nextAvatar = `https://api.dicebear.com/7.x/avataaars/svg?seed=${Date.now()}`;
       const updateResponse = await request(app)
         .put('/api/users/me')
         .set('Authorization', `Bearer ${token}`)
@@ -1424,7 +1424,7 @@ describe('API Endpoints', () => {
         .post(`/api/auth/invitations/${inviteResponse.body.data.inviteToken}/accept`)
         .send({
           name: inviteResponse.body.data.name,
-          password: 'invite123',
+          password: 'Invite1234!!',
         });
       expect(acceptResponse.status).toBe(200);
       expect(acceptResponse.body.success).toBe(true);
@@ -1432,7 +1432,7 @@ describe('API Endpoints', () => {
 
       const loginWithInvitePasswordResponse = await request(app)
         .post('/api/auth/login')
-        .send({ email: inviteResponse.body.data.email, password: 'invite123' });
+        .send({ email: inviteResponse.body.data.email, password: 'Invite1234!!' });
       expect(loginWithInvitePasswordResponse.status).toBe(200);
       expect(loginWithInvitePasswordResponse.body.success).toBe(true);
     });

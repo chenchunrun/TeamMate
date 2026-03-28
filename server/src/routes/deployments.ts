@@ -1816,7 +1816,7 @@ router.post(
       ingressHost: config.ingressEnabled
         ? (typeof config.ingressHost === 'string' && config.ingressHost.trim()
             ? config.ingressHost.trim().toLowerCase()
-            : undefined)
+            : buildOfficeIngressHost(config.name, config.namespace))
         : undefined,
       persistence: config.persistence?.enabled
         ? {
