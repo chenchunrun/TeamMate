@@ -9,7 +9,6 @@ type AuthCookie = {
   name: string;
   value: string;
   url: string;
-  path: string;
   httpOnly: boolean;
   sameSite: 'Strict';
 };
@@ -29,17 +28,10 @@ function parseCookie(setCookie: string) {
   };
 }
 
-async function isAuthenticated(page: Page) {
-  const response = await page.request.get(`${BACKEND_BASE_URL}/api/auth/me`);
-  return response.ok();
-}
-
 async function loginViaApi(page: Page) {
   if (cachedAuthCookies) {
     await page.context().addCookies(cachedAuthCookies);
-    if (await isAuthenticated(page)) {
-      return;
-    }
+    return;
   }
 
   let lastStatus = 0;
@@ -64,7 +56,6 @@ async function loginViaApi(page: Page) {
         .map((cookie) => ({
           ...cookie,
           url: BASE_URL,
-          path: '/',
           httpOnly: true,
           sameSite: 'Strict' as const,
         }));
@@ -84,8 +75,16 @@ async function loginViaApi(page: Page) {
 
 test.describe('TeamMate AI Platform E2E Tests', () => {
   test.beforeEach(async ({ page }) => {
-    await loginViaApi(page);
-    await page.goto(BASE_URL);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await loginViaApi(page);
+      await page.goto(BASE_URL);
+      if (await page.getByRole('button', { name: /张三/ }).first().isVisible()) {
+        return;
+      }
+      cachedAuthCookies = null;
+      await page.context().clearCookies();
+    }
+    throw new Error('Unable to establish authenticated session for E2E test');
   });
 
   test('should load the dashboard', async ({ page }) => {
