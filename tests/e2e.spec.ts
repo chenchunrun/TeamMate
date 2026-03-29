@@ -1,38 +1,20 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { test, expect, Page } from '@playwright/test';
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:5173';
 const BACKEND_BASE_URL = process.env.PLAYWRIGHT_BACKEND_URL || 'http://127.0.0.1:33003';
 const DEMO_EMAIL = 'zhangsan@company.com';
 const DEMO_PASSWORD = 'demo123';
-const AUTH_COOKIE_CACHE_PATH = '/tmp/teamwork-playwright-auth-cookies.json';
 
 type AuthCookie = {
   name: string;
   value: string;
-  domain: string;
+  url: string;
   path: string;
   httpOnly: boolean;
   sameSite: 'Strict';
 };
 
 let cachedAuthCookies: AuthCookie[] | null = null;
-
-function readPersistedAuthCookies(): AuthCookie[] | null {
-  if (!existsSync(AUTH_COOKIE_CACHE_PATH)) {
-    return null;
-  }
-
-  try {
-    return JSON.parse(readFileSync(AUTH_COOKIE_CACHE_PATH, 'utf8')) as AuthCookie[];
-  } catch {
-    return null;
-  }
-}
-
-function persistAuthCookies(cookies: AuthCookie[]) {
-  writeFileSync(AUTH_COOKIE_CACHE_PATH, JSON.stringify(cookies), 'utf8');
-}
 
 function parseCookie(setCookie: string) {
   const [pair] = setCookie.split(';');
@@ -47,17 +29,17 @@ function parseCookie(setCookie: string) {
   };
 }
 
+async function isAuthenticated(page: Page) {
+  const response = await page.request.get(`${BACKEND_BASE_URL}/api/auth/me`);
+  return response.ok();
+}
+
 async function loginViaApi(page: Page) {
   if (cachedAuthCookies) {
     await page.context().addCookies(cachedAuthCookies);
-    return;
-  }
-
-  const persistedCookies = readPersistedAuthCookies();
-  if (persistedCookies) {
-    cachedAuthCookies = persistedCookies;
-    await page.context().addCookies(persistedCookies);
-    return;
+    if (await isAuthenticated(page)) {
+      return;
+    }
   }
 
   let lastStatus = 0;
@@ -81,14 +63,13 @@ async function loginViaApi(page: Page) {
         .filter((cookie): cookie is NonNullable<ReturnType<typeof parseCookie>> => Boolean(cookie))
         .map((cookie) => ({
           ...cookie,
-          domain: '127.0.0.1',
+          url: BASE_URL,
           path: '/',
           httpOnly: true,
           sameSite: 'Strict' as const,
         }));
 
       cachedAuthCookies = cookies;
-      persistAuthCookies(cookies);
       await page.context().addCookies(cookies);
       return;
     }
