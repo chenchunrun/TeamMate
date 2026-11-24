@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-03-18T03:31:19.464Z",
-  "envPath": "/Users/newmba/Downloads/TeamWork/server/.env",
-  "result": "failed",
+  "generatedAt": "2026-11-24T05:41:12.756Z",
+  "envPath": "/Users/newmba/TeamWork/server/.env",
+  "result": "passed",
   "note": "",
   "total": 14,
-  "failed": 2,
+  "failed": 0,
   "checks": [
     {
       "name": "模式检查(HARBOR_PROVIDER)",
@@ -19,7 +19,7 @@
     {
       "name": "模式检查(IMAGE_PUSH_PROVIDER)",
       "passed": true,
-      "detail": "current=docker-cli, expected=docker-cli|real"
+      "detail": "current=docker-cli, expected=docker-cli|workstation-agent|real"
     },
     {
       "name": "配置项(HARBOR_API_BASE_URL)",
@@ -64,17 +64,17 @@
     {
       "name": "文件检查(KUBECONFIG)",
       "passed": true,
-      "detail": "path=/Users/newmba/.kube/config"
+      "detail": "path=/Users/newmba/TeamWork/.runtime/kubeconfig-real.yaml"
     },
     {
       "name": "网络检查(Harbor DNS)",
-      "passed": false,
-      "detail": "harbor.company.local - getaddrinfo ENOTFOUND harbor.company.local"
+      "passed": true,
+      "detail": "127.0.0.1 -> 127.0.0.1"
     },
     {
       "name": "网络检查(Harbor TCP)",
-      "passed": false,
-      "detail": "timeout harbor.company.local:443"
+      "passed": true,
+      "detail": "connected 127.0.0.1:5000"
     }
   ]
 }

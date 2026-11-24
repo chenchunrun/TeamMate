@@ -142,7 +142,7 @@ async function main() {
     }
   }
 
-  const curlRes = run(`curl -k -I --connect-timeout 3 https://${host}/api/v2.0/ping 2>&1 | head -n 20`);
+  const curlRes = run(`curl -k -I --connect-timeout 3 ${harborUrl.protocol}//${harborUrl.host}/api/v2.0/ping 2>&1 | head -n 20`);
   const hostHttpsOk =
     curlRes.ok &&
     !/timed out|could not resolve|couldn't connect|failed|error/i.test(curlRes.output || '') &&

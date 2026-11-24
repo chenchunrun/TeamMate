@@ -1,26 +1,26 @@
 # TeamWork Workflow Smoke Report
 
-- Generated At: 2026-03-18T21:40:22.746Z
+- Generated At: 2026-11-24T06:09:25.472Z
 - API Base: http://127.0.0.1:3001/api
 - Result: passed
-- Strict Ingress: false
+- Strict Ingress: true
 - Total: 15
 - Failed: 0
-- Warning: 3
+- Warning: 0
 
 ## Steps
 - PASSED: 登录(admin) => zhangsan@company.com
 - PASSED: 登录(developer) => lisi@company.com
-- PASSED: 读取平台运行态 => k8s=mock, ingressDomain=ai-platform.office.local
+- PASSED: 读取平台运行态 => k8s=real, ingressDomain=ai-platform.office.local
 - PASSED: 校验网络闭环策略 => workspaceClosure=true, outbound=disabled, externalDataExchange=blocked
 - PASSED: 读取团队项目 => AI平台组 (1)
-- PASSED: 管理员邀请成员 => invite-e2e-022469@company.com (mock)
-- PASSED: 受邀成员激活账号 => invite-e2e-022469@company.com
-- PASSED: 开发者提交镜像推送审批 => e2f66233-eaa5-4cd3-94c0-dc3b90374cd4
-- WARNING: 管理员审批镜像推送 => 轻审批模式自动处理: executed
+- PASSED: 管理员邀请成员 => invite-e2e-564891@company.com (mock)
+- PASSED: 受邀成员激活账号 => invite-e2e-564891@company.com
+- PASSED: 开发者提交镜像推送审批 => 7682a9ba-c786-46dd-a9d0-7c43f120ca22
+- PASSED: 管理员审批镜像推送 => executed / task=c4f0739c-1a7f-4911-926f-aaec36f3a38f
 - PASSED: 阻止公网域名 Ingress => public.example.com 已被拒绝
-- PASSED: 读取部署列表 => ai-model-prod (1)
-- PASSED: 开发者提交发布审批 => 921a28c6-fb02-4a28-a073-0f8c639eb764
-- WARNING: 管理员审批发布并执行 => 轻审批模式自动处理: approved
-- PASSED: 下发平台办公网 Ingress => mock
-- WARNING: 校验平台办公网 Ingress => mode=mock, verification=skipped
+- PASSED: 读取部署列表 => coredns (89b56d66-5bee-425b-95a9-8fe800ab6eec)
+- PASSED: 开发者提交发布审批 => 491b74e1-2664-4982-bf5a-ac61c0e09d3c
+- PASSED: 管理员审批发布并执行 => approved
+- PASSED: 下发平台办公网 Ingress => real
+- PASSED: 校验平台办公网 Ingress => mode=real, verification=ready

@@ -2,6 +2,206 @@
   "version": 1,
   "requests": [
     {
+      "id": "7682a9ba-c786-46dd-a9d0-7c43f120ca22",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-564891",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T06:09:25.153Z",
+      "status": "executed",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-11-24T06:09:25.165Z",
+      "reviewComment": "workflow smoke approve",
+      "taskId": "c4f0739c-1a7f-4911-926f-aaec36f3a38f"
+    },
+    {
+      "id": "8065b884-27b5-41ae-9d81-043c0c8fbbac",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-494170",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T06:08:14.408Z",
+      "status": "executed",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-11-24T06:08:14.416Z",
+      "reviewComment": "workflow smoke approve",
+      "taskId": "e85f9f2b-6c0c-432f-b540-e81469084e74"
+    },
+    {
+      "id": "3b4294de-742b-4f53-a3b8-0952dbb8c404",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-405717",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T06:06:45.956Z",
+      "status": "executed",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-11-24T06:06:45.964Z",
+      "reviewComment": "workflow smoke approve",
+      "taskId": "6f10ec8f-780b-40bd-b8cd-c2527ca10399"
+    },
+    {
+      "id": "a0bdae8b-24da-4e12-8511-75cd053c2359",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-349790",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T06:05:50.025Z",
+      "status": "executed",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-11-24T06:05:50.037Z",
+      "reviewComment": "workflow smoke approve",
+      "taskId": "dffe21a4-58aa-47cd-815e-519e5f2c245b"
+    },
+    {
+      "id": "c769738d-073c-4f52-b9cf-1a477af855d7",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-928364",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T05:58:48.599Z",
+      "status": "executed",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-11-24T05:58:48.609Z",
+      "reviewComment": "workflow smoke approve",
+      "taskId": "3d93d25f-89b9-4925-9d19-8cb6804f66fa"
+    },
+    {
+      "id": "4029a59f-41ff-4b83-99a5-b58ecf7dc6e8",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-891829",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T05:58:12.085Z",
+      "status": "executed",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-11-24T05:58:12.094Z",
+      "reviewComment": "workflow smoke approve",
+      "taskId": "4735e3c5-1e7e-4be7-8b66-dcf3d3f8262c"
+    },
+    {
+      "id": "fc0953bf-2a88-48c8-bb26-3e42464bd02c",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-721687",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T05:55:21.960Z",
+      "status": "executed",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-11-24T05:55:21.973Z",
+      "reviewComment": "workflow smoke approve",
+      "taskId": "cbc43344-e0e1-44fd-b9ce-174a8c67d485"
+    },
+    {
+      "id": "d63cc8fa-964d-448d-9ec3-10b4c3db1c5b",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "workflow-e2e-295086",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T05:48:15.344Z",
+      "status": "executed",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-11-24T05:48:15.354Z",
+      "reviewComment": "workflow smoke approve",
+      "taskId": "3fe1ccba-3116-4fb9-ac8b-aeea172ce950"
+    },
+    {
+      "id": "962e86dc-a6eb-4a12-a7f7-25a0df857848",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "approval-test-1795442308441",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-23T13:58:28.443Z",
+      "status": "executed",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三-1795442307856"
+      },
+      "reviewedAt": "2026-11-23T13:58:28.446Z",
+      "reviewComment": "ok",
+      "taskId": "a5c47698-9885-4883-8582-a04c3a6c59c2"
+    },
+    {
+      "id": "07599e67-8b6e-453b-95ba-ec1c554dacd9",
+      "sourceImage": "local/ai-model-server:latest",
+      "targetProject": "1",
+      "targetName": "approval-test-1795441716409",
+      "targetTag": "v1.0.0",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-23T13:48:36.411Z",
+      "status": "executed",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三-1795441715650"
+      },
+      "reviewedAt": "2026-11-23T13:48:36.414Z",
+      "reviewComment": "ok",
+      "taskId": "a979cf96-5135-416c-9c07-ab9d7bdae94f"
+    },
+    {
       "id": "e2f66233-eaa5-4cd3-94c0-dc3b90374cd4",
       "sourceImage": "local/ai-model-server:latest",
       "targetProject": "1",

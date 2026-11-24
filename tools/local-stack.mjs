@@ -104,13 +104,13 @@ function getProcessCommand(pid) {
 
 function isManagedBackendProcess(pid) {
   const command = getProcessCommand(pid);
-  return command.includes('/Users/newmba/Downloads/TeamWork/server')
+  return command.includes(resolve(root, 'server'))
     || command.includes('node dist/index.js');
 }
 
 function isManagedFrontendProcess(pid) {
   const command = getProcessCommand(pid);
-  return command.includes('/Users/newmba/Downloads/TeamWork/node_modules/.bin/vite')
+  return command.includes(resolve(root, 'node_modules/.bin/vite'))
     || command.includes('vite --host 127.0.0.1 --port 5174');
 }
 

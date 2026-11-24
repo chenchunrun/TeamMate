@@ -2,6 +2,174 @@
   "version": 1,
   "releaseRequests": [
     {
+      "id": "491b74e1-2664-4982-bf5a-ac61c0e09d3c",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "currentImage": "host.docker.internal:5000/library/coredns-alt:v1.13.1",
+      "targetImage": "host.docker.internal:5000/library/coredns:v1.13.1",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T06:09:25.260Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "1",
+        "name": "张三"
+      },
+      "reviewedAt": "2026-11-24T06:09:25.413Z",
+      "reviewComment": "workflow smoke approve"
+    },
+    {
+      "id": "b09903d3-2c50-4e9c-a69e-7e19177a6006",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "currentImage": "host.docker.internal:5000/library/coredns:v1.13.1",
+      "targetImage": "host.docker.internal:5000/library/coredns-alt:v1.13.1",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T06:08:14.571Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-11-24T06:08:17.751Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "42b6f719-1d0e-41f7-88ed-41c49a6352b5",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "currentImage": "host.docker.internal:5000/library/coredns:v1.13.1",
+      "targetImage": "host.docker.internal:5000/library/nginx:1.27",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T06:06:46.028Z",
+      "status": "rejected",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-11-24T06:07:31.428Z",
+      "reviewComment": "轻审批模式自动发布失败并回滚: 发布超时，当前 image=host.docker.internal:5000/library/nginx:1.27，就绪副本 1/2"
+    },
+    {
+      "id": "97847793-6944-4838-ae78-4ab10db9ff96",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "currentImage": "registry.k8s.io/coredns/coredns:v1.13.1",
+      "targetImage": "host.docker.internal:5000/library/coredns:v1.13.1",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T06:05:50.105Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-11-24T06:05:50.250Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "becf4624-9282-42d9-b431-df5462d063c9",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "currentImage": "host.docker.internal:5000/library/nginx:1.27",
+      "targetImage": "host.docker.internal:5000/library/hello-world:e2e",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T05:58:48.688Z",
+      "status": "rejected",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-11-24T05:59:34.071Z",
+      "reviewComment": "轻审批模式自动发布失败并回滚: 发布超时，当前 image=host.docker.internal:5000/library/hello-world:e2e，就绪副本 1/2"
+    },
+    {
+      "id": "06f245f9-7838-4ad9-9da5-c2ca0b086e2a",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "currentImage": "registry.k8s.io/coredns/coredns:v1.13.1",
+      "targetImage": "host.docker.internal:5000/library/nginx:1.27",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T05:58:12.237Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-11-24T05:58:12.412Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "0a052a28-be66-44a7-940d-1a0784cdca32",
+      "deploymentId": "e81354b2-bf29-4d7a-b2c4-d4c975f79d12",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "currentImage": "registry.k8s.io/coredns/coredns:v1.13.1",
+      "targetImage": "host.docker.internal:5000/library/nginx:1.27",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T05:55:22.074Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-11-24T05:55:22.191Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
+      "id": "6ff53f37-3c16-418f-9e23-7a7a6ce30039",
+      "deploymentId": "e81354b2-bf29-4d7a-b2c4-d4c975f79d12",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "currentImage": "registry.k8s.io/coredns/coredns:v1.13.1",
+      "targetImage": "host.docker.internal:5000/library/hello-world:e2e",
+      "reason": "workflow smoke release request",
+      "requestedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "requestedAt": "2026-11-24T05:48:15.461Z",
+      "status": "approved",
+      "reviewedBy": {
+        "id": "2",
+        "name": "李四"
+      },
+      "reviewedAt": "2026-11-24T05:48:15.604Z",
+      "reviewComment": "轻审批模式自动发布"
+    },
+    {
       "id": "921a28c6-fb02-4a28-a073-0f8c639eb764",
       "deploymentId": "1",
       "deploymentName": "ai-model-prod",
@@ -927,6 +1095,250 @@
     }
   ],
   "changeRecords": [
+    {
+      "id": "a46da2b4-71cd-4503-a8bb-6a18a49dc297",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "type": "deploy",
+      "fromImage": "host.docker.internal:5000/library/coredns-alt:v1.13.1",
+      "toImage": "host.docker.internal:5000/library/coredns:v1.13.1",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "1",
+        "name": "张三"
+      },
+      "createdAt": "2026-11-24T06:09:25.413Z",
+      "relatedRequestId": "491b74e1-2664-4982-bf5a-ac61c0e09d3c"
+    },
+    {
+      "id": "9f487719-adfa-4d83-9529-85b2db0f7fbe",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "type": "deploy",
+      "fromImage": "host.docker.internal:5000/library/coredns:v1.13.1",
+      "toImage": "host.docker.internal:5000/library/coredns-alt:v1.13.1",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-11-24T06:08:17.751Z",
+      "relatedRequestId": "b09903d3-2c50-4e9c-a69e-7e19177a6006"
+    },
+    {
+      "id": "493313b0-a6f5-452b-8780-387c4417c640",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "type": "rollback",
+      "fromImage": "host.docker.internal:5000/library/nginx:1.27",
+      "toImage": "host.docker.internal:5000/library/coredns:v1.13.1",
+      "reason": "轻审批模式自动发布失败回滚: 发布超时，当前 image=host.docker.internal:5000/library/nginx:1.27，就绪副本 1/2",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-11-24T06:07:31.428Z",
+      "relatedRequestId": "42b6f719-1d0e-41f7-88ed-41c49a6352b5"
+    },
+    {
+      "id": "7fe8b0e2-fa41-4d36-ad87-c01e946e3be5",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "type": "deploy",
+      "fromImage": "registry.k8s.io/coredns/coredns:v1.13.1",
+      "toImage": "host.docker.internal:5000/library/coredns:v1.13.1",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-11-24T06:05:50.250Z",
+      "relatedRequestId": "97847793-6944-4838-ae78-4ab10db9ff96"
+    },
+    {
+      "id": "95054ce2-a5dc-4395-9c32-b9b14d76661e",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "type": "rollback",
+      "fromImage": "host.docker.internal:5000/library/nginx:1.27",
+      "toImage": "registry.k8s.io/coredns/coredns:v1.13.1",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-11-24T06:03:12.548Z",
+      "relatedRequestId": "06f245f9-7838-4ad9-9da5-c2ca0b086e2a"
+    },
+    {
+      "id": "23a08be6-81cd-4712-b002-5413441379ad",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "type": "rollback",
+      "fromImage": "host.docker.internal:5000/library/hello-world:e2e",
+      "toImage": "host.docker.internal:5000/library/nginx:1.27",
+      "reason": "轻审批模式自动发布失败回滚: 发布超时，当前 image=host.docker.internal:5000/library/hello-world:e2e，就绪副本 1/2",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-11-24T05:59:34.071Z",
+      "relatedRequestId": "becf4624-9282-42d9-b431-df5462d063c9"
+    },
+    {
+      "id": "4532800c-771a-4585-ba45-96ba790e7a1a",
+      "deploymentId": "9fc27db7-0574-4241-954b-51c95d016199",
+      "deploymentName": "teamwork-platform",
+      "namespace": "teamwork-system",
+      "type": "deploy",
+      "toImage": "host.docker.internal:5000/library/nginx:1.27",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Tue Nov 24 2026 13:58:12 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "1faf5f22-f2b5-42f4-b463-0ca7c33992c9",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "type": "deploy",
+      "fromImage": "registry.k8s.io/coredns/coredns:v1.13.1",
+      "toImage": "host.docker.internal:5000/library/nginx:1.27",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-11-24T05:58:12.412Z",
+      "relatedRequestId": "06f245f9-7838-4ad9-9da5-c2ca0b086e2a"
+    },
+    {
+      "id": "8b583705-8dea-4a69-9780-60052a1d0038",
+      "deploymentId": "ea1153ec-778c-401d-bc4e-95011782007d",
+      "deploymentName": "local-path-provisioner",
+      "namespace": "local-path-storage",
+      "type": "deploy",
+      "toImage": "docker.io/kindest/local-path-provisioner:v20251212-v0.29.0-alpha-105-g20ccfc88",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Tue Nov 24 2026 13:56:33 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "e165699b-56d0-471d-a668-bd291758fd5a",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "type": "deploy",
+      "toImage": "registry.k8s.io/coredns/coredns:v1.13.1",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Tue Nov 24 2026 13:56:31 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "ce5997e3-dfb0-42b7-8b53-ae3d0af0d424",
+      "deploymentId": "e81354b2-bf29-4d7a-b2c4-d4c975f79d12",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "type": "deploy",
+      "fromImage": "registry.k8s.io/coredns/coredns:v1.13.1",
+      "toImage": "host.docker.internal:5000/library/nginx:1.27",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-11-24T05:55:22.191Z",
+      "relatedRequestId": "0a052a28-be66-44a7-940d-1a0784cdca32"
+    },
+    {
+      "id": "4e8e7a3f-7db4-4650-a2fc-1db68bf0ee3a",
+      "deploymentId": "eac6aeb0-30ad-44ad-a860-78461c095f09",
+      "deploymentName": "teamwork-platform",
+      "namespace": "teamwork-system",
+      "type": "deploy",
+      "toImage": "nginx:1.27",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Tue Nov 24 2026 13:48:15 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "f254f07e-9efd-40ef-aba9-f0c93f3ae5b4",
+      "deploymentId": "e81354b2-bf29-4d7a-b2c4-d4c975f79d12",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "type": "rollback",
+      "fromImage": "host.docker.internal:5000/library/hello-world:e2e",
+      "toImage": "registry.k8s.io/coredns/coredns:v1.13.1",
+      "reason": "发布后观测窗口判稳失败自动回滚",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-11-24T05:53:15.735Z",
+      "relatedRequestId": "6ff53f37-3c16-418f-9e23-7a7a6ce30039"
+    },
+    {
+      "id": "baec1ad2-4080-4b66-a1da-a6ac3cdb3648",
+      "deploymentId": "e81354b2-bf29-4d7a-b2c4-d4c975f79d12",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "type": "deploy",
+      "fromImage": "registry.k8s.io/coredns/coredns:v1.13.1",
+      "toImage": "host.docker.internal:5000/library/hello-world:e2e",
+      "reason": "workflow smoke release request",
+      "operator": {
+        "id": "2",
+        "name": "李四"
+      },
+      "createdAt": "2026-11-24T05:48:15.604Z",
+      "relatedRequestId": "6ff53f37-3c16-418f-9e23-7a7a6ce30039"
+    },
+    {
+      "id": "6df0df52-a050-41b0-a8c5-1a82295b03bd",
+      "deploymentId": "d13a642c-4b64-454e-a079-c47d2fd0a532",
+      "deploymentName": "local-path-provisioner",
+      "namespace": "local-path-storage",
+      "type": "deploy",
+      "toImage": "docker.io/kindest/local-path-provisioner:v20251212-v0.29.0-alpha-105-g20ccfc88",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Tue Nov 24 2026 13:46:23 GMT+0800 (China Standard Time)"
+    },
+    {
+      "id": "844fd832-af5f-4a71-b68b-6e927b519ef9",
+      "deploymentId": "e81354b2-bf29-4d7a-b2c4-d4c975f79d12",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "type": "deploy",
+      "toImage": "registry.k8s.io/coredns/coredns:v1.13.1",
+      "reason": "Initial baseline",
+      "operator": {
+        "id": "system",
+        "name": "用户-system"
+      },
+      "createdAt": "Tue Nov 24 2026 13:46:22 GMT+0800 (China Standard Time)"
+    },
     {
       "id": "d275e88e-fdcb-4390-9a40-ace54e03a548",
       "deploymentId": "1",
@@ -2781,6 +3193,67 @@
           "detail": "观测窗口进行中，等待自动判稳"
         }
       ]
+    },
+    "e81354b2-bf29-4d7a-b2c4-d4c975f79d12": {
+      "id": "15520e49-c086-4c5c-9d7b-7b7accf0c6ce",
+      "deploymentId": "e81354b2-bf29-4d7a-b2c4-d4c975f79d12",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "releaseRequestId": "0a052a28-be66-44a7-940d-1a0784cdca32",
+      "currentImage": "registry.k8s.io/coredns/coredns:v1.13.1",
+      "targetImage": "host.docker.internal:5000/library/nginx:1.27",
+      "status": "in_progress",
+      "summary": "发布后观测中，窗口 5 分钟",
+      "startedAt": "2026-11-24T05:55:22.191Z",
+      "windowMinutes": 5,
+      "checks": [
+        {
+          "id": "observation-window",
+          "name": "发布后观测窗口",
+          "status": "warning",
+          "detail": "观测窗口进行中，等待自动判稳"
+        }
+      ]
+    },
+    "89b56d66-5bee-425b-95a9-8fe800ab6eec": {
+      "id": "48327da2-d631-446c-9cdd-7a264ba53d74",
+      "deploymentId": "89b56d66-5bee-425b-95a9-8fe800ab6eec",
+      "deploymentName": "coredns",
+      "namespace": "kube-system",
+      "releaseRequestId": "491b74e1-2664-4982-bf5a-ac61c0e09d3c",
+      "currentImage": "host.docker.internal:5000/library/coredns-alt:v1.13.1",
+      "targetImage": "host.docker.internal:5000/library/coredns:v1.13.1",
+      "status": "stable",
+      "summary": "发布完成，判稳通过",
+      "startedAt": "2026-11-24T06:09:25.413Z",
+      "windowMinutes": 5,
+      "checks": [
+        {
+          "id": "image-pinned",
+          "name": "目标镜像保持检查",
+          "status": "passed",
+          "detail": "当前镜像保持为 host.docker.internal:5000/library/coredns:v1.13.1"
+        },
+        {
+          "id": "replicas-ready",
+          "name": "副本就绪检查",
+          "status": "passed",
+          "detail": "可用副本 2/2，状态 running"
+        },
+        {
+          "id": "warning-events",
+          "name": "告警事件检查",
+          "status": "passed",
+          "detail": "窗口内未检测到 Warning 事件"
+        },
+        {
+          "id": "resource-pressure",
+          "name": "资源压力检查",
+          "status": "passed",
+          "detail": "CPU 14.8% / 内存 23.8%"
+        }
+      ],
+      "completedAt": "2026-11-24T06:14:25.474Z"
     }
   }
 }

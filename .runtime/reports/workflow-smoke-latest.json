@@ -1,12 +1,12 @@
 {
-  "generatedAt": "2026-03-18T21:40:22.746Z",
+  "generatedAt": "2026-11-24T06:09:25.472Z",
   "apiBase": "http://127.0.0.1:3001/api",
-  "strictIngress": false,
+  "strictIngress": true,
   "result": "passed",
   "error": null,
   "total": 15,
   "failed": 0,
-  "warning": 3,
+  "warning": 0,
   "steps": [
     {
       "name": "登录(admin)",
@@ -21,7 +21,7 @@
     {
       "name": "读取平台运行态",
       "status": "passed",
-      "detail": "k8s=mock, ingressDomain=ai-platform.office.local"
+      "detail": "k8s=real, ingressDomain=ai-platform.office.local"
     },
     {
       "name": "校验网络闭环策略",
@@ -36,22 +36,22 @@
     {
       "name": "管理员邀请成员",
       "status": "passed",
-      "detail": "invite-e2e-022469@company.com (mock)"
+      "detail": "invite-e2e-564891@company.com (mock)"
     },
     {
       "name": "受邀成员激活账号",
       "status": "passed",
-      "detail": "invite-e2e-022469@company.com"
+      "detail": "invite-e2e-564891@company.com"
     },
     {
       "name": "开发者提交镜像推送审批",
       "status": "passed",
-      "detail": "e2f66233-eaa5-4cd3-94c0-dc3b90374cd4"
+      "detail": "7682a9ba-c786-46dd-a9d0-7c43f120ca22"
     },
     {
       "name": "管理员审批镜像推送",
-      "status": "warning",
-      "detail": "轻审批模式自动处理: executed"
+      "status": "passed",
+      "detail": "executed / task=c4f0739c-1a7f-4911-926f-aaec36f3a38f"
     },
     {
       "name": "阻止公网域名 Ingress",
@@ -61,27 +61,27 @@
     {
       "name": "读取部署列表",
       "status": "passed",
-      "detail": "ai-model-prod (1)"
+      "detail": "coredns (89b56d66-5bee-425b-95a9-8fe800ab6eec)"
     },
     {
       "name": "开发者提交发布审批",
       "status": "passed",
-      "detail": "921a28c6-fb02-4a28-a073-0f8c639eb764"
+      "detail": "491b74e1-2664-4982-bf5a-ac61c0e09d3c"
     },
     {
       "name": "管理员审批发布并执行",
-      "status": "warning",
-      "detail": "轻审批模式自动处理: approved"
+      "status": "passed",
+      "detail": "approved"
     },
     {
       "name": "下发平台办公网 Ingress",
       "status": "passed",
-      "detail": "mock"
+      "detail": "real"
     },
     {
       "name": "校验平台办公网 Ingress",
-      "status": "warning",
-      "detail": "mode=mock, verification=skipped"
+      "status": "passed",
+      "detail": "mode=real, verification=ready"
     }
   ]
 }

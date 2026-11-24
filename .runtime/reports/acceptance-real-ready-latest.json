@@ -1,12 +1,12 @@
 {
-  "generatedAt": "2026-03-18T04:03:37.135Z",
+  "generatedAt": "2026-11-24T06:09:25.593Z",
   "baseUrl": "http://127.0.0.1:3001",
-  "allowHarborFailure": true,
-  "strictFailOnWarning": false,
+  "allowHarborFailure": false,
+  "strictFailOnWarning": true,
   "result": "passed",
   "error": null,
   "failed": 0,
-  "warning": 1,
+  "warning": 0,
   "total": 6,
   "checks": [
     {
@@ -31,8 +31,8 @@
     },
     {
       "name": "执行 preflight-real",
-      "status": "warning",
-      "detail": "仅 Harbor 失败，按 ACCEPTANCE_ALLOW_HARBOR_FAILURE=true 放行 (Provider 自检-Harbor)"
+      "status": "passed",
+      "detail": "platform preflight passed"
     },
     {
       "name": "执行 acceptance:local:strict",

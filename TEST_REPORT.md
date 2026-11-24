@@ -265,7 +265,7 @@
 
 ### 前端部署
 ```bash
-cd /Users/newmba/Downloads/TeamWork
+cd /Users/newmba/TeamWork
 npm install
 npm run build
 # 输出目录: dist/
@@ -273,7 +273,7 @@ npm run build
 
 ### 后端部署
 ```bash
-cd /Users/newmba/Downloads/TeamWork/server
+cd /Users/newmba/TeamWork/server
 npm install
 npm run build
 npm start
