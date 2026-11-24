@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-11-24T06:09:25.472Z",
+  "generatedAt": "2026-11-24T11:47:22.145Z",
   "apiBase": "http://127.0.0.1:3001/api",
-  "strictIngress": true,
+  "strictIngress": false,
   "result": "passed",
   "error": null,
   "total": 15,
@@ -36,22 +36,22 @@
     {
       "name": "管理员邀请成员",
       "status": "passed",
-      "detail": "invite-e2e-564891@company.com (mock)"
+      "detail": "invite-e2e-841391@company.com (mock)"
     },
     {
       "name": "受邀成员激活账号",
       "status": "passed",
-      "detail": "invite-e2e-564891@company.com"
+      "detail": "invite-e2e-841391@company.com"
     },
     {
       "name": "开发者提交镜像推送审批",
       "status": "passed",
-      "detail": "7682a9ba-c786-46dd-a9d0-7c43f120ca22"
+      "detail": "ddccac0e-3b75-4675-bb52-911e057084e2"
     },
     {
       "name": "管理员审批镜像推送",
       "status": "passed",
-      "detail": "executed / task=c4f0739c-1a7f-4911-926f-aaec36f3a38f"
+      "detail": "executed / task=f3b65d1d-d9a8-4712-bc65-45528727a3a0"
     },
     {
       "name": "阻止公网域名 Ingress",
@@ -66,7 +66,7 @@
     {
       "name": "开发者提交发布审批",
       "status": "passed",
-      "detail": "491b74e1-2664-4982-bf5a-ac61c0e09d3c"
+      "detail": "7d1dc795-77b8-47c5-8492-f74e0bb375fe"
     },
     {
       "name": "管理员审批发布并执行",

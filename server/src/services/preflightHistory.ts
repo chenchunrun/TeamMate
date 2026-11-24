@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
+import { join } from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import type { RealPreflightReport, RunRealPreflightOptions } from './preflight';
+import { loadDocument, saveDocument } from './persistence/documentStore';
 
 export type PreflightHistoryRecord = {
   id: string;
@@ -467,12 +467,15 @@ class PreflightHistoryService {
   }
 
   private loadFromDisk(): { records: PreflightHistoryRecord[]; tickets: PreflightRemediationTicket[] } {
-    if (!persistenceEnabled || !existsSync(persistenceFile)) {
+    if (!persistenceEnabled) {
       return { records: [], tickets: [] };
     }
 
+    const payload = loadDocument('platform-preflight-history', persistenceFile);
+    if (payload === null) {
+      return { records: [], tickets: [] };
+    }
     try {
-      const payload = readFileSync(persistenceFile, 'utf-8');
       const parsed = JSON.parse(payload) as PreflightHistorySnapshot;
       if (!parsed || !Array.isArray(parsed.records)) {
         return { records: [], tickets: [] };
@@ -499,18 +502,12 @@ class PreflightHistoryService {
     }
 
     try {
-      const directory = dirname(persistenceFile);
-      if (!existsSync(directory)) {
-        mkdirSync(directory, { recursive: true });
-      }
       const snapshot: PreflightHistorySnapshot = {
         version: 2,
         records: this.records,
         tickets: this.tickets,
       };
-      const tempFile = `${persistenceFile}.tmp`;
-      writeFileSync(tempFile, JSON.stringify(snapshot, null, 2), 'utf-8');
-      renameSync(tempFile, persistenceFile);
+      saveDocument('platform-preflight-history', JSON.stringify(snapshot, null, 2), persistenceFile);
     } catch (error) {
       console.error('Failed to persist preflight history:', error);
     }

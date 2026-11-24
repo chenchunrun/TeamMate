@@ -1,9 +1,9 @@
 import { Router, Response } from 'express';
 import { body, validationResult } from 'express-validator';
 import { v4 as uuidv4 } from 'uuid';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
+import { join } from 'path';
 import { createHash } from 'crypto';
+import { loadDocument, saveDocument } from '../services/persistence/documentStore';
 import { AuthRequest, requireRole } from '../middleware/auth';
 import { store } from '../services/store';
 import { broadcast } from '../index';
@@ -92,11 +92,7 @@ function persistGovernanceState() {
     releaseObservations: Object.fromEntries(releaseObservations.entries()),
   };
   try {
-    const directory = dirname(persistenceFile);
-    mkdirSync(directory, { recursive: true });
-    const tempFile = `${persistenceFile}.tmp`;
-    writeFileSync(tempFile, JSON.stringify(snapshot, null, 2), 'utf-8');
-    renameSync(tempFile, persistenceFile);
+    saveDocument('deployment-governance-state', JSON.stringify(snapshot, null, 2), persistenceFile);
   } catch (error) {
     console.error('Failed to persist deployment governance state:', error);
   }
@@ -116,11 +112,14 @@ function schedulePersistGovernanceState() {
 }
 
 function loadPersistedGovernanceState() {
-  if (!persistenceEnabled || !existsSync(persistenceFile)) {
+  if (!persistenceEnabled) {
+    return;
+  }
+  const content = loadDocument('deployment-governance-state', persistenceFile);
+  if (content === null) {
     return;
   }
   try {
-    const content = readFileSync(persistenceFile, 'utf-8');
     const snapshot = JSON.parse(content) as Partial<DeploymentGovernanceSnapshot>;
     if (!Array.isArray(snapshot.releaseRequests)
       || !Array.isArray(snapshot.changeRecords)

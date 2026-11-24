@@ -7,3 +7,4 @@ process.env.LIGHTWEIGHT_DELIVERY_MODE = 'false';
 process.env.STORE_PERSISTENCE = 'false';
 process.env.PLATFORM_CONFIG_PERSISTENCE = 'false';
 process.env.DEPLOYMENT_GOVERNANCE_PERSIST = 'false';
+process.env.STORE_DB_FILE = require('path').join(__dirname, '.runtime', 'test-teamwork.db');

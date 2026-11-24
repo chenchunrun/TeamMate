@@ -1,9 +1,9 @@
 # TeamWork Acceptance Gate
 
-- Generated At: 2026-11-24T06:09:25.584Z
+- Generated At: 2026-11-24T11:47:22.260Z
 - Status: passed
-- Strict Ingress: true
-- Fail On Warning: true
+- Strict Ingress: false
+- Fail On Warning: false
 - Runtime K8s Provider: real
 - Runtime Ingress Domain: ai-platform.office.local
 

@@ -1,9 +1,10 @@
 import { v4 as uuidv4 } from 'uuid';
 import { platformNodes, runtimeConfig } from '../config/platform';
 import bcrypt from 'bcryptjs';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
+import { existsSync } from 'fs';
+import { join } from 'path';
 import crypto from 'crypto';
+import { loadDocument, saveDocument } from './persistence/documentStore';
 
 const ALLOWED_AVATAR_DOMAIN = 'api.dicebear.com';
 
@@ -37,6 +38,7 @@ interface User {
   password?: string;
   avatar?: string;
   role: 'admin' | 'developer' | 'viewer';
+  source?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -396,6 +398,12 @@ function sanitizeDeploymentSecrets(deployment: Deployment) {
   };
 }
 
+const E2E_EMAIL_PATTERN = /^(?:invite-e2e-|closed-loop-)/i;
+
+export function isE2eEmail(email: string | undefined): boolean {
+  return Boolean(email && E2E_EMAIL_PATTERN.test(email));
+}
+
 // Mock data store
 class DataStore {
   private users: User[] = [];
@@ -507,11 +515,14 @@ class DataStore {
   }
 
   private loadFromDisk() {
-    if (!storePersistenceEnabled || !existsSync(storePersistenceFile)) {
+    if (!storePersistenceEnabled) {
+      return;
+    }
+    const raw = loadDocument('store-state', storePersistenceFile);
+    if (raw === null) {
       return;
     }
     try {
-      const raw = readFileSync(storePersistenceFile, 'utf-8');
       const snapshot = JSON.parse(raw) as Partial<DataStoreSnapshot>;
       if (!snapshot || snapshot.version !== 1) {
         return;
@@ -551,11 +562,7 @@ class DataStore {
   private persistToDisk() {
     if (!storePersistenceEnabled) return;
     try {
-      const dir = dirname(storePersistenceFile);
-      mkdirSync(dir, { recursive: true });
-      const tmp = `${storePersistenceFile}.tmp`;
-      writeFileSync(tmp, JSON.stringify(this.buildSnapshot(), null, 2), 'utf-8');
-      renameSync(tmp, storePersistenceFile);
+      saveDocument('store-state', JSON.stringify(this.buildSnapshot(), null, 2), storePersistenceFile);
     } catch (error) {
       console.error('Failed to persist store state:', error);
     }
@@ -606,6 +613,7 @@ class DataStore {
       password: data.password,
       avatar: sanitizeAvatarUrl(data.avatar) || `https://api.dicebear.com/7.x/avataaars/svg?seed=${data.name}`,
       role: data.role || 'viewer',
+      ...(data.source || isE2eEmail(data.email) ? { source: data.source || 'e2e' } : {}),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };

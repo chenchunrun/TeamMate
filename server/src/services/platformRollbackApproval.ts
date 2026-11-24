@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
+import { join } from 'path';
 import { v4 as uuidv4 } from 'uuid';
+import { loadDocument, saveDocument } from './persistence/documentStore';
 
 export type PlatformRollbackApprovalRequest = {
   id: string;
@@ -159,9 +159,10 @@ class PlatformRollbackApprovalService {
   }
 
   private load() {
-    if (!persistenceEnabled || !existsSync(persistenceFile)) return [];
+    if (!persistenceEnabled) return [];
+    const raw = loadDocument('platform-config-rollback-approvals', persistenceFile);
+    if (raw === null) return [];
     try {
-      const raw = readFileSync(persistenceFile, 'utf-8');
       const parsed = JSON.parse(raw) as Snapshot;
       if (!parsed || !Array.isArray(parsed.requests)) return [];
       return parsed.requests
@@ -175,15 +176,15 @@ class PlatformRollbackApprovalService {
 
   private persist() {
     if (!persistenceEnabled) return;
-    const dir = dirname(persistenceFile);
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     const snapshot: Snapshot = {
       version: 1,
       requests: this.requests.map((item) => clone(item)),
     };
-    const tmp = `${persistenceFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify(snapshot, null, 2), 'utf-8');
-    renameSync(tmp, persistenceFile);
+    try {
+      saveDocument('platform-config-rollback-approvals', JSON.stringify(snapshot, null, 2), persistenceFile);
+    } catch (error) {
+      console.error('Failed to persist platform rollback approvals:', error);
+    }
   }
 }
 

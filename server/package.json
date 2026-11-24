@@ -13,6 +13,8 @@
     "k8s-smoke": "npm run build && node dist/scripts/k8s-smoke.js",
     "preflight-real": "npm run build && node dist/scripts/preflight-real.js",
     "render-platform-ingress": "npm run build && node dist/scripts/platform-ingress-manifest.js",
+    "data:migrate": "npm run build && node dist/scripts/migrate-to-sqlite.js",
+    "data:clean-e2e": "npm run build && node dist/scripts/clean-e2e-data.js",
     "test": "jest",
     "test:e2e": "jest --config jest.e2e.config.js",
     "lint": "eslint src/**/*.ts"
@@ -21,6 +23,7 @@
     "@kubernetes/client-node": "^0.20.0",
     "axios": "^1.6.2",
     "bcryptjs": "^2.4.3",
+    "better-sqlite3": "^13.2.0",
     "compression": "^1.7.4",
     "cookie-parser": "^1.4.6",
     "cors": "^2.8.5",
@@ -39,6 +42,7 @@
   "devDependencies": {
     "@playwright/test": "^1.58.2",
     "@types/bcryptjs": "^2.4.6",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/compression": "^1.7.5",
     "@types/cookie-parser": "^1.4.6",
     "@types/cors": "^2.8.17",

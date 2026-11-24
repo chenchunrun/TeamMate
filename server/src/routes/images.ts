@@ -7,8 +7,8 @@ import { harborService } from '../services/harbor';
 import { imagePushService } from '../services/imagePush';
 import { operationControlService, withRetry } from '../services/operationControl';
 import { v4 as uuidv4 } from 'uuid';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
+import { join } from 'path';
+import { loadDocument, saveDocument } from '../services/persistence/documentStore';
 import { broadcast } from '../index';
 
 const router = Router();
@@ -32,22 +32,21 @@ function persistPushRequests() {
     requests: pushApprovalRequests,
   };
   try {
-    const directory = dirname(pushRequestPersistenceFile);
-    mkdirSync(directory, { recursive: true });
-    const tempFile = `${pushRequestPersistenceFile}.tmp`;
-    writeFileSync(tempFile, JSON.stringify(snapshot, null, 2), 'utf-8');
-    renameSync(tempFile, pushRequestPersistenceFile);
+    saveDocument('image-push-requests-state', JSON.stringify(snapshot, null, 2), pushRequestPersistenceFile);
   } catch (error) {
     console.error('Failed to persist image push requests:', error);
   }
 }
 
 function loadPersistedPushRequests() {
-  if (!pushRequestPersistenceEnabled || !existsSync(pushRequestPersistenceFile)) {
+  if (!pushRequestPersistenceEnabled) {
+    return;
+  }
+  const content = loadDocument('image-push-requests-state', pushRequestPersistenceFile);
+  if (content === null) {
     return;
   }
   try {
-    const content = readFileSync(pushRequestPersistenceFile, 'utf-8');
     const snapshot = JSON.parse(content) as Partial<ImagePushRequestSnapshot>;
     if (!Array.isArray(snapshot.requests)) {
       return;

@@ -273,6 +273,20 @@ Kubernetes 联通烟测（含最小写入闭环：创建并删除 smoke deployme
 K8S_SMOKE_ENABLE_WRITE=true K8S_SMOKE_NAMESPACE=default npm --prefix server run k8s-smoke
 ```
 
+持久层（P0：SQLite 文档库）：
+
+```bash
+# 将既有 .runtime/*.json 状态导入 SQLite（默认 server/.runtime/teamwork.db）
+npm --prefix server run data:migrate
+# 清理 e2e 测试数据（用户 / 发布与推送审批记录）
+npm --prefix server run data:clean-e2e
+```
+
+- 持久层默认使用 SQLite（better-sqlite3，同步接口、零运维），通过 `STORE_BACKEND=sqlite|json` 切换回旧 JSON 文件模式
+- 数据库文件位置用 `STORE_DB_FILE` 指定（已在 `server/.env` 配置）；快照格式与旧 JSON 完全一致，首次读取时自动从遗留 JSON 迁移
+- 测试环境使用独立库文件（`server/.runtime/test-teamwork.db`，见 `server/jest.setup.js`），不污染正式数据
+- e2e 账号（`invite-e2e-*` / `closed-loop-*`）创建时自动打标 `source=e2e`
+
 管理员/普通用户关键流程联调烟测（运行态与网络闭环策略校验 -> 邀请 -> 激活 -> 镜像审批 -> 发布审批 -> 公网域名 Ingress 拒绝校验 -> 办公网 Ingress 校验）：
 
 ```bash

@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
+import { join } from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import type { PlatformProfile } from '../types';
+import { loadDocument, saveDocument } from './persistence/documentStore';
 
 export type PlatformConfigHistoryRecord = {
   id: string;
@@ -68,11 +68,14 @@ class PlatformConfigHistoryService {
   }
 
   private loadFromDisk(): PlatformConfigHistoryRecord[] {
-    if (!persistenceEnabled || !existsSync(persistenceFile)) {
+    if (!persistenceEnabled) {
+      return [];
+    }
+    const payload = loadDocument('platform-config-history', persistenceFile);
+    if (payload === null) {
       return [];
     }
     try {
-      const payload = readFileSync(persistenceFile, 'utf-8');
       const parsed = JSON.parse(payload) as PlatformConfigHistorySnapshot;
       if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.records)) {
         return [];
@@ -88,17 +91,15 @@ class PlatformConfigHistoryService {
 
   private persistToDisk() {
     if (!persistenceEnabled) return;
-    const directory = dirname(persistenceFile);
-    if (!existsSync(directory)) {
-      mkdirSync(directory, { recursive: true });
-    }
     const snapshot: PlatformConfigHistorySnapshot = {
       version: 1,
       records: this.records.map((record) => clone(record)),
     };
-    const tmp = `${persistenceFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify(snapshot, null, 2), 'utf-8');
-    renameSync(tmp, persistenceFile);
+    try {
+      saveDocument('platform-config-history', JSON.stringify(snapshot, null, 2), persistenceFile);
+    } catch (error) {
+      console.error('Failed to persist platform config history:', error);
+    }
   }
 }
 
