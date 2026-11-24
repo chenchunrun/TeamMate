@@ -674,4 +674,22 @@ router.delete('/:id', requireRole('admin'), (req: AuthRequest, res: Response) =>
   });
 });
 
+// Delete push approval request (admin, used by e2e cleanup)
+router.delete('/push-requests/:requestId', requireRole('admin'), (req: AuthRequest, res: Response) => {
+  const index = pushApprovalRequests.findIndex((item) => item.id === req.params.requestId);
+  if (index === -1) {
+    return res.status(404).json({
+      success: false,
+      error: 'Push request not found',
+    } as ApiResponse);
+  }
+  const [removed] = pushApprovalRequests.splice(index, 1);
+  persistPushRequests();
+  res.json({
+    success: true,
+    data: removed,
+    message: 'Push request deleted',
+  } as ApiResponse);
+});
+
 export default router;

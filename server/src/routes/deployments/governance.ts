@@ -400,4 +400,33 @@ router.post(
   }
 );
 
+router.delete('/release-requests/:requestId', async (req: AuthRequest, res: Response) => {
+  if (!requireAdminAction(req, res)) {
+    return;
+  }
+  const index = releaseRequests.findIndex((item) => item.id === req.params.requestId);
+  if (index === -1) {
+    return res.status(404).json({
+      success: false,
+      error: 'Release request not found',
+    } as ApiResponse);
+  }
+  const [removed] = releaseRequests.splice(index, 1);
+  schedulePersistGovernanceState();
+  store.addActivityLog({
+    userId: req.user!.id,
+    userName: req.user!.name,
+    action: '删除发布审批单',
+    resource: '部署',
+    resourceId: removed.deploymentId,
+    details: `删除发布审批单 ${removed.id}（${removed.deploymentName}）`,
+    type: 'info',
+  });
+  res.json({
+    success: true,
+    data: removed,
+    message: 'Release request deleted',
+  } as ApiResponse);
+});
+
 export default router;

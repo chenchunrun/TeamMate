@@ -15,9 +15,38 @@ const skipHarborDependentSteps = String(process.env.E2E_SKIP_HARBOR_DEPENDENT_ST
 const reportPathRaw = process.env.E2E_REPORT_PATH || '';
 const latestReportPathRaw = process.env.E2E_REPORT_LATEST_PATH || '';
 const markdownReportPathRaw = process.env.E2E_REPORT_MARKDOWN_PATH || '';
+const fixtureNamespace = process.env.E2E_FIXTURE_NAMESPACE || 'default';
+const fixtureName = process.env.E2E_FIXTURE_NAME || 'e2e-fixture';
+const runnerImageBase = process.env.E2E_RUNNER_IMAGE || 'host.docker.internal:5000/library/e2e-runner';
+const cleanupE2eResources = String(process.env.E2E_CLEANUP || 'true').toLowerCase() !== 'false';
 
 const runId = Date.now().toString().slice(-6);
 const summary = [];
+const createdResources = { userId: null, pushRequestId: null, releaseRequestId: null };
+let adminTokenForCleanup = null;
+
+async function cleanupResources() {
+  if (!cleanupE2eResources || !adminTokenForCleanup) {
+    return;
+  }
+  const attempts = [];
+  if (createdResources.userId) attempts.push(['e2e 用户', `/permissions/users/${createdResources.userId}`]);
+  if (createdResources.pushRequestId) attempts.push(['推送审批单', `/images/push-requests/${createdResources.pushRequestId}`]);
+  if (createdResources.releaseRequestId) attempts.push(['发布审批单', `/deployments/release-requests/${createdResources.releaseRequestId}`]);
+  if (!attempts.length) {
+    return;
+  }
+  let removed = 0;
+  for (const [label, path] of attempts) {
+    try {
+      await apiRequest(path, { method: 'DELETE', token: adminTokenForCleanup });
+      removed += 1;
+    } catch (error) {
+      console.log(`[WARN] 清理${label}失败: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  logStep('清理本轮 e2e 资源', removed === attempts.length ? 'passed' : 'warning', `${removed}/${attempts.length} 已清理`);
+}
 
 function endpoint(path) {
   return `${apiBase}${path}`;
@@ -144,6 +173,7 @@ async function run() {
 
   const adminToken = await login(adminEmail, adminPassword, 'admin');
   const developerToken = await login(developerEmail, developerPassword, 'developer');
+  adminTokenForCleanup = adminToken;
   const runtime = await apiRequest('/platform/runtime', { token: adminToken });
   const k8sProvider = runtime?.providers?.k8s?.provider || 'unknown';
   logStep('读取平台运行态', 'passed', `k8s=${k8sProvider}, ingressDomain=${runtime?.platform?.ingressDomain || '-'}`);
@@ -182,6 +212,9 @@ async function run() {
     },
   });
   logStep('管理员邀请成员', 'passed', `${inviteResult.email} (${inviteResult.mailMode})`);
+  if (inviteResult.id) {
+    createdResources.userId = inviteResult.id;
+  }
 
   if (inviteResult.inviteToken) {
     await apiRequest(`/auth/invitations/${encodeURIComponent(inviteResult.inviteToken)}`);
@@ -213,6 +246,7 @@ async function run() {
       },
     });
     logStep('开发者提交镜像推送审批', 'passed', imageRequest.id);
+    createdResources.pushRequestId = imageRequest.id;
     if (imageRequest.status === 'executed' || imageRequest.status === 'failed') {
       logStep('管理员审批镜像推送', 'warning', `轻审批模式自动处理: ${imageRequest.status}`);
     } else {
@@ -245,43 +279,53 @@ async function run() {
   logStep('阻止公网域名 Ingress', 'passed', 'public.example.com 已被拒绝');
 
   const deployments = await apiRequest('/deployments', { token: adminToken });
-  if (!Array.isArray(deployments) || deployments.length === 0) {
-    throw new Error('No deployments found for release workflow');
+  let fixtureDeployment = Array.isArray(deployments)
+    ? deployments.find((item) => item.name === fixtureName && item.namespace === fixtureNamespace)
+    : undefined;
+  if (!fixtureDeployment) {
+    fixtureDeployment = await apiRequest('/deployments', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        name: fixtureName,
+        namespace: fixtureNamespace,
+        image: `${runnerImageBase}:v1`,
+        replicas: 1,
+        ports: [{ containerPort: 8080, servicePort: 8080, protocol: 'TCP' }],
+        ingressEnabled: false,
+        env: {},
+      },
+    });
   }
-  const deployment = deployments[0];
+  logStep('准备发布 fixture 部署', 'passed', `${fixtureDeployment.name} (${fixtureDeployment.id}) image=${fixtureDeployment.image}`);
+  const deployment = fixtureDeployment;
   logStep('读取部署列表', 'passed', `${deployment.name} (${deployment.id})`);
 
   if (skipHarborDependentSteps) {
     logStep('开发者提交发布审批', 'warning', '根据 E2E_SKIP_HARBOR_DEPENDENT_STEPS=true 跳过');
     logStep('管理员审批发布并执行', 'warning', '根据 E2E_SKIP_HARBOR_DEPENDENT_STEPS=true 跳过');
   } else {
-    const images = await apiRequest('/images', { token: adminToken });
-    const candidate = Array.isArray(images)
-      ? images.find((item) => item.fullName && item.fullName !== deployment.image)
-      : undefined;
-
-    if (!candidate?.fullName) {
-      logStep('开发者提交发布审批', 'warning', '无可用目标镜像（需先准备至少一个不同镜像）');
+    const currentTag = String(deployment.image).endsWith(':v2') ? 'v2' : 'v1';
+    const targetImage = `${runnerImageBase}:${currentTag === 'v1' ? 'v2' : 'v1'}`;
+    const releaseRequest = await apiRequest(`/deployments/${deployment.id}/release-requests`, {
+      method: 'POST',
+      token: developerToken,
+      body: {
+        targetImage,
+        reason: 'workflow smoke release request',
+      },
+    });
+    logStep('开发者提交发布审批', 'passed', `${releaseRequest.id} -> ${targetImage}`);
+    createdResources.releaseRequestId = releaseRequest.id;
+    if (releaseRequest.status === 'approved' || releaseRequest.status === 'rejected') {
+      logStep('管理员审批发布并执行', 'warning', `轻审批模式自动处理: ${releaseRequest.status}`);
     } else {
-      const releaseRequest = await apiRequest(`/deployments/${deployment.id}/release-requests`, {
+      const approvedRelease = await apiRequest(`/deployments/release-requests/${releaseRequest.id}/approve`, {
         method: 'POST',
-        token: developerToken,
-        body: {
-          targetImage: candidate.fullName,
-          reason: 'workflow smoke release request',
-        },
+        token: adminToken,
+        body: { comment: 'workflow smoke approve' },
       });
-      logStep('开发者提交发布审批', 'passed', releaseRequest.id);
-      if (releaseRequest.status === 'approved' || releaseRequest.status === 'rejected') {
-        logStep('管理员审批发布并执行', 'warning', `轻审批模式自动处理: ${releaseRequest.status}`);
-      } else {
-        const approvedRelease = await apiRequest(`/deployments/release-requests/${releaseRequest.id}/approve`, {
-          method: 'POST',
-          token: adminToken,
-          body: { comment: 'workflow smoke approve' },
-        });
-        logStep('管理员审批发布并执行', 'passed', approvedRelease.request.status);
-      }
+      logStep('管理员审批发布并执行', 'passed', approvedRelease.request.status);
     }
   }
 
@@ -320,6 +364,7 @@ run()
   .then(async () => {
     const failed = summary.filter((item) => item.status === 'failed').length;
     const warned = summary.filter((item) => item.status === 'warning').length;
+    await cleanupResources();
     console.log('\nWorkflow summary');
     for (const item of summary) {
       console.log(`- ${item.status.toUpperCase()}: ${item.name} => ${item.detail}`);
@@ -331,6 +376,7 @@ run()
   .catch(async (error) => {
     const message = error instanceof Error ? error.message : String(error);
     logStep('workflow', 'failed', error instanceof Error ? error.message : String(error));
+    await cleanupResources();
     console.error('\nWorkflow aborted');
     for (const item of summary) {
       console.error(`- ${item.status.toUpperCase()}: ${item.name} => ${item.detail}`);

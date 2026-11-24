@@ -7,7 +7,7 @@
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
     "dev:desktop": "HARBOR_PROVIDER=mock K8S_PROVIDER=mock IMAGE_PUSH_PROVIDER=mock ts-node-dev --respawn --transpile-only src/index.ts",
     "dev:real": "HARBOR_PROVIDER=real K8S_PROVIDER=real IMAGE_PUSH_PROVIDER=docker-cli ts-node-dev --respawn --transpile-only src/index.ts",
-    "build": "tsc",
+    "build": "rm -rf dist && tsc",
     "start": "node dist/index.js",
     "self-check": "npm run build && node dist/scripts/self-check.js",
     "k8s-smoke": "npm run build && node dist/scripts/k8s-smoke.js",

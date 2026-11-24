@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-11-24T12:45:19.926Z",
-  "strictIngress": false,
-  "failOnWarning": false,
+  "generatedAt": "2026-11-24T13:00:06.314Z",
+  "strictIngress": true,
+  "failOnWarning": true,
   "allowMockStrict": false,
   "runtime": {
     "k8sProvider": "real",
@@ -12,7 +12,7 @@
     "result": "passed",
     "failed": 0,
     "warning": 0,
-    "total": 15,
+    "total": 17,
     "reportPath": "/Users/newmba/TeamWork/.runtime/reports/workflow-smoke-latest.json"
   },
   "compare": {

@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-11-24T12:45:19.816Z",
+  "generatedAt": "2026-11-24T13:00:06.133Z",
   "apiBase": "http://127.0.0.1:3001/api",
-  "strictIngress": false,
+  "strictIngress": true,
   "result": "passed",
   "error": null,
-  "total": 15,
+  "total": 17,
   "failed": 0,
   "warning": 0,
   "steps": [
@@ -36,22 +36,22 @@
     {
       "name": "管理员邀请成员",
       "status": "passed",
-      "detail": "invite-e2e-319045@company.com (mock)"
+      "detail": "invite-e2e-205312@company.com (mock)"
     },
     {
       "name": "受邀成员激活账号",
       "status": "passed",
-      "detail": "invite-e2e-319045@company.com"
+      "detail": "invite-e2e-205312@company.com"
     },
     {
       "name": "开发者提交镜像推送审批",
       "status": "passed",
-      "detail": "f300b13d-a953-4a21-9784-ebb100284297"
+      "detail": "45e9b4a7-0e66-45ef-ae57-9b3a2c20e22e"
     },
     {
       "name": "管理员审批镜像推送",
       "status": "passed",
-      "detail": "executed / task=1ffa41c1-dfca-4cfa-8fd1-9860123d51e7"
+      "detail": "executed / task=ed1de38f-42f2-4d27-b345-323fc70c5e12"
     },
     {
       "name": "阻止公网域名 Ingress",
@@ -59,14 +59,19 @@
       "detail": "public.example.com 已被拒绝"
     },
     {
+      "name": "准备发布 fixture 部署",
+      "status": "passed",
+      "detail": "e2e-fixture (3ad24ed2-4afc-4845-894d-b7f3e12cc85f) image=host.docker.internal:5000/library/e2e-runner:v2"
+    },
+    {
       "name": "读取部署列表",
       "status": "passed",
-      "detail": "coredns (89b56d66-5bee-425b-95a9-8fe800ab6eec)"
+      "detail": "e2e-fixture (3ad24ed2-4afc-4845-894d-b7f3e12cc85f)"
     },
     {
       "name": "开发者提交发布审批",
       "status": "passed",
-      "detail": "15b5f65c-e5b8-44ac-9c9e-406ac8237675"
+      "detail": "61da3c43-6c19-4031-82a8-e59d324848e9 -> host.docker.internal:5000/library/e2e-runner:v1"
     },
     {
       "name": "管理员审批发布并执行",
@@ -82,6 +87,11 @@
       "name": "校验平台办公网 Ingress",
       "status": "passed",
       "detail": "mode=real, verification=ready"
+    },
+    {
+      "name": "清理本轮 e2e 资源",
+      "status": "passed",
+      "detail": "3/3 已清理"
     }
   ]
 }

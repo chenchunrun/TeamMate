@@ -1,9 +1,9 @@
 # TeamWork Acceptance Gate
 
-- Generated At: 2026-11-24T12:45:19.926Z
+- Generated At: 2026-11-24T13:00:06.314Z
 - Status: passed
-- Strict Ingress: false
-- Fail On Warning: false
+- Strict Ingress: true
+- Fail On Warning: true
 - Runtime K8s Provider: real
 - Runtime Ingress Domain: ai-platform.office.local
 
@@ -11,7 +11,7 @@
 - Result: passed
 - Failed: 0
 - Warning: 0
-- Total: 15
+- Total: 17
 - Report: /Users/newmba/TeamWork/.runtime/reports/workflow-smoke-latest.json
 
 ## Compare Summary
@@ -19,11 +19,11 @@
 
 # TeamWork Workflow Smoke Compare
 
-- Prev: workflow-smoke-strict-2026-11-24T06-08-14-129Z.json (result=passed, failed=0, warning=1)
-- Curr: workflow-smoke-strict-2026-11-24T06-09-24-835Z.json (result=passed, failed=0, warning=0)
-- Delta: failed=0, warning=-1, total=0
-- Status Changed Steps: 1
-- Detail Changed Steps: 5
+- Prev: workflow-smoke-strict-2026-11-24T13-00-02-887Z.json (result=passed, failed=0, warning=0)
+- Curr: workflow-smoke-strict-2026-11-24T13-00-05-255Z.json (result=passed, failed=0, warning=0)
+- Delta: failed=0, warning=0, total=0
+- Status Changed Steps: 0
+- Detail Changed Steps: 6
 
 ## Status Changed Steps
-- 管理员审批发布并执行: warning -> passed (approved)
+- 无状态变化
