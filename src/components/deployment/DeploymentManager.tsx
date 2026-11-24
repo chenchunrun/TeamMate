@@ -4162,7 +4162,7 @@ export function DeploymentManager() {
               </div>
             </div>
 
-            <div className="grid gap-4 xl:grid-cols-5">
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               <div className="rounded-2xl border border-white/10 bg-[#1f2129]/80 p-4">
                 <div className="flex items-center gap-2">
                   <Database className="w-4 h-4 text-[#ff6a3d]" />
@@ -4172,8 +4172,8 @@ export function DeploymentManager() {
                   {deploymentPods.length ? deploymentPods.map((pod) => (
                     <div key={pod.name} className="rounded-xl bg-[#262935] p-3">
                       <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <p className="text-white">{pod.name}</p>
+                        <div className="min-w-0">
+                          <p className="text-white break-all">{pod.name}</p>
                           <p className="mt-1 text-[#d5d5d5]">状态: {pod.status}</p>
                           <p className="mt-1 text-[#d5d5d5]">节点: {pod.node}</p>
                         </div>
@@ -4204,7 +4204,7 @@ export function DeploymentManager() {
                 <div className="mt-4 space-y-3 text-sm">
                   {deploymentServices.length ? deploymentServices.map((service) => (
                     <div key={service.name} className="rounded-xl bg-[#262935] p-3">
-                      <p className="text-white">{service.name}</p>
+                      <p className="text-white break-all">{service.name}</p>
                       <p className="mt-1 text-[#d5d5d5]">类型: {service.type}</p>
                       <p className="mt-1 text-[#d5d5d5]">
                         端口: {service.ports.map((port) => `${port.servicePort}:${port.containerPort}`).join(', ')}
@@ -4226,8 +4226,8 @@ export function DeploymentManager() {
                 <div className="mt-4 space-y-3 text-sm">
                   {deploymentIngresses.length ? deploymentIngresses.map((ingress) => (
                     <div key={ingress.name} className="rounded-xl bg-[#262935] p-3">
-                      <p className="text-white">{ingress.name}</p>
-                      <p className="mt-1 text-[#d5d5d5]">Host: {ingress.host || '-'}</p>
+                      <p className="text-white break-all">{ingress.name}</p>
+                      <p className="mt-1 text-[#d5d5d5] break-all">Host: {ingress.host || '-'}</p>
                       <p className="mt-1 text-[#d5d5d5]">
                         后端: {ingress.backend.serviceName}:{ingress.backend.servicePort}
                       </p>
@@ -4276,7 +4276,7 @@ export function DeploymentManager() {
                   {selectedDeploymentPersistence?.enabled ? (
                     <div className="rounded-xl bg-[#262935] p-3">
                       <p className="text-white break-all">{selectedDeploymentPersistence.pvcName}</p>
-                      <p className="mt-1 text-[#d5d5d5]">挂载路径: {selectedDeploymentPersistence.mountPath}</p>
+                      <p className="mt-1 text-[#d5d5d5] break-all">挂载路径: {selectedDeploymentPersistence.mountPath}</p>
                       <p className="mt-1 text-[#d5d5d5]">容量: {selectedDeploymentPersistence.size}</p>
                       <p className="mt-1 text-[#d5d5d5]">访问模式: {selectedDeploymentPersistence.accessMode || 'ReadWriteOnce'}</p>
                       <p className="mt-1 text-xs text-[#9ea0a8]">
@@ -4300,8 +4300,8 @@ export function DeploymentManager() {
                   {deploymentEvents.length ? deploymentEvents.slice(0, 5).map((event) => (
                     <div key={event.id} className="rounded-xl bg-[#262935] p-3">
                       <div className="flex items-center justify-between gap-3">
-                        <p className="text-white">{event.reason}</p>
-                        <div className="flex items-center gap-2">
+                        <p className="text-white break-all min-w-0">{event.reason}</p>
+                        <div className="flex items-center gap-2 shrink-0">
                           {event.type === 'Warning' ? (
                             <Button
                               size="sm"
@@ -4321,14 +4321,14 @@ export function DeploymentManager() {
                           </Badge>
                         </div>
                       </div>
-                      <p className="mt-1 text-[#d5d5d5]">{event.message}</p>
-                      <p className="mt-2 text-xs text-[#ffd2c4]">
+                      <p className="mt-1 text-[#d5d5d5] break-all">{event.message}</p>
+                      <p className="mt-2 text-xs text-[#ffd2c4] break-words">
                         处置提示: {event.hint || '建议结合最近事件与 Pod 日志进一步定位。'}
                       </p>
-                      <div className="mt-2 inline-flex items-center rounded-full bg-white/5 px-2.5 py-1 text-xs text-[#d5d5d5]">
+                      <div className="mt-2 inline-flex max-w-full items-center rounded-full bg-white/5 px-2.5 py-1 text-xs text-[#d5d5d5] break-all">
                         涉及对象: {event.involvedKind} / {event.involvedName}
                       </div>
-                      <p className="mt-1 text-xs text-[#9ea0a8]">
+                      <p className="mt-1 text-xs text-[#9ea0a8] break-all">
                         {event.involvedKind} / {event.involvedName} · {new Date(event.lastTimestamp).toLocaleString('zh-CN')}
                       </p>
                     </div>

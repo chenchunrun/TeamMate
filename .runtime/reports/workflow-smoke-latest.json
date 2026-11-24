@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-24T13:00:06.133Z",
+  "generatedAt": "2026-11-24T13:20:33.287Z",
   "apiBase": "http://127.0.0.1:3001/api",
   "strictIngress": true,
   "result": "passed",
@@ -36,22 +36,22 @@
     {
       "name": "管理员邀请成员",
       "status": "passed",
-      "detail": "invite-e2e-205312@company.com (mock)"
+      "detail": "invite-e2e-432180@company.com (mock)"
     },
     {
       "name": "受邀成员激活账号",
       "status": "passed",
-      "detail": "invite-e2e-205312@company.com"
+      "detail": "invite-e2e-432180@company.com"
     },
     {
       "name": "开发者提交镜像推送审批",
       "status": "passed",
-      "detail": "45e9b4a7-0e66-45ef-ae57-9b3a2c20e22e"
+      "detail": "01ed6224-b7ce-425e-85c2-6bd25d358dbd"
     },
     {
       "name": "管理员审批镜像推送",
       "status": "passed",
-      "detail": "executed / task=ed1de38f-42f2-4d27-b345-323fc70c5e12"
+      "detail": "executed / task=7e3440b1-7d6c-4f2a-9d5e-876a2ad42ed8"
     },
     {
       "name": "阻止公网域名 Ingress",
@@ -61,7 +61,7 @@
     {
       "name": "准备发布 fixture 部署",
       "status": "passed",
-      "detail": "e2e-fixture (3ad24ed2-4afc-4845-894d-b7f3e12cc85f) image=host.docker.internal:5000/library/e2e-runner:v2"
+      "detail": "e2e-fixture (3ad24ed2-4afc-4845-894d-b7f3e12cc85f) image=host.docker.internal:5000/library/e2e-runner:v1"
     },
     {
       "name": "读取部署列表",
@@ -71,7 +71,7 @@
     {
       "name": "开发者提交发布审批",
       "status": "passed",
-      "detail": "61da3c43-6c19-4031-82a8-e59d324848e9 -> host.docker.internal:5000/library/e2e-runner:v1"
+      "detail": "cb87866f-bad0-42e8-ba8a-845f52235524 -> host.docker.internal:5000/library/e2e-runner:v2"
     },
     {
       "name": "管理员审批发布并执行",

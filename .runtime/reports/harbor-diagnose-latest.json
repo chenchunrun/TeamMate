@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-24T13:00:04.369Z",
+  "generatedAt": "2026-11-24T13:20:30.647Z",
   "strict": true,
   "target": {
     "host": "127.0.0.1",
@@ -38,7 +38,7 @@
     {
       "name": "主机 HTTPS",
       "ok": true,
-      "detail": "% Total    % Received % Xferd  Average Speed   Time    Time     Time  Current\n                                 Dload  Upload   Total   Spent    Left  Speed\n\r  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0\r  0    97    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0\nHTTP/1.1 405 Method Not Allowed\r\nServer: nginx\r\nDate: Tue, 24 Nov 2026 13:00:04 GMT\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: 97\r\nConnection: keep-alive\r\nSet-Cookie: sid=57f6d149a41ddcb82614382dc4fad3ba; Path=/; HttpOnly\r\nX-Request-Id: d19e66d7-df32-4dbe-90db-92249ec29fdf"
+      "detail": "% Total    % Received % Xferd  Average Speed   Time    Time     Time  Current\n                                 Dload  Upload   Total   Spent    Left  Speed\n\r  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0\r  0    97    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0\nHTTP/1.1 405 Method Not Allowed\r\nServer: nginx\r\nDate: Tue, 24 Nov 2026 13:20:30 GMT\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: 97\r\nConnection: keep-alive\r\nSet-Cookie: sid=392dce4061f3f5f6409b3b1228d7541a; Path=/; HttpOnly\r\nX-Request-Id: 0dedf8a5-1ddc-42fc-a0d0-36ba437306ee"
     }
   ]
 }
