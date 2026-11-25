@@ -32,6 +32,7 @@ export interface TeamProject {
   name: string;
   description: string;
   members: User[];
+  namespaces: string[];
   harborProjectId: string;
   createdAt: string;
 }
@@ -283,6 +284,7 @@ export interface Deployment {
   id: string;
   name: string;
   namespace: string;
+  projectId?: string;
   image: string;
   replicas: number;
   availableReplicas: number;
@@ -480,6 +482,7 @@ export interface DeploymentReleaseRequestPage {
 }
 
 export interface DeploymentAuditExportTask {
+  projectId?: string;
   id: string;
   deploymentId: string;
   deploymentName: string;
@@ -1315,6 +1318,8 @@ export interface Notification {
   type: 'info' | 'success' | 'warning' | 'error';
   timestamp: string;
   read: boolean;
+  projectId?: string;
+  userId?: string;
   targetModule?: string;
   targetResourceId?: string;
 }

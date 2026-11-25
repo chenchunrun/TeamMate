@@ -393,7 +393,6 @@ class EnvironmentBindingService {
         detail: Number.isFinite(minutesSinceLastHeartbeat)
           ? `距离最近心跳 ${minutesSinceLastHeartbeat} 分钟`
           : '无法解析最近心跳时间',
-        recommendedCommand: guide.commandProfiles.linux,
       },
       {
         id: 'endpoint-format',
@@ -402,7 +401,6 @@ class EnvironmentBindingService {
         detail: guide.endpoint.startsWith('http')
           ? `接口地址有效: ${guide.endpoint}`
           : `接口地址异常: ${guide.endpoint}`,
-        recommendedCommand: `curl -i "${guide.endpoint}" -H "Content-Type: application/json" -d '{"environmentId":"${guide.environmentId}","token":"${guide.token}"}'`,
       },
     ];
 

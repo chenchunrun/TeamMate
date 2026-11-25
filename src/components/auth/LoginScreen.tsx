@@ -62,6 +62,8 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
       return;
     }
     const isStrongPassword = password.trim().length >= 12
+      && password.length <= 128
+      && !['change-me', 'demo123'].includes(password.toLowerCase())
       && /[A-Z]/.test(password)
       && /[a-z]/.test(password)
       && /[0-9]/.test(password)

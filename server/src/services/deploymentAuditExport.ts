@@ -14,7 +14,8 @@ import {
   toCsv,
 } from './deploymentGovernance';
 import type { AuditRange } from './deploymentGovernance';
-import type { DeploymentAuditExportTask } from '../types';
+import type { AuthUser, DeploymentAuditExportTask } from '../types';
+import { canAccessProject, resolveDeploymentProject } from './accessControl';
 
 export interface AuditExportFiltersInput {
   range?: string;
@@ -27,12 +28,16 @@ export interface AuditExportFiltersInput {
 export async function createAuditExportTask(params: {
   deploymentId: string;
   filters: AuditExportFiltersInput;
-  user: { id: string; name: string };
+  user: AuthUser;
 }): Promise<{ task?: DeploymentAuditExportTask; status: number; error?: string }> {
   const { deploymentId, filters, user } = params;
   const deployment = await k8sService.getDeploymentById(deploymentId);
   if (!deployment) {
     return { status: 404, error: 'Deployment not found' };
+  }
+  const project = resolveDeploymentProject(deployment);
+  if (!project || !canAccessProject(user, project.id, 'read')) {
+    return { status: 403, error: 'Project access denied' };
   }
   ensureBaselineChange(deployment);
 
@@ -47,6 +52,7 @@ export async function createAuditExportTask(params: {
 
   const task: DeploymentAuditExportTask = {
     id: uuidv4(),
+    projectId: project.id,
     deploymentId: deployment.id,
     deploymentName: deployment.name,
     requestedBy: {

@@ -53,6 +53,8 @@ import type {
 } from '../../types';
 import {
   buildOfficeIngressHost,
+  canReadDeployment,
+  canWriteDeployment,
   isOfficeIngressHost,
   isPrivateIPv4,
   isValidHostname,
@@ -86,6 +88,9 @@ router.get('/release-requests', (req: AuthRequest, res: Response) => {
     applicant,
     reviewer,
     range,
+  }).filter((request) => {
+    const deployment = store.getDeploymentById(request.deploymentId);
+    return deployment ? canReadDeployment(req.user, deployment) : req.user?.role === 'admin';
   });
 
   const total = filtered.length;
@@ -115,6 +120,10 @@ router.get('/:id/release-observation', (req: AuthRequest, res: Response) => {
       error: 'Release observation not found',
     } as ApiResponse);
   }
+  const deployment = store.getDeploymentById(req.params.id);
+  if (deployment && !canReadDeployment(req.user, deployment)) {
+    return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+  }
   return res.json({
     success: true,
     data: report,
@@ -132,6 +141,14 @@ router.post(
         success: false,
         error: errors.array()[0].msg,
       } as ApiResponse);
+    }
+
+    const deployment = await k8sService.getDeploymentById(req.params.id);
+    if (!deployment) {
+      return res.status(404).json({ success: false, error: 'Deployment not found' } as ApiResponse);
+    }
+    if (!canWriteDeployment(req.user, deployment)) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
     }
 
     const idempotencyKey = req.header('Idempotency-Key');
@@ -281,6 +298,9 @@ router.get('/:id/change-log', async (req: AuthRequest, res: Response) => {
       } as ApiResponse);
     }
     ensureBaselineChange(deployment);
+    if (!canReadDeployment(req.user, deployment)) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+    }
     const operator = typeof req.query.operator === 'string' ? req.query.operator.trim().toLowerCase() : '';
     const range =
       req.query.range === '24h' || req.query.range === '7d' || req.query.range === '30d' || req.query.range === 'all'
@@ -332,6 +352,9 @@ router.get('/:id/rollback-candidates', async (req: AuthRequest, res: Response) =
       } as ApiResponse);
     }
     ensureBaselineChange(deployment);
+    if (!canReadDeployment(req.user, deployment)) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+    }
     const candidates = listRollbackCandidates(deployment.id, deployment.image);
     res.json({
       success: true,
@@ -385,6 +408,9 @@ router.post(
           success: false,
           error: 'Deployment not found',
         } as ApiResponse);
+      }
+      if (!canWriteDeployment(req.user, deployment)) {
+        return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
       }
       const report = await runReleasePrecheck(deployment, req.body.targetImage);
       return res.json({

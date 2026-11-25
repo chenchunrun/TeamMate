@@ -202,6 +202,13 @@ function App() {
   const { currentUser } = useStore();
   const serviceHealth = useServiceHealth();
 
+  useEffect(() => {
+    if (!isBootstrapping && !currentUser) {
+      localStorage.removeItem('teamwork:deployment-create-draft');
+      localStorage.removeItem('teamwork:deployment-release-draft');
+    }
+  }, [currentUser, isBootstrapping]);
+
   return (
     <div className="min-h-screen bg-[#2a2c38] grid-pattern relative overflow-x-hidden">
       {/* Particle Background */}

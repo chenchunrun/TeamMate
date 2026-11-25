@@ -50,11 +50,19 @@ class HarborService {
   private readonly client?: AxiosInstance;
   private readonly missingConfig: string[];
   private readonly failOpen: boolean;
+  private readonly pendingPermissionSync: Array<{
+    operation: 'ensure' | 'remove';
+    project: string;
+    username: string;
+    role?: PlatformRole;
+    error: string;
+    createdAt: string;
+  }> = [];
   private readonly roleIdMap: Record<PlatformRole, number>;
 
   constructor() {
     this.mode = (process.env.HARBOR_PROVIDER || 'mock') as HarborProviderMode;
-    this.failOpen = String(process.env.HARBOR_FAIL_OPEN || 'true').toLowerCase() !== 'false';
+    this.failOpen = String(process.env.HARBOR_FAIL_OPEN || 'false').toLowerCase() === 'true';
     this.roleIdMap = {
       admin: Number(process.env.HARBOR_ROLE_ID_ADMIN || 1),
       developer: Number(process.env.HARBOR_ROLE_ID_DEVELOPER || 4),
@@ -95,6 +103,27 @@ class HarborService {
         (apiBaseUrl ? apiBaseUrl.replace(/\/api\/v2\.0\/?$/, '') : `https://${runtimeConfig.harborEndpoint}`),
       authMode: this.mode === 'real' ? 'basic' : 'mock',
     };
+  }
+
+  private recordPermissionFailure(
+    operation: 'ensure' | 'remove',
+    project: string,
+    username: string,
+    error: unknown,
+    role?: PlatformRole
+  ) {
+    this.pendingPermissionSync.push({
+      operation,
+      project,
+      username,
+      role,
+      error: error instanceof Error ? error.message : String(error),
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  listPendingPermissionSync() {
+    return this.pendingPermissionSync.map((item) => ({ ...item }));
   }
 
   async listProjects(): Promise<HarborProject[]> {
@@ -160,6 +189,7 @@ class HarborService {
         },
       });
     } catch (error) {
+      this.recordPermissionFailure('ensure', projectNameOrId, username, error, role);
       if (!this.failOpen) {
         throw error;
       }
@@ -191,6 +221,7 @@ class HarborService {
         `/projects/${encodeURIComponent(targetProject)}/members/${existing.id}`
       );
     } catch (error) {
+      this.recordPermissionFailure('remove', projectNameOrId, username, error);
       if (!this.failOpen) {
         throw error;
       }
@@ -276,6 +307,41 @@ class HarborService {
     return Array.from(repositoryMap.values()).sort(
       (left, right) => new Date(right.updateTime).getTime() - new Date(left.updateTime).getTime()
     );
+  }
+
+  async verifyPushedImage(targetImage: string): Promise<{ digest: string; size: number }> {
+    if (this.mode === 'mock') {
+      throw new Error('Mock Harbor cannot verify a real push');
+    }
+    if (!this.client) {
+      throw new Error('Harbor client is not configured');
+    }
+    const withoutRegistry = targetImage.slice(targetImage.indexOf('/') + 1);
+    const parts = withoutRegistry.split('/').filter(Boolean);
+    if (parts.length < 2) {
+      throw new Error('Invalid target image');
+    }
+    const project = parts[0];
+    const last = parts[parts.length - 1];
+    const digestSeparator = last.indexOf('@');
+    const tagSeparator = last.indexOf(':');
+    const reference = digestSeparator >= 0
+      ? last.slice(digestSeparator + 1)
+      : tagSeparator >= 0
+      ? last.slice(tagSeparator + 1)
+      : 'latest';
+    const repository = [
+      ...parts.slice(1, -1),
+      last.slice(0, digestSeparator >= 0 ? digestSeparator : tagSeparator >= 0 ? tagSeparator : last.length),
+    ].join('/');
+    const { data } = await this.client.get<HarborArtifactApiItem>(
+      `/projects/${encodeURIComponent(project)}/repositories/${encodeURIComponent(repository)}/artifacts/${encodeURIComponent(reference)}`,
+      { params: { with_tag: true, with_scan_overview: true } }
+    );
+    if (!data.digest) {
+      throw new Error('Harbor artifact digest is missing');
+    }
+    return { digest: data.digest, size: data.size || 0 };
   }
 
   async deleteImage(image: Image): Promise<void> {

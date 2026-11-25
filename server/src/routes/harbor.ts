@@ -3,15 +3,24 @@ import { AuthRequest, requireRole } from '../middleware/auth';
 import { ApiResponse } from '../types';
 import { harborService } from '../services/harbor';
 import { store } from '../services/store';
+import { canAccessProject, resolveImageProject } from '../services/accessControl';
 
 const router = Router();
+
+function canReadHarborProject(req: AuthRequest, reference: string, harborName?: string): boolean {
+  if (req.user?.role === 'admin') return true;
+  const project = store.getTeamProjects().find(
+    (item) => item.id === reference || item.harborProjectId === reference || item.harborProjectId === harborName
+  );
+  return Boolean(project && canAccessProject(req.user!, project.id, 'read'));
+}
 
 // Get Harbor projects
 router.get('/projects', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   harborService.listProjects().then((projects) => {
     res.json({
       success: true,
-      data: projects,
+      data: projects.filter((project) => canReadHarborProject(req, project.id, project.name)),
     } as ApiResponse);
   }).catch(() => {
     res.status(500).json({
@@ -22,26 +31,30 @@ router.get('/projects', requireRole('admin', 'developer'), (req: AuthRequest, re
 });
 
 // Get repositories in a project
-router.get('/projects/:id/repositories', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
-  harborService.listRepositories(req.params.id).then((repositories) => {
-    res.json({
-      success: true,
-      data: repositories,
-    } as ApiResponse);
-  }).catch((error) => {
-    res.status(error instanceof Error && error.message === 'Harbor project not found' ? 404 : 500).json({
+router.get('/projects/:id/repositories', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
+  try {
+    const projects = await harborService.listProjects();
+    const target = projects.find((project) => project.id === req.params.id || project.name === req.params.id);
+    if (!target) {
+      return res.status(404).json({ success: false, error: 'Harbor project not found' } as ApiResponse);
+    }
+    if (!canReadHarborProject(req, target.id, target.name)) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+    }
+    const repositories = await harborService.listRepositories(target.id);
+    return res.json({ success: true, data: repositories } as ApiResponse);
+  } catch (error) {
+    return res.status(500).json({
       success: false,
-      error: error instanceof Error && error.message === 'Harbor project not found'
-        ? error.message
-        : 'Failed to fetch repositories',
+      error: 'Failed to fetch repositories',
     } as ApiResponse);
-  });
+  }
 });
 
 router.get('/diagnostics', requireRole('admin', 'developer'), async (_req: AuthRequest, res: Response) => {
   try {
     const runtime = harborService.getRuntimeStatus();
-    const projects = await harborService.listProjects();
+    const projects = (await harborService.listProjects()).filter((project) => canReadHarborProject(_req, project.id, project.name));
     const repositoryGroups = await Promise.all(
       projects.map(async (project) => ({
         projectId: project.id,
@@ -92,6 +105,10 @@ router.post('/scan/:imageId', requireRole('admin', 'developer'), (req: AuthReque
         success: false,
         error: 'Image not found',
       } as ApiResponse);
+    }
+    const project = resolveImageProject(image, store.getHarborProjects());
+    if (req.user?.role !== 'admin' && (!project || !canAccessProject(req.user!, project.id, 'read'))) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
     }
 
     harborService.scanImage(image).then((scanResult) => {

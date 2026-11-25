@@ -12,6 +12,7 @@ import { monitorService } from '../../services/monitor';
 import { operationControlService, withRetry } from '../../services/operationControl';
 import { approveReleaseRequest, rollbackDeployment, submitReleaseRequest } from '../../services/deploymentRelease';
 import { createAuditExportTask } from '../../services/deploymentAuditExport';
+import { canAccessProject } from '../../services/accessControl';
 import {
   addChangeRecord,
   auditExportArtifacts,
@@ -66,6 +67,11 @@ import {
 
 const router = Router();
 
+function canReadTask(req: AuthRequest, task: DeploymentAuditExportTask) {
+  return req.user?.role === 'admin'
+    || Boolean(task.projectId && canAccessProject(req.user!, task.projectId, 'read'));
+}
+
 router.post('/:id/audit-export-tasks', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
   try {
     const result = await createAuditExportTask({
@@ -77,7 +83,7 @@ router.post('/:id/audit-export-tasks', requireRole('admin', 'developer'), async 
         reviewer: req.body?.reviewer,
         template: req.body?.template,
       },
-      user: { id: req.user!.id, name: req.user!.name },
+      user: req.user!,
     });
     if (!result.task) {
       return res.status(result.status).json({
@@ -98,7 +104,7 @@ router.post('/:id/audit-export-tasks', requireRole('admin', 'developer'), async 
   }
 });
 
-router.get('/audit-export-tasks', (req: AuthRequest, res: Response) => {
+router.get('/audit-export-tasks', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
   const status = typeof req.query.status === 'string' ? req.query.status : 'all';
   const pageRaw = typeof req.query.page === 'string' ? Number(req.query.page) : 1;
@@ -107,6 +113,7 @@ router.get('/audit-export-tasks', (req: AuthRequest, res: Response) => {
   const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 100) : 10;
 
   const filtered = auditExportTasks.filter((item) => {
+    if (!canReadTask(req, item)) return false;
     const matchesDeployment = deploymentId ? item.deploymentId === deploymentId : true;
     const matchesStatus = status === 'all' ? true : item.status === status;
     return matchesDeployment && matchesStatus;
@@ -131,7 +138,7 @@ router.get('/audit-export-tasks', (req: AuthRequest, res: Response) => {
   } as ApiResponse);
 });
 
-router.get('/audit-export-tasks/:taskId', (req: AuthRequest, res: Response) => {
+router.get('/audit-export-tasks/:taskId', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   const task = auditExportTasks.find((item) => item.id === req.params.taskId);
   if (!task) {
     return res.status(404).json({
@@ -140,19 +147,25 @@ router.get('/audit-export-tasks/:taskId', (req: AuthRequest, res: Response) => {
     } as ApiResponse);
   }
 
+  if (!canReadTask(req, task)) {
+    return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+  }
   res.json({
     success: true,
     data: task,
   } as ApiResponse);
 });
 
-router.get('/audit-export-tasks/:taskId/download', (req: AuthRequest, res: Response) => {
+router.get('/audit-export-tasks/:taskId/download', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   const task = auditExportTasks.find((item) => item.id === req.params.taskId);
   if (!task) {
     return res.status(404).json({
       success: false,
       error: 'Audit export task not found',
     } as ApiResponse);
+  }
+  if (!canReadTask(req, task)) {
+    return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
   }
   if (task.status !== 'succeeded') {
     return res.status(409).json({

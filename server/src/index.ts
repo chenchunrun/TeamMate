@@ -10,6 +10,7 @@ import { createServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { randomBytes } from 'crypto';
 
 // Import routes
 import authRoutes from './routes/auth';
@@ -29,6 +30,9 @@ import { monitorService } from './services/monitor';
 import { imagePushService } from './services/imagePush';
 import { store } from './services/store';
 import { environmentBindingService } from './services/environmentBinding';
+import { canAccessProject } from './services/accessControl';
+import { validateSecurityConfiguration } from './services/securityConfig';
+import { readinessCache } from './services/readinessCache';
 import { requestMetricsService } from './services/requestMetrics';
 import type { AuthUser } from './types';
 
@@ -37,8 +41,9 @@ import { errorHandler } from './middleware/errorHandler';
 import { authMiddleware, verifyAccessToken } from './middleware/auth';
 
 const app = express();
+validateSecurityConfiguration(process.env);
 const server = createServer(app);
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ server, maxPayload: 64 * 1024, perMessageDeflate: false });
 
 const PORT = process.env.PORT || 3001;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -160,7 +165,11 @@ const emitReady = async (req: express.Request, res: express.Response) => {
   const k8sRuntime = k8sService.getRuntimeStatus();
   const monitorRuntime = monitorService.getRuntimeStatus();
   const imagePushRuntime = imagePushService.getRuntimeStatus();
-  const imagePushCheck = await imagePushService.runSelfCheck();
+  const imagePushCheck = await readinessCache.getOrRefresh(
+    'image-push-self-check',
+    30_000,
+    () => imagePushService.runSelfCheck()
+  );
 
   const checks = [
     {
@@ -244,6 +253,9 @@ interface WSClient {
     clientType?: string;
     userAgent?: string;
   };
+  authTimer?: NodeJS.Timeout;
+  messageWindowStartedAt: number;
+  messageCount: number;
 }
 
 const clients = new Set<WSClient>();
@@ -254,6 +266,9 @@ const pendingAgentPushTasks = new Map<
     resolve: (result: { logs: string[] }) => void;
     reject: (error: Error) => void;
     timer: NodeJS.Timeout;
+    agentClient: WSClient;
+    environmentId: string;
+    userId: string;
   }
 >();
 
@@ -315,10 +330,10 @@ function authenticateClientByCookie(cookieHeader: string | undefined) {
 }
 
 function canSubscribe(client: WSClient, channel: string) {
-  if (!PROTECTED_WS_CHANNELS.has(channel)) {
+  if (!PROTECTED_WS_CHANNELS.has(channel) || client.agentSession) {
     return false;
   }
-  return Boolean(client.user || client.agentSession);
+  return Boolean(client.user);
 }
 
 imagePushService.setAgentPushExecutor((request) => {
@@ -327,7 +342,7 @@ imagePushService.setAgentPushExecutor((request) => {
     return Promise.reject(new Error('未找到在线开发机代理，请先在开发机启动 workstation-agent'));
   }
 
-  const commandId = `agent-push-${request.taskId}-${Date.now()}`;
+  const commandId = `agent-push-${randomBytes(32).toString('hex')}`;
   const payload = {
     type: 'agent_push_task',
     commandId,
@@ -339,8 +354,6 @@ imagePushService.setAgentPushExecutor((request) => {
       id: request.requestedByUserId,
       name: request.requestedByName,
     },
-    harborUsername: process.env.HARBOR_USERNAME || null,
-    harborPassword: process.env.HARBOR_PASSWORD || null,
   };
 
   return new Promise<{ logs: string[] }>((resolve, reject) => {
@@ -348,7 +361,14 @@ imagePushService.setAgentPushExecutor((request) => {
       pendingAgentPushTasks.delete(commandId);
       reject(new Error('开发机推送任务超时，请检查 agent 连接状态'));
     }, 15 * 60 * 1000);
-    pendingAgentPushTasks.set(commandId, { resolve, reject, timer });
+    pendingAgentPushTasks.set(commandId, {
+      resolve,
+      reject,
+      timer,
+      agentClient: matched.client,
+      environmentId: matched.environment.id,
+      userId: request.requestedByUserId,
+    });
 
     try {
       matched.client.ws.send(JSON.stringify(payload));
@@ -361,20 +381,53 @@ imagePushService.setAgentPushExecutor((request) => {
 });
 
 store.setNotificationListener((event) => {
-  broadcast('notification', event);
+  const notification = 'notification' in event ? event.notification : undefined;
+  broadcast('notification', event, {
+    projectId: notification?.projectId,
+    userId: notification?.userId,
+    adminOnly: !notification?.projectId && !notification?.userId,
+  });
 });
 
+const connectionCounts = new Map<string, number>();
+
 wss.on('connection', (ws, req) => {
+  const origin = req.headers.origin;
+  const remoteAddress = req.socket.remoteAddress || 'unknown';
+  const connectionCount = connectionCounts.get(remoteAddress) || 0;
+  if ((origin && !isAllowedCorsOrigin(origin)) || clients.size >= 1000 || connectionCount >= 20) {
+    ws.close(1008, 'WebSocket connection is not allowed');
+    return;
+  }
+
   const client: WSClient = {
     ws,
     subscriptions: new Set(),
     user: authenticateClientByCookie(req.headers.cookie) || undefined,
+    messageWindowStartedAt: Date.now(),
+    messageCount: 0,
   };
   clients.add(client);
+  connectionCounts.set(remoteAddress, connectionCount + 1);
+  client.authTimer = setTimeout(() => {
+    if (!client.user && !client.agentSession) ws.close(1008, 'Authentication timeout');
+  }, 10_000);
 
   console.log('WebSocket client connected');
 
+  ws.on('error', () => undefined);
+
   ws.on('message', (message: string) => {
+    const now = Date.now();
+    if (now - client.messageWindowStartedAt >= 10_000) {
+      client.messageWindowStartedAt = now;
+      client.messageCount = 0;
+    }
+    client.messageCount += 1;
+    if (client.messageCount > 60) {
+      ws.close(1008, 'Message rate limit exceeded');
+      return;
+    }
     try {
       const data = JSON.parse(message);
 
@@ -414,6 +467,11 @@ wss.on('connection', (ws, req) => {
             break;
           }
           client.user = verifyAccessToken(data.token.trim()) || undefined;
+          if (client.user) {
+            clearTimeout(client.authTimer);
+          } else {
+            client.subscriptions.clear();
+          }
           ws.send(JSON.stringify({
             type: 'auth_result',
             ok: Boolean(client.user),
@@ -468,6 +526,7 @@ wss.on('connection', (ws, req) => {
               clientType,
               userAgent,
             };
+            clearTimeout(client.authTimer);
             ws.send(
               JSON.stringify({
                 type: 'agent_auth_result',
@@ -544,6 +603,18 @@ wss.on('connection', (ws, req) => {
           if (!pending) {
             break;
           }
+          if (
+            pending.agentClient !== client
+            || client.agentSession?.environmentId !== pending.environmentId
+            || client.ws.readyState !== WebSocket.OPEN
+          ) {
+            ws.send(JSON.stringify({
+              type: 'agent_push_result_error',
+              error: 'unauthorized agent result',
+              timestamp: new Date().toISOString(),
+            }));
+            break;
+          }
           clearTimeout(pending.timer);
           pendingAgentPushTasks.delete(commandId);
           if (data.ok) {
@@ -567,7 +638,18 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('close', () => {
+    clearTimeout(client.authTimer);
     clients.delete(client);
+    const count = connectionCounts.get(remoteAddress) || 1;
+    if (count <= 1) connectionCounts.delete(remoteAddress);
+    else connectionCounts.set(remoteAddress, count - 1);
+    for (const [commandId, pending] of pendingAgentPushTasks.entries()) {
+      if (pending.agentClient === client) {
+        clearTimeout(pending.timer);
+        pendingAgentPushTasks.delete(commandId);
+        pending.reject(new Error('开发机连接已断开'));
+      }
+    }
     console.log('WebSocket client disconnected');
   });
 
@@ -575,19 +657,42 @@ wss.on('connection', (ws, req) => {
   ws.send(JSON.stringify({ type: 'connected', timestamp: new Date().toISOString() }));
 });
 
+export interface BroadcastAudience {
+  projectId?: string;
+  userId?: string;
+  adminOnly?: boolean;
+}
+
+function canReceiveBroadcast(client: WSClient, audience: BroadcastAudience): boolean {
+  if (!client.user || client.agentSession) return false;
+  const current = store.getUserById(client.user.id);
+  if (!current || current.sessionVersion !== client.user.sessionVersion) return false;
+  client.user = {
+    id: current.id,
+    email: current.email,
+    name: current.name,
+    role: current.role,
+    avatar: current.avatar,
+    sessionVersion: current.sessionVersion,
+  };
+  if (current.role === 'admin') return true;
+  if (audience.adminOnly) return false;
+  if (audience.userId && current.id !== audience.userId) return false;
+  if (audience.projectId && !canAccessProject(client.user, audience.projectId, 'read')) return false;
+  return Boolean(audience.userId || audience.projectId);
+}
+
 // Broadcast function for real-time updates
-export function broadcast(channel: string, data: any) {
+export function broadcast(
+  channel: string,
+  data: any,
+  audience: BroadcastAudience = { adminOnly: true }
+) {
   const message = JSON.stringify({ channel, data, timestamp: new Date().toISOString() });
   clients.forEach((client) => {
-    if (!client.subscriptions.has(channel) || client.ws.readyState !== WebSocket.OPEN) {
-      return;
-    }
-    if (!canSubscribe(client, channel)) {
-      return;
-    }
-    if (client.ws.readyState === WebSocket.OPEN) {
-      client.ws.send(message);
-    }
+    if (!client.subscriptions.has(channel) || client.ws.readyState !== WebSocket.OPEN) return;
+    if (!canSubscribe(client, channel) || !canReceiveBroadcast(client, audience)) return;
+    client.ws.send(message);
   });
 }
 

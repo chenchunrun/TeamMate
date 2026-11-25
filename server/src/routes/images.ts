@@ -10,6 +10,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { join } from 'path';
 import { loadDocument, saveDocument } from '../services/persistence/documentStore';
 import { broadcast } from '../index';
+import { canAccessProject, resolveImageProject } from '../services/accessControl';
 
 const router = Router();
 const pushApprovalRequests: ImagePushApprovalRequest[] = [];
@@ -59,8 +60,26 @@ function loadPersistedPushRequests() {
 
 loadPersistedPushRequests();
 
+function broadcastImage(payload: Record<string, unknown>) {
+  const task = payload.task as { targetProject?: string } | undefined;
+  const request = payload.request as { targetProject?: string } | undefined;
+  const reference = task?.targetProject || request?.targetProject;
+  const project = store.getTeamProjects().find(
+    (item) => item.id === reference || item.harborProjectId === reference
+  );
+  broadcast('image', payload, project ? { projectId: project.id } : { adminOnly: true });
+}
+
+function canReadPushTask(req: AuthRequest, task: { targetProject: string }) {
+  if (req.user?.role === 'admin') return true;
+  const project = store.getTeamProjects().find(
+    (item) => item.id === task.targetProject || item.harborProjectId === task.targetProject
+  );
+  return Boolean(project && canAccessProject(req.user!, project.id, 'read'));
+}
+
 imagePushService.setTaskListener((task) => {
-  broadcast('image', {
+  broadcastImage({
     type: 'task_updated',
     task,
   });
@@ -68,10 +87,15 @@ imagePushService.setTaskListener((task) => {
 
 // Get all images
 router.get('/', (req: AuthRequest, res: Response) => {
-  harborService.listImages().then((images) => {
+  Promise.all([harborService.listImages(), harborService.listProjects()]).then(([images, harborProjects]) => {
+    const visible = images.filter((image) => {
+      if (req.user?.role === 'admin') return true;
+      const project = resolveImageProject(image, harborProjects);
+      return Boolean(project && canAccessProject(req.user!, project.id, 'read'));
+    });
     res.json({
       success: true,
-      data: images,
+      data: visible,
     } as ApiResponse);
   }).catch(() => {
     res.status(500).json({
@@ -84,7 +108,7 @@ router.get('/', (req: AuthRequest, res: Response) => {
 router.get('/push-tasks', (req: AuthRequest, res: Response) => {
   res.json({
     success: true,
-    data: imagePushService.listTasks(),
+    data: imagePushService.listTasks().filter((task) => canReadPushTask(req, task)),
   } as ApiResponse);
 });
 
@@ -95,6 +119,9 @@ router.get('/push-tasks/:id', (req: AuthRequest, res: Response) => {
       success: false,
       error: 'Push task not found',
     } as ApiResponse);
+  }
+  if (!canReadPushTask(req, task)) {
+    return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
   }
 
   res.json({
@@ -131,6 +158,16 @@ router.post(
         success: false,
         error: errors.array()[0].msg,
       } as ApiResponse);
+    }
+
+    const teamProject = store.getTeamProjects().find(
+      (project) => project.id === req.body.targetProject || project.harborProjectId === req.body.targetProject
+    );
+    if (!teamProject) {
+      return res.status(404).json({ success: false, error: 'Target project not found' } as ApiResponse);
+    }
+    if (!canAccessProject(req.user!, teamProject.id, 'write')) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
     }
 
     const idempotencyKey = req.header('Idempotency-Key');
@@ -198,7 +235,7 @@ router.post(
       };
       pushApprovalRequests.unshift(requestEntry);
       persistPushRequests();
-      broadcast('image', {
+      broadcastImage({
         type: 'request_updated',
         request: requestEntry,
       });
@@ -212,7 +249,7 @@ router.post(
           requestEntry.status = 'failed';
           requestEntry.error = 'Target Harbor project not found';
           persistPushRequests();
-          broadcast('image', {
+          broadcastImage({
             type: 'request_updated',
             request: requestEntry,
           });
@@ -249,7 +286,7 @@ router.post(
             name: req.user!.name,
           };
           persistPushRequests();
-          broadcast('image', {
+          broadcastImage({
             type: 'request_updated',
             request: requestEntry,
           });
@@ -267,7 +304,7 @@ router.post(
           requestEntry.status = 'failed';
           requestEntry.error = error instanceof Error ? error.message : 'Failed to execute push task';
           persistPushRequests();
-          broadcast('image', {
+          broadcastImage({
             type: 'request_updated',
             request: requestEntry,
           });
@@ -352,7 +389,7 @@ router.post('/push-requests/:id/approve', requireRole('admin'), async (req: Auth
     requestEntry.reviewedAt = new Date().toISOString();
     requestEntry.reviewComment = typeof req.body?.comment === 'string' ? req.body.comment : '审批通过';
     persistPushRequests();
-    broadcast('image', {
+    broadcastImage({
       type: 'request_updated',
       request: requestEntry,
     });
@@ -373,7 +410,7 @@ router.post('/push-requests/:id/approve', requireRole('admin'), async (req: Auth
     requestEntry.taskId = task.id;
     requestEntry.status = 'executed';
     persistPushRequests();
-    broadcast('image', {
+    broadcastImage({
       type: 'request_updated',
       request: requestEntry,
     });
@@ -399,7 +436,7 @@ router.post('/push-requests/:id/approve', requireRole('admin'), async (req: Auth
     requestEntry.status = 'failed';
     requestEntry.error = error instanceof Error ? error.message : 'Failed to execute push task';
     persistPushRequests();
-    broadcast('image', {
+    broadcastImage({
       type: 'request_updated',
       request: requestEntry,
     });
@@ -434,7 +471,7 @@ router.post('/push-requests/:id/reject', requireRole('admin'), (req: AuthRequest
   requestEntry.reviewedAt = new Date().toISOString();
   requestEntry.reviewComment = typeof req.body?.comment === 'string' ? req.body.comment : '审批驳回';
   persistPushRequests();
-  broadcast('image', {
+  broadcastImage({
     type: 'request_updated',
     request: requestEntry,
   });
@@ -502,6 +539,10 @@ router.get('/:id', (req: AuthRequest, res: Response) => {
         success: false,
         error: 'Image not found',
       } as ApiResponse);
+    }
+    const project = resolveImageProject(image, store.getHarborProjects());
+    if (req.user?.role !== 'admin' && (!project || !canAccessProject(req.user!, project.id, 'read'))) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
     }
     res.json({
       success: true,
@@ -610,7 +651,7 @@ router.post(
         data: task,
         message: 'Image push task created',
       } as ApiResponse;
-      broadcast('image', {
+      broadcastImage({
         type: 'task_updated',
         task,
       });
@@ -647,7 +688,7 @@ router.delete('/:id', requireRole('admin'), (req: AuthRequest, res: Response) =>
     }
 
     await harborService.deleteImage(image);
-    broadcast('image', {
+    broadcastImage({
       type: 'image_deleted',
       imageId: req.params.id,
     });

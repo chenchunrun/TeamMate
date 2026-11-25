@@ -638,6 +638,7 @@ export const api = {
     name: string;
     description?: string;
     harborProjectId?: string;
+    namespaces?: string[];
   }) {
     return request<Omit<TeamProject, 'members'> & { members: string[] }>('/permissions/projects', {
       method: 'POST',
@@ -924,19 +925,6 @@ export const api = {
     return request<ActivityLog[]>(`/monitor/activities?${query.toString()}`);
   },
 
-  createActivity(payload: {
-    action: string;
-    resource: string;
-    resourceId: string;
-    details: string;
-    type?: 'info' | 'success' | 'warning' | 'error';
-  }) {
-    return request<ActivityLog>('/monitor/activities', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
   getImages() {
     return request<Image[]>('/images');
   },
@@ -1013,6 +1001,7 @@ export const api = {
   },
 
   createDeployment(payload: {
+    projectId: string;
     name: string;
     namespace: string;
     image: string;
@@ -1038,14 +1027,14 @@ export const api = {
     });
   },
 
-  importDeploymentManifest(payload: { manifest: string }) {
+  importDeploymentManifest(payload: { manifest: string; projectId: string }) {
     return request<DeploymentManifestImportResult>('/deployments/import-manifest', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
-  validateDeploymentManifest(payload: { manifest: string }) {
+  validateDeploymentManifest(payload: { manifest: string; projectId: string }) {
     return request<DeploymentManifestValidationResult>('/deployments/import-manifest/validate', {
       method: 'POST',
       body: JSON.stringify(payload),

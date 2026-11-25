@@ -75,7 +75,6 @@ export function PlatformSettings() {
     currentUser,
     setActiveModule,
     setMonitorContext,
-    addActivityLog,
     setPlatformProfile,
     focusedPlatformRollbackApprovalId,
     setFocusedPlatformRollbackApprovalId,
@@ -640,27 +639,6 @@ export function PlatformSettings() {
         createdAt: now,
       };
       setMonitorContext(context);
-      void api.createActivity({
-        action: '入口排障跳转',
-        resource: 'platform-ingress',
-        resourceId: `${platformIngressDeployResult.namespace}/${platformIngressDeployResult.appName}`,
-        details: `平台入口校验超时，跳转运维监控（host=${platformIngressDeployResult.ingressHost || 'n/a'}）`,
-        type: 'warning',
-      }).then((activity) => {
-        addActivityLog(activity);
-      }).catch(() => {
-        addActivityLog({
-          id: `activity-platform-ingress-timeout-${Date.now()}`,
-          userId: currentUser?.id || 'system',
-          userName: currentUser?.name || '系统',
-          action: '入口排障跳转',
-          resource: 'platform-ingress',
-          resourceId: `${platformIngressDeployResult.namespace}/${platformIngressDeployResult.appName}`,
-          details: `平台入口校验超时，跳转运维监控（host=${platformIngressDeployResult.ingressHost || 'n/a'}）`,
-          timestamp: now,
-          type: 'warning',
-        });
-      });
     }
     setActiveModule('monitor');
   }

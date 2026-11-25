@@ -4,6 +4,8 @@ import { body, validationResult } from 'express-validator';
 import { AuthRequest, requireRole } from '../middleware/auth';
 import { store } from '../services/store';
 import { ApiResponse, User } from '../types';
+import { passwordSchema } from '../services/passwordPolicy';
+import { revokeUserSessions } from './auth';
 
 const router = Router();
 
@@ -79,7 +81,13 @@ router.put(
     body('email').optional().isEmail().withMessage('Valid email is required'),
     body('avatar').optional().isString().isLength({ min: 1, max: 1024 }).withMessage('Avatar is invalid'),
     body('currentPassword').optional().isString().isLength({ min: 6 }).withMessage('Current password is invalid'),
-    body('newPassword').optional().isString().isLength({ min: 6 }).withMessage('New password must be at least 6 characters'),
+    body('newPassword').optional().custom((value) => {
+      const result = passwordSchema.safeParse(value);
+      if (!result.success) {
+        throw new Error(result.error.issues[0]?.message || 'Password validation failed');
+      }
+      return true;
+    }),
   ],
   async (req: AuthRequest, res: Response) => {
     const errors = validationResult(req);
@@ -158,6 +166,10 @@ router.put(
           success: false,
           error: 'User not found',
         } as ApiResponse);
+      }
+
+      if (newPassword) {
+        revokeUserSessions(user.id);
       }
 
       store.addActivityLog({

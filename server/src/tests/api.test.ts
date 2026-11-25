@@ -349,8 +349,9 @@ describe('API Endpoints', () => {
         .post('/api/deployments')
         .set('Authorization', `Bearer ${token}`)
         .send({
+          projectId: '1',
           name: 'test-deployment',
-          namespace: 'default',
+          namespace: 'ai-platform',
           image: 'harbor.company.com/test/image:latest',
           replicas: 1,
           ports: [{ containerPort: 8080, servicePort: 80, protocol: 'TCP' }],
@@ -368,8 +369,9 @@ describe('API Endpoints', () => {
         .post('/api/deployments')
         .set('Authorization', `Bearer ${token}`)
         .send({
+          projectId: '1',
           name: `office-ingress-auto-${Date.now()}`,
-          namespace: 'default',
+          namespace: 'ai-platform',
           image: 'harbor.company.com/test/image:latest',
           replicas: 1,
           ports: [{ containerPort: 8080, servicePort: 80, protocol: 'TCP' }],
@@ -389,8 +391,9 @@ describe('API Endpoints', () => {
         .post('/api/deployments')
         .set('Authorization', `Bearer ${token}`)
         .send({
+          projectId: '1',
           name: `office-ingress-reject-${Date.now()}`,
-          namespace: 'default',
+          namespace: 'ai-platform',
           image: 'harbor.company.com/test/image:latest',
           replicas: 1,
           ports: [{ containerPort: 8080, servicePort: 80, protocol: 'TCP' }],
@@ -407,8 +410,9 @@ describe('API Endpoints', () => {
     it('should replay deployment creation with same idempotency key', async () => {
       const idempotencyKey = `deploy-create-${Date.now()}`;
       const payload = {
+        projectId: '1',
         name: `test-deployment-${Date.now()}`,
-        namespace: 'default',
+        namespace: 'ai-platform',
         image: 'harbor.company.com/test/image:latest',
         replicas: 1,
         ports: [{ containerPort: 8080, servicePort: 80, protocol: 'TCP' }],
@@ -1488,6 +1492,16 @@ describe('API Endpoints', () => {
       deploymentId = deploymentsResponse.body.data[0].id;
     });
 
+    function addActivity(input: {
+      action: string;
+      resource: string;
+      resourceId: string;
+      details: string;
+      type: 'info' | 'success' | 'warning' | 'error';
+    }) {
+      return store.addActivityLog({ ...input, userId: '1', userName: '张三' });
+    }
+
     it('should return activity logs', async () => {
       const response = await request(app)
         .get('/api/monitor/activities')
@@ -1498,7 +1512,7 @@ describe('API Endpoints', () => {
       expect(Array.isArray(response.body.data)).toBe(true);
     });
 
-    it('should create activity log', async () => {
+    it('should reject client-created activity logs', async () => {
       const response = await request(app)
         .post('/api/monitor/activities')
         .set('Authorization', `Bearer ${token}`)
@@ -1510,23 +1524,17 @@ describe('API Endpoints', () => {
           type: 'warning',
         });
 
-      expect(response.status).toBe(201);
-      expect(response.body.success).toBe(true);
-      expect(response.body.data.action).toBe('入口排障跳转');
-      expect(response.body.data.type).toBe('warning');
+      expect(response.status).toBe(404);
     });
 
     it('should filter activity logs by resource and type', async () => {
-      await request(app)
-        .post('/api/monitor/activities')
-        .set('Authorization', `Bearer ${token}`)
-        .send({
-          action: '入口排障跳转',
-          resource: 'platform-ingress',
-          resourceId: 'teamwork-system/teamwork-platform',
-          details: '平台入口校验超时，跳转运维监控',
-          type: 'warning',
-        });
+      addActivity({
+        action: '入口排障跳转',
+        resource: 'platform-ingress',
+        resourceId: 'teamwork-system/teamwork-platform',
+        details: '平台入口校验超时，跳转运维监控',
+        type: 'warning',
+      });
 
       const response = await request(app)
         .get('/api/monitor/activities?limit=10&resource=platform-ingress&type=warning')
@@ -1542,16 +1550,13 @@ describe('API Endpoints', () => {
     });
 
     it('should list and export ops audits with filters', async () => {
-      await request(app)
-        .post('/api/monitor/activities')
-        .set('Authorization', `Bearer ${token}`)
-        .send({
-          action: '重启部署',
-          resource: '部署',
-          resourceId: deploymentId,
-          details: '监控异常联动触发重启',
-          type: 'warning',
-        });
+      addActivity({
+        action: '重启部署',
+        resource: '部署',
+        resourceId: deploymentId,
+        details: '监控异常联动触发重启',
+        type: 'warning',
+      });
 
       const listResponse = await request(app)
         .get('/api/monitor/ops-audits')
@@ -1586,16 +1591,13 @@ describe('API Endpoints', () => {
 
     it('should list and export audit digest verifications with filters', async () => {
       const taskId = `task-${Date.now()}`;
-      await request(app)
-        .post('/api/monitor/activities')
-        .set('Authorization', `Bearer ${token}`)
-        .send({
-          action: '校验审计摘要',
-          resource: '部署',
-          resourceId: deploymentId,
-          details: `审计任务 ${taskId} 摘要不一致: abc123def456，期望 ff77ee66dd55...`,
-          type: 'warning',
-        });
+      addActivity({
+        action: '校验审计摘要',
+        resource: '部署',
+        resourceId: deploymentId,
+        details: `审计任务 ${taskId} 摘要不一致: abc123def456，期望 ff77ee66dd55...`,
+        type: 'warning',
+      });
 
       const listResponse = await request(app)
         .get('/api/monitor/audit-digest-verifications')
@@ -1631,36 +1633,27 @@ describe('API Endpoints', () => {
     });
 
     it('should aggregate digest consecutive failure alerts into dashboard governance', async () => {
-      await request(app)
-        .post('/api/monitor/activities')
-        .set('Authorization', `Bearer ${token}`)
-        .send({
-          action: '校验审计摘要',
-          resource: '部署',
-          resourceId: deploymentId,
-          details: '审计任务 task-a 摘要不一致: aaa111，期望 bbb222...',
-          type: 'warning',
-        });
-      await request(app)
-        .post('/api/monitor/activities')
-        .set('Authorization', `Bearer ${token}`)
-        .send({
-          action: '校验审计摘要',
-          resource: '部署',
-          resourceId: deploymentId,
-          details: '审计任务 task-b 摘要不一致: ccc333，期望 ddd444...',
-          type: 'warning',
-        });
-      await request(app)
-        .post('/api/monitor/activities')
-        .set('Authorization', `Bearer ${token}`)
-        .send({
-          action: '校验审计摘要',
-          resource: '部署',
-          resourceId: deploymentId,
-          details: '审计任务 task-c 校验失败: 网络超时',
-          type: 'warning',
-        });
+      addActivity({
+        action: '校验审计摘要',
+        resource: '部署',
+        resourceId: deploymentId,
+        details: '审计任务 task-a 摘要不一致: aaa111，期望 bbb222...',
+        type: 'warning',
+      });
+      addActivity({
+        action: '校验审计摘要',
+        resource: '部署',
+        resourceId: deploymentId,
+        details: '审计任务 task-b 摘要不一致: ccc333，期望 ddd444...',
+        type: 'warning',
+      });
+      addActivity({
+        action: '校验审计摘要',
+        resource: '部署',
+        resourceId: deploymentId,
+        details: '审计任务 task-c 校验失败: 网络超时',
+        type: 'warning',
+      });
 
       const dashboardResponse = await request(app)
         .get('/api/monitor/dashboard')
@@ -1673,36 +1666,27 @@ describe('API Endpoints', () => {
     });
 
     it('should handle and reopen digest governance alert', async () => {
-      await request(app)
-        .post('/api/monitor/activities')
-        .set('Authorization', `Bearer ${token}`)
-        .send({
-          action: '校验审计摘要',
-          resource: '部署',
-          resourceId: deploymentId,
-          details: '审计任务 task-d 摘要不一致: aaa111，期望 bbb222...',
-          type: 'warning',
-        });
-      await request(app)
-        .post('/api/monitor/activities')
-        .set('Authorization', `Bearer ${token}`)
-        .send({
-          action: '校验审计摘要',
-          resource: '部署',
-          resourceId: deploymentId,
-          details: '审计任务 task-e 摘要不一致: ccc333，期望 ddd444...',
-          type: 'warning',
-        });
-      await request(app)
-        .post('/api/monitor/activities')
-        .set('Authorization', `Bearer ${token}`)
-        .send({
-          action: '校验审计摘要',
-          resource: '部署',
-          resourceId: deploymentId,
-          details: '审计任务 task-f 校验失败: 网络超时',
-          type: 'warning',
-        });
+      addActivity({
+        action: '校验审计摘要',
+        resource: '部署',
+        resourceId: deploymentId,
+        details: '审计任务 task-d 摘要不一致: aaa111，期望 bbb222...',
+        type: 'warning',
+      });
+      addActivity({
+        action: '校验审计摘要',
+        resource: '部署',
+        resourceId: deploymentId,
+        details: '审计任务 task-e 摘要不一致: ccc333，期望 ddd444...',
+        type: 'warning',
+      });
+      addActivity({
+        action: '校验审计摘要',
+        resource: '部署',
+        resourceId: deploymentId,
+        details: '审计任务 task-f 校验失败: 网络超时',
+        type: 'warning',
+      });
 
       const listResponse = await request(app)
         .get('/api/monitor/audit-digest-alerts?status=open&limit=10')

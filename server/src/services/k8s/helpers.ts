@@ -163,8 +163,13 @@ export function buildEventHint(ctx: K8sContext, reason: string, message: string)
 
 export function isNotFoundError(ctx: K8sContext, error: unknown) {
     const statusCode = (error as { statusCode?: number })?.statusCode;
-    const code = (error as { body?: { code?: number } })?.body?.code;
-    return statusCode === 404 || code === 404;
+    const exceptionCode = (error as { code?: number })?.code;
+    const bodyCode = (error as { body?: { code?: number } })?.body?.code;
+    return statusCode === 404 || exceptionCode === 404 || bodyCode === 404;
+  }
+
+export function k8sPatchOptions(contentType: 'application/merge-patch+json' | 'application/strategic-merge-patch+json') {
+    return k8s.setHeaderOptions('Content-Type', contentType);
   }
 
 export function toK8sErrorMessage(ctx: K8sContext, error: unknown) {

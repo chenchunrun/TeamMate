@@ -1,5 +1,6 @@
 import { K8sContext } from './k8s/context';
 import type {
+  AuthUser,
   Deployment,
   DeploymentConfig,
   DeploymentHealthCheckReport,
@@ -97,13 +98,15 @@ class K8sService {
 
   async applyDeploymentManifestBundle(
     manifest: string,
-    createdBy: string
+    createdBy: string,
+    projectId: string,
+    user: AuthUser
   ): Promise<DeploymentManifestImportResult>{
-    return applyDeploymentManifestBundleImpl(this.ctx, manifest, createdBy);
+    return applyDeploymentManifestBundleImpl(this.ctx, manifest, createdBy, projectId, user);
   }
 
-  validateDeploymentManifestBundle(manifest: string): DeploymentManifestValidationResult{
-    return validateDeploymentManifestBundleImpl(this.ctx, manifest);
+  validateDeploymentManifestBundle(manifest: string, projectId: string, user: AuthUser): DeploymentManifestValidationResult{
+    return validateDeploymentManifestBundleImpl(this.ctx, manifest, projectId, user);
   }
 
   async runDeploymentHealthChecks(
