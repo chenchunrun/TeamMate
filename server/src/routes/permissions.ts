@@ -6,6 +6,9 @@ import { ApiResponse } from '../types';
 import { inviteMailer } from '../services/inviteMailer';
 import { invitationsService } from '../services/invitations';
 import { harborService } from '../services/harbor';
+import { revokeUserSessions } from './auth';
+import { canAccessProject, getVisibleProjects } from '../services/accessControl';
+import { resolvePublicBaseUrl } from '../services/securityConfig';
 
 const router = Router();
 
@@ -21,8 +24,13 @@ const platformRolePermissions = {
   viewer: ['image:read', 'deployment:read', 'monitor:read'],
 } as const;
 
+function sanitizeUser<T extends { password?: string }>(user: T): Omit<T, 'password'> {
+  const { password, ...safe } = user;
+  return safe;
+}
+
 function buildInviteAcceptUrl(req: AuthRequest, token: string) {
-  const base = process.env.INVITE_ACCEPT_URL || `${req.protocol}://${req.get('host')}/`;
+  const base = process.env.INVITE_ACCEPT_URL || `${resolvePublicBaseUrl(req)}/`;
   // Use path parameter instead of query string to avoid token leakage in logs
   return `${base.replace(/\/$/, '')}/invitations/accept/${encodeURIComponent(token)}`;
 }
@@ -39,7 +47,7 @@ function toHarborProjectId(value: string) {
 // Get team projects
 router.get('/projects', (req: AuthRequest, res: Response) => {
   try {
-    const projects = store.getTeamProjects();
+    const projects = getVisibleProjects(req.user!);
     res.json({
       success: true,
       data: projects,
@@ -59,6 +67,7 @@ router.post(
     body('name').notEmpty().withMessage('Project name is required'),
     body('description').optional().isString().withMessage('Description must be a string'),
     body('harborProjectId').optional().isString().withMessage('Harbor project id must be a string'),
+    body('namespaces').optional().isArray().withMessage('Namespaces must be an array'),
   ],
   (req: AuthRequest, res: Response) => {
     const errors = validationResult(req);
@@ -70,10 +79,11 @@ router.post(
     }
 
     try {
-      const { name, description = '', harborProjectId } = req.body as {
+      const { name, description = '', harborProjectId, namespaces = [] } = req.body as {
         name: string;
         description?: string;
         harborProjectId?: string;
+        namespaces?: string[];
       };
 
       const normalizedName = name.trim();
@@ -103,6 +113,7 @@ router.post(
         name: normalizedName,
         description: description.trim(),
         harborProjectId: resolvedHarborProjectId,
+        namespaces: Array.from(new Set(namespaces.map((item) => String(item).trim()).filter(Boolean))),
         members: req.user ? [req.user.id] : [],
       });
 
@@ -133,7 +144,7 @@ router.get('/harbor-access', (req: AuthRequest, res: Response) => {
   try {
     const users = store.getUsers();
     const userMap = new Map(users.map((user) => [user.id, user]));
-    const projects = store.getTeamProjects();
+    const projects = getVisibleProjects(req.user!);
 
     const report = {
       generatedAt: new Date().toISOString(),
@@ -279,6 +290,9 @@ router.get('/projects/:id', (req: AuthRequest, res: Response) => {
         success: false,
         error: 'Project not found',
       } as ApiResponse);
+    }
+    if (!canAccessProject(req.user!, project.id, 'read')) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
     }
     res.json({
       success: true,
@@ -442,9 +456,9 @@ router.delete('/projects/:id/members/:userId', requireRole('admin'), async (req:
       data: updatedProject,
     } as ApiResponse);
   } catch (error) {
-    return res.status(500).json({
+    return res.status(502).json({
       success: false,
-      error: 'Failed to remove project member',
+      error: 'Harbor permission synchronization failed; review the pending operation and retry',
     } as ApiResponse);
   }
 });
@@ -471,7 +485,7 @@ router.post(
     try {
       const { name, email, role, projectId } = req.body;
       const project = store.getTeamProjectById(projectId);
-      const defaultAcceptUrl = process.env.INVITE_ACCEPT_URL || `${req.protocol}://${req.get('host')}/`;
+      const defaultAcceptUrl = process.env.INVITE_ACCEPT_URL || `${resolvePublicBaseUrl(req)}/`;
       if (!project) {
         return res.status(404).json({
           success: false,
@@ -483,6 +497,7 @@ router.post(
       if (existing) {
         store.addUserToTeamProject(projectId, existing.id);
         const updated = store.updateUser(existing.id, { role }) ?? existing;
+        revokeUserSessions(updated.id);
         await harborService.ensureProjectMember(project.harborProjectId, updated.email, updated.role);
         const mailResult = await inviteMailer.sendInvite({
           to: updated.email,
@@ -506,7 +521,7 @@ router.post(
         return res.status(200).json({
           success: true,
           data: {
-            ...updated,
+            ...sanitizeUser(updated),
             inviteAcceptUrl: defaultAcceptUrl,
             invitedExistingUser: true,
             mailMode: mailResult.mode,
@@ -555,7 +570,7 @@ router.post(
       res.status(201).json({
         success: true,
         data: {
-          ...user,
+          ...sanitizeUser(user),
           inviteToken: invitation.token,
           inviteExpiresAt: invitation.expiresAt,
           inviteAcceptUrl: acceptUrl,
@@ -568,9 +583,9 @@ router.post(
         message: mailResult.mode === 'smtp' ? '邀请邮件已发送，成员已加入项目' : '成员已加入项目（邮件模拟发送）',
       } as ApiResponse);
     } catch (error) {
-      res.status(500).json({
+      res.status(502).json({
         success: false,
-        error: 'Failed to invite user',
+        error: 'Harbor permission synchronization failed; review the pending operation and retry',
       } as ApiResponse);
     }
   }
@@ -588,6 +603,9 @@ router.put('/users/:id/role', requireRole('admin'), async (req: AuthRequest, res
     }
 
     const user = store.updateUser(req.params.id, { role });
+    if (user) {
+      revokeUserSessions(user.id);
+    }
     if (!user) {
       return res.status(404).json({
         success: false,
@@ -612,12 +630,12 @@ router.put('/users/:id/role', requireRole('admin'), async (req: AuthRequest, res
 
     res.json({
       success: true,
-      data: user,
+      data: sanitizeUser(user),
     } as ApiResponse);
   } catch (error) {
-    res.status(500).json({
+    res.status(502).json({
       success: false,
-      error: 'Failed to update user role',
+      error: 'Harbor permission synchronization failed; review the pending operation and retry',
     } as ApiResponse);
   }
 });
@@ -660,9 +678,9 @@ router.delete('/users/:id', requireRole('admin'), async (req: AuthRequest, res: 
       message: 'User deleted successfully',
     } as ApiResponse);
   } catch (error) {
-    res.status(500).json({
+    res.status(502).json({
       success: false,
-      error: 'Failed to delete user',
+      error: 'Harbor permission synchronization failed; review the pending operation and retry',
     } as ApiResponse);
   }
 });

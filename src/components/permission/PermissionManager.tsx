@@ -117,6 +117,7 @@ export function PermissionManager() {
   const [projectName, setProjectName] = useState('');
   const [projectDescription, setProjectDescription] = useState('');
   const [projectHarborId, setProjectHarborId] = useState('');
+  const [projectNamespaces, setProjectNamespaces] = useState('');
   const [showProjectMembersDialog, setShowProjectMembersDialog] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [pendingMemberId, setPendingMemberId] = useState('');
@@ -343,12 +344,14 @@ export function PermissionManager() {
         name: projectName.trim(),
         description: projectDescription.trim(),
         harborProjectId: projectHarborId.trim() || undefined,
+        namespaces: projectNamespaces.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean),
       });
       await reloadPermissionData();
       setShowCreateProjectDialog(false);
       setProjectName('');
       setProjectDescription('');
       setProjectHarborId('');
+      setProjectNamespaces('');
       setInviteProject(created.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : '创建项目失败');
@@ -455,6 +458,16 @@ export function PermissionManager() {
                     placeholder="如：smart-service（留空则按项目名生成）"
                     className="bg-[#2a2c38] border-[#474951] text-white mt-1"
                   />
+                </div>
+                <div>
+                  <Label className="text-[#d5d5d5]">允许的命名空间（逗号或空格分隔）</Label>
+                  <Input
+                    value={projectNamespaces}
+                    onChange={(e) => setProjectNamespaces(e.target.value)}
+                    placeholder="如：production, staging, ai-platform"
+                    className="bg-[#2a2c38] border-[#474951] text-white mt-1"
+                  />
+                  <p className="mt-1 text-xs text-[#9ca3af]">留空表示项目尚未开放部署；管理员可后续配置。</p>
                 </div>
               </div>
               <DialogFooter className="mt-6">

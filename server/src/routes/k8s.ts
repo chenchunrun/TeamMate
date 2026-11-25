@@ -2,8 +2,14 @@ import { Router, Response } from 'express';
 import { AuthRequest, requireRole } from '../middleware/auth';
 import { ApiResponse } from '../types';
 import { k8sService } from '../services/k8s';
+import { getVisibleProjects } from '../services/accessControl';
 
 const router = Router();
+
+function canReadNamespace(req: AuthRequest, namespace: string): boolean {
+  if (req.user?.role === 'admin') return true;
+  return getVisibleProjects(req.user!).some((project) => project.namespaces.includes(namespace));
+}
 
 // Get cluster info
 router.get('/cluster', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
@@ -24,7 +30,7 @@ router.get('/diagnostics', requireRole('admin', 'developer'), async (_req: AuthR
   try {
     const runtime = k8sService.getRuntimeStatus();
     const cluster = await k8sService.getClusterInfo();
-    const namespaces = await k8sService.listNamespaces();
+    const namespaces = (await k8sService.listNamespaces()).filter((namespace) => canReadNamespace(_req, namespace.name));
 
     const namespaceDiagnostics = await Promise.all(
       namespaces.map(async (namespace) => {
@@ -87,7 +93,7 @@ router.get('/namespaces', requireRole('admin', 'developer'), (req: AuthRequest, 
   k8sService.listNamespaces().then((namespaces) => {
     res.json({
       success: true,
-      data: namespaces,
+      data: namespaces.filter((namespace) => canReadNamespace(req, namespace.name)),
     } as ApiResponse);
   }).catch(() => {
     res.status(500).json({
@@ -99,6 +105,9 @@ router.get('/namespaces', requireRole('admin', 'developer'), (req: AuthRequest, 
 
 // Get pods for a namespace
 router.get('/namespaces/:namespace/pods', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+  if (!canReadNamespace(req, req.params.namespace)) {
+    return res.status(403).json({ success: false, error: 'Namespace access denied' } as ApiResponse);
+  }
   k8sService.listPods(req.params.namespace).then((pods) => {
     res.json({
       success: true,
@@ -113,6 +122,9 @@ router.get('/namespaces/:namespace/pods', requireRole('admin', 'developer'), (re
 });
 
 router.get('/namespaces/:namespace/pods/:pod/logs', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+  if (!canReadNamespace(req, req.params.namespace)) {
+    return res.status(403).json({ success: false, error: 'Namespace access denied' } as ApiResponse);
+  }
   const tailLines = Number(req.query.tailLines) || 200;
   const container = typeof req.query.container === 'string' ? req.query.container : undefined;
 
@@ -131,6 +143,9 @@ router.get('/namespaces/:namespace/pods/:pod/logs', requireRole('admin', 'develo
 
 // Get services for a namespace
 router.get('/namespaces/:namespace/services', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+  if (!canReadNamespace(req, req.params.namespace)) {
+    return res.status(403).json({ success: false, error: 'Namespace access denied' } as ApiResponse);
+  }
   k8sService.listServices(req.params.namespace).then((services) => {
     res.json({
       success: true,
@@ -146,6 +161,9 @@ router.get('/namespaces/:namespace/services', requireRole('admin', 'developer'),
 
 // Get ingresses for a namespace
 router.get('/namespaces/:namespace/ingresses', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+  if (!canReadNamespace(req, req.params.namespace)) {
+    return res.status(403).json({ success: false, error: 'Namespace access denied' } as ApiResponse);
+  }
   k8sService.listIngresses(req.params.namespace).then((ingresses) => {
     res.json({
       success: true,

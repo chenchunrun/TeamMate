@@ -22,6 +22,7 @@ import type {
 import type { K8sProviderMode } from './context';
 import type { K8sContext } from './context';
 import { findDeploymentByName, getDeploymentById } from './workloads';
+import { k8sPatchOptions } from './helpers';
 
 export async function restartDeployment(ctx: K8sContext, id: string): Promise<Deployment | undefined> {
     if (ctx.mode === 'mock' || !ctx.appsApi) {
@@ -36,9 +37,10 @@ export async function restartDeployment(ctx: K8sContext, id: string): Promise<De
     const deployment = await getDeploymentById(ctx, id);
     if (!deployment) return undefined;
     await ctx.appsApi.patchNamespacedDeployment(
-      deployment.name,
-      deployment.namespace,
       {
+        name: deployment.name,
+        namespace: deployment.namespace,
+        body: {
         spec: {
           template: {
             metadata: {
@@ -48,15 +50,9 @@ export async function restartDeployment(ctx: K8sContext, id: string): Promise<De
             },
           },
         },
+        },
       },
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
-        headers: { 'Content-Type': 'application/merge-patch+json' },
-      }
+      k8sPatchOptions('application/merge-patch+json')
     );
     return findDeploymentByName(ctx, deployment.namespace, deployment.name);
   }
@@ -72,21 +68,8 @@ export async function stopDeployment(ctx: K8sContext, id: string): Promise<Deplo
     const deployment = await getDeploymentById(ctx, id);
     if (!deployment) return undefined;
     await ctx.appsApi.patchNamespacedDeploymentScale(
-      deployment.name,
-      deployment.namespace,
-      {
-        spec: {
-          replicas: 0,
-        },
-      },
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
-        headers: { 'Content-Type': 'application/merge-patch+json' },
-      }
+      { name: deployment.name, namespace: deployment.namespace, body: { spec: { replicas: 0 } } },
+      k8sPatchOptions('application/merge-patch+json')
     );
     return findDeploymentByName(ctx, deployment.namespace, deployment.name);
   }
@@ -106,9 +89,10 @@ export async function rolloutDeploymentImage(ctx: K8sContext, id: string, image:
     if (!deployment) return undefined;
 
     await ctx.appsApi.patchNamespacedDeployment(
-      deployment.name,
-      deployment.namespace,
       {
+        name: deployment.name,
+        namespace: deployment.namespace,
+        body: {
         spec: {
           template: {
             spec: {
@@ -121,15 +105,9 @@ export async function rolloutDeploymentImage(ctx: K8sContext, id: string, image:
             },
           },
         },
+        },
       },
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
-        headers: { 'Content-Type': 'application/strategic-merge-patch+json' },
-      }
+      k8sPatchOptions('application/strategic-merge-patch+json')
     );
 
     return findDeploymentByName(ctx, deployment.namespace, deployment.name);
@@ -197,8 +175,8 @@ export async function deleteDeployment(ctx: K8sContext, id: string): Promise<boo
     const deployment = await getDeploymentById(ctx, id);
     if (!deployment) return false;
 
-    await ctx.appsApi.deleteNamespacedDeployment(deployment.name, deployment.namespace);
-    await ctx.coreApi.deleteNamespacedService(deployment.name, deployment.namespace).catch(() => undefined);
-    await ctx.networkingApi?.deleteNamespacedIngress(`${deployment.name}-ingress`, deployment.namespace).catch(() => undefined);
+    await ctx.appsApi.deleteNamespacedDeployment({ name: deployment.name, namespace: deployment.namespace });
+    await ctx.coreApi.deleteNamespacedService({ name: deployment.name, namespace: deployment.namespace }).catch(() => undefined);
+    await ctx.networkingApi?.deleteNamespacedIngress({ name: `${deployment.name}-ingress`, namespace: deployment.namespace }).catch(() => undefined);
     return true;
   }

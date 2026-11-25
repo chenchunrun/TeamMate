@@ -4,83 +4,76 @@ import { body, validationResult } from 'express-validator';
 import { store } from '../services/store';
 import { ApiResponse, LoginRequest, RegisterRequest } from '../types';
 import jwt from 'jsonwebtoken';
-import crypto from 'crypto';
-import { z } from 'zod';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
-import { authMiddleware, AuthRequest } from '../middleware/auth';
+import {
+  authMiddleware,
+  AuthRequest,
+  generateToken,
+  JWT_SECRET,
+  REFRESH_TOKEN_AUDIENCE,
+  TOKEN_ISSUER,
+} from '../middleware/auth';
 import { v4 as uuidv4 } from 'uuid';
 import { invitationsService } from '../services/invitations';
+import { passwordSchema } from '../services/passwordPolicy';
 
 const router = Router();
-const DEFAULT_JWT_SECRET = 'your-super-secret-jwt-key';
-const DEV_SECRET_FILE = join(process.cwd(), '.runtime', 'jwt-secret.key');
-
-function loadOrGenerateDevSecret(): string {
-  const dir = dirname(DEV_SECRET_FILE);
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true });
-  }
-  if (existsSync(DEV_SECRET_FILE)) {
-    const secret = readFileSync(DEV_SECRET_FILE, 'utf-8').trim();
-    if (secret.length >= 32) {
-      return secret;
-    }
-  }
-  const secret = crypto.randomBytes(64).toString('hex');
-  writeFileSync(DEV_SECRET_FILE, secret, { mode: 0o600 });
-  return secret;
-}
-
-const JWT_SECRET = process.env.JWT_SECRET
-  || (process.env.NODE_ENV === 'production' ? DEFAULT_JWT_SECRET : loadOrGenerateDevSecret());
-if (process.env.NODE_ENV === 'production' && JWT_SECRET === DEFAULT_JWT_SECRET) {
-  throw new Error('JWT_SECRET must be configured in production');
-}
-
-// Password complexity schema: min 12 chars, requires upper, lower, digit, special
-const passwordSchema = z
-  .string()
-  .min(12, 'Password must be at least 12 characters')
-  .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
-  .regex(/[a-z]/, 'Password must contain at least one lowercase letter')
-  .regex(/[0-9]/, 'Password must contain at least one digit')
-  .regex(/[^A-Za-z0-9]/, 'Password must contain at least one special character');
-const ACCESS_TOKEN_EXPIRES_IN = (process.env.JWT_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'];
 const REFRESH_TOKEN_EXPIRES_IN = (process.env.JWT_REFRESH_EXPIRES_IN || '30d') as jwt.SignOptions['expiresIn'];
 
-const refreshTokenStore = new Map<string, { userId: string; expiresAt: number }>();
+interface RefreshTokenRecord {
+  userId: string;
+  sessionVersion: number;
+  expiresAt: number;
+  token: string;
+}
+const refreshTokenStore = new Map<string, RefreshTokenRecord>();
 
-// Generate token helper
-const generateToken = (user: { id: string; email: string; name: string; role: string; avatar?: string }): string => {
-  return jwt.sign(user, JWT_SECRET, { expiresIn: ACCESS_TOKEN_EXPIRES_IN });
-};
-
-const issueRefreshToken = (userId: string): string => {
+const issueRefreshToken = (user: { id: string; sessionVersion: number }): string => {
   const jti = uuidv4();
-  const token = jwt.sign({ id: userId, type: 'refresh', jti }, JWT_SECRET, {
-    expiresIn: REFRESH_TOKEN_EXPIRES_IN,
-  });
+  const token = jwt.sign(
+    { id: user.id, type: 'refresh', sessionVersion: user.sessionVersion, jti },
+    JWT_SECRET,
+    {
+      algorithm: 'HS256',
+      expiresIn: REFRESH_TOKEN_EXPIRES_IN,
+      issuer: TOKEN_ISSUER,
+      audience: REFRESH_TOKEN_AUDIENCE,
+    }
+  );
   const decoded = jwt.decode(token) as { exp?: number } | null;
-  refreshTokenStore.set(token, {
-    userId,
+  refreshTokenStore.set(jti, {
+    userId: user.id,
+    sessionVersion: user.sessionVersion,
     expiresAt: decoded?.exp ? decoded.exp * 1000 : Date.now() + 30 * 24 * 60 * 60 * 1000,
+    token,
   });
   return token;
 };
 
-const verifyRefreshToken = (token: string): { userId: string } | null => {
+const verifyRefreshToken = (token: string): { userId: string; sessionVersion: number; jti: string } | null => {
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as { id?: string; type?: string };
-    if (decoded.type !== 'refresh' || !decoded.id) {
+    const decoded = jwt.verify(token, JWT_SECRET, {
+      algorithms: ['HS256'],
+      issuer: TOKEN_ISSUER,
+      audience: REFRESH_TOKEN_AUDIENCE,
+    }) as { id?: string; type?: string; sessionVersion?: number; jti?: string };
+    if (decoded.type !== 'refresh' || !decoded.id || !decoded.jti || !Number.isInteger(decoded.sessionVersion)) {
       return null;
     }
-    const persisted = refreshTokenStore.get(token);
-    if (!persisted || persisted.userId !== decoded.id || persisted.expiresAt < Date.now()) {
-      refreshTokenStore.delete(token);
+    const persisted = refreshTokenStore.get(decoded.jti);
+    const current = store.getUserById(decoded.id);
+    if (
+      !persisted
+      || persisted.token !== token
+      || persisted.userId !== decoded.id
+      || persisted.sessionVersion !== decoded.sessionVersion
+      || persisted.expiresAt < Date.now()
+      || !current
+      || current.sessionVersion !== decoded.sessionVersion
+    ) {
+      refreshTokenStore.delete(decoded.jti);
       return null;
     }
-    return { userId: decoded.id };
+    return { userId: decoded.id, sessionVersion: decoded.sessionVersion as number, jti: decoded.jti };
   } catch {
     return null;
   }
@@ -89,7 +82,7 @@ const verifyRefreshToken = (token: string): { userId: string } | null => {
 function issueAuthCookies(res: Response, token: string, refreshToken: string) {
   const isProd = process.env.NODE_ENV === 'production';
   res.setHeader('Set-Cookie', [
-    `auth_token=${token}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${7 * 24 * 60 * 60}`,
+    `auth_token=${token}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${15 * 60}`,
     `auth_refresh_token=${refreshToken}; HttpOnly; SameSite=Strict${isProd ? '; Secure' : ''}; Path=/; Max-Age=${30 * 24 * 60 * 60}`,
   ]);
 }
@@ -103,8 +96,18 @@ function readRefreshToken(req: Request) {
 }
 
 function revokeRefreshToken(token: string | undefined) {
-  if (token) {
-    refreshTokenStore.delete(token);
+  if (!token) return;
+  const decoded = jwt.decode(token) as { jti?: string } | null;
+  if (decoded?.jti) {
+    refreshTokenStore.delete(decoded.jti);
+  }
+}
+
+export function revokeUserSessions(userId: string): void {
+  for (const [jti, record] of refreshTokenStore.entries()) {
+    if (record.userId === userId) {
+      refreshTokenStore.delete(jti);
+    }
   }
 }
 
@@ -145,13 +148,10 @@ router.post(
 
       const token = generateToken({
         id: user.id,
-        email: user.email,
-        name: user.name,
-        role: user.role,
-        avatar: user.avatar,
+        sessionVersion: user.sessionVersion,
       });
 
-      const refreshToken = issueRefreshToken(user.id);
+      const refreshToken = issueRefreshToken({ id: user.id, sessionVersion: user.sessionVersion });
       issueAuthCookies(res, token, refreshToken);
       res.json({
         success: true,
@@ -241,13 +241,10 @@ router.post(
 
       const token = generateToken({
         id: user.id,
-        email: user.email,
-        name: user.name,
-        role: user.role,
-        avatar: user.avatar,
+        sessionVersion: user.sessionVersion,
       });
 
-      const refreshToken = issueRefreshToken(user.id);
+      const refreshToken = issueRefreshToken({ id: user.id, sessionVersion: user.sessionVersion });
       issueAuthCookies(res, token, refreshToken);
 
       res.status(201).json({
@@ -363,6 +360,7 @@ router.post(
         password: hashedPassword,
         name: updatedName,
       }) || user;
+      revokeUserSessions(updated.id);
 
       store.addActivityLog({
         userId: updated.id,
@@ -376,12 +374,9 @@ router.post(
 
       const token = generateToken({
         id: updated.id,
-        email: updated.email,
-        name: updated.name,
-        role: updated.role,
-        avatar: updated.avatar,
+        sessionVersion: updated.sessionVersion,
       });
-      const newRefreshToken = issueRefreshToken(updated.id);
+      const newRefreshToken = issueRefreshToken({ id: updated.id, sessionVersion: updated.sessionVersion });
       issueAuthCookies(res, token, newRefreshToken);
 
       return res.json({
@@ -424,7 +419,7 @@ router.post('/refresh', (req: Request, res: Response) => {
       error: 'Invalid refresh token',
     } as ApiResponse);
   }
-  refreshTokenStore.delete(refreshToken);
+  refreshTokenStore.delete(verified.jti);
   const user = store.getUserById(verified.userId);
   if (!user) {
     return res.status(401).json({
@@ -435,13 +430,10 @@ router.post('/refresh', (req: Request, res: Response) => {
 
   const token = generateToken({
     id: user.id,
-    email: user.email,
-    name: user.name,
-    role: user.role,
-    avatar: user.avatar,
+    sessionVersion: user.sessionVersion,
   });
 
-  const newRefreshToken = issueRefreshToken(user.id);
+  const newRefreshToken = issueRefreshToken({ id: user.id, sessionVersion: user.sessionVersion });
   issueAuthCookies(res, token, newRefreshToken);
 
   res.json({

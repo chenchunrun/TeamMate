@@ -5,6 +5,8 @@ import { k8sService } from './k8s';
 import { harborService } from './harbor';
 import { monitorService } from './monitor';
 import { broadcast } from '../index';
+import { deploymentAudience } from '../routes/deployments/shared';
+import { toSafeCsv } from './csv';
 import { runtimeConfig } from '../config/platform';
 import { loadDocument, saveDocument } from './persistence/documentStore';
 import type {
@@ -256,16 +258,7 @@ export function filterChangeRecords(options: {
 }
 
 export function toCsv(headers: string[], rows: Array<Array<string | number>>) {
-  const escape = (value: string | number) => {
-    const text = String(value);
-    if (text.includes(',') || text.includes('"') || text.includes('\n')) {
-      return `"${text.replace(/"/g, '""')}"`;
-    }
-    return text;
-  };
-  return [headers, ...rows]
-    .map((row) => row.map((cell) => escape(cell)).join(','))
-    .join('\n');
+  return toSafeCsv(headers, rows);
 }
 
 export function extractImageHost(image: string) {
@@ -467,7 +460,7 @@ export async function finalizeReleaseObservation(
           reason: '发布后观测窗口判稳失败自动回滚',
           relatedRequestId: requestEntry.id,
         });
-        broadcast('deployment', { type: 'rolled_back', deployment: rolledBack });
+        broadcast('deployment', { type: 'rolled_back', deployment: rolledBack }, deploymentAudience(rolledBack));
       }
     }
 

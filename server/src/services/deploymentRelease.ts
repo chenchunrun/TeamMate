@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { store } from './store';
 import { k8sService } from './k8s';
 import { broadcast } from '../index';
+import { deploymentAudience } from '../routes/deployments/shared';
 import {
   addChangeRecord,
   ensureBaselineChange,
@@ -98,7 +99,7 @@ export async function submitReleaseRequest(params: {
           reason: `轻审批模式自动发布失败回滚: ${rolloutVerify.detail}`,
           relatedRequestId: requestEntry.id,
         });
-        broadcast('deployment', { type: 'rolled_back', deployment: rolledBack });
+        broadcast('deployment', { type: 'rolled_back', deployment: rolledBack }, deploymentAudience(rolledBack));
       }
       schedulePersistGovernanceState();
       return {
@@ -142,7 +143,7 @@ export async function submitReleaseRequest(params: {
       type: 'success',
     });
 
-    broadcast('deployment', { type: 'released', deployment: updated });
+    broadcast('deployment', { type: 'released', deployment: updated }, deploymentAudience(updated));
   }
 
   store.addActivityLog({
@@ -206,7 +207,7 @@ export async function rollbackDeployment(params: {
     type: 'warning',
   });
 
-  broadcast('deployment', { type: 'rolled_back', deployment: rolledBack });
+  broadcast('deployment', { type: 'rolled_back', deployment: rolledBack }, deploymentAudience(rolledBack));
 
   return {
     status: 200,
@@ -285,7 +286,7 @@ export async function approveReleaseRequest(params: {
         type: 'warning',
       });
 
-      broadcast('deployment', { type: 'rolled_back', deployment: rolledBack });
+      broadcast('deployment', { type: 'rolled_back', deployment: rolledBack }, deploymentAudience(rolledBack));
     }
     schedulePersistGovernanceState();
 
@@ -330,7 +331,7 @@ export async function approveReleaseRequest(params: {
     type: 'success',
   });
 
-  broadcast('deployment', { type: 'released', deployment: updated });
+  broadcast('deployment', { type: 'released', deployment: updated }, deploymentAudience(updated));
 
   return {
     status: 200,

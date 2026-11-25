@@ -51,9 +51,9 @@ export async function getClusterInfo(ctx: K8sContext): Promise<K8sCluster> {
       name: runtimeConfig.clusterName,
       version: runtimeConfig.clusterVersion,
       nodes,
-      totalPods: pods.body.items.length,
-      totalServices: services.body.items.length,
-      totalIngresses: ingresses.body.items.length,
+      totalPods: pods.items.length,
+      totalServices: services.items.length,
+      totalIngresses: ingresses.items.length,
     };
   }
 
@@ -63,7 +63,7 @@ export async function listNodes(ctx: K8sContext): Promise<K8sNode[]> {
     }
 
     const response = await ctx.coreApi.listNode();
-    return response.body.items.map((node: k8s.V1Node) => {
+    return response.items.map((node: k8s.V1Node) => {
       const cpu = node.status?.capacity?.cpu || '0';
       const memory = node.status?.capacity?.memory || '0';
       const statusCondition = node.status?.conditions?.find((condition: k8s.V1NodeCondition) => condition.type === 'Ready');
@@ -93,7 +93,7 @@ export async function listNamespaces(ctx: K8sContext): Promise<K8sNamespace[]> {
     }
 
     const response = await ctx.coreApi.listNamespace();
-    return response.body.items.map((item: k8s.V1Namespace) => ({
+    return response.items.map((item: k8s.V1Namespace) => ({
       name: item.metadata?.name || 'default',
       status: item.status?.phase || 'Unknown',
     }));
@@ -113,13 +113,12 @@ export async function listPodUsageMetrics(ctx: K8sContext, namespace: string): P
     }
 
     try {
-      const response = await ctx.customObjectsApi.listNamespacedCustomObject(
-        'metrics.k8s.io',
-        'v1beta1',
+      const body = await ctx.customObjectsApi.listNamespacedCustomObject({
+        group: 'metrics.k8s.io',
+        version: 'v1beta1',
         namespace,
-        'pods'
-      );
-      const body = response.body as {
+        plural: 'pods',
+      }) as {
         items?: Array<{
           metadata?: { name?: string; namespace?: string };
           timestamp?: string;
@@ -169,13 +168,12 @@ export async function probePodMetricsApi(ctx: K8sContext, namespace: string): Pr
     }
 
     try {
-      const response = await ctx.customObjectsApi.listNamespacedCustomObject(
-        'metrics.k8s.io',
-        'v1beta1',
+      const body = await ctx.customObjectsApi.listNamespacedCustomObject({
+        group: 'metrics.k8s.io',
+        version: 'v1beta1',
         namespace,
-        'pods'
-      );
-      const body = response.body as { items?: unknown[] };
+        plural: 'pods',
+      }) as { items?: unknown[] };
       const sampleCount = (body.items || []).length;
       return {
         available: true,

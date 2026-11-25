@@ -6,6 +6,7 @@ import { AuthRequest, requireRole } from '../../middleware/auth';
 import { store } from '../../services/store';
 import { k8sService } from '../../services/k8s';
 import { broadcast } from '../../index';
+import { canAccessProject } from '../../services/accessControl';
 import { runtimeConfig } from '../../config/platform';
 import { harborService } from '../../services/harbor';
 import { monitorService } from '../../services/monitor';
@@ -53,6 +54,9 @@ import type {
 } from '../../types';
 import {
   buildOfficeIngressHost,
+  canReadDeployment,
+  canWriteDeployment,
+  deploymentAudience,
   isOfficeIngressHost,
   isPrivateIPv4,
   isValidHostname,
@@ -68,7 +72,7 @@ const router = Router();
 
 router.get('/', async (_req: AuthRequest, res: Response) => {
   try {
-    const deployments = (await k8sService.listDeployments()).map(sanitizeDeploymentForResponse);
+    const deployments = (await k8sService.listDeployments()).map(sanitizeDeploymentForResponse).filter((deployment) => canReadDeployment(_req.user, deployment));
     deployments.forEach((deployment) => ensureBaselineChange(deployment));
     res.json({
       success: true,
@@ -92,6 +96,9 @@ router.get('/:id', async (req: AuthRequest, res: Response) => {
       } as ApiResponse);
     }
     ensureBaselineChange(deployment);
+    if (!canReadDeployment(req.user, deployment)) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+    }
     res.json({
       success: true,
       data: sanitizeDeploymentForResponse(deployment),
@@ -106,6 +113,13 @@ router.get('/:id', async (req: AuthRequest, res: Response) => {
 
 router.get('/:id/events', async (req: AuthRequest, res: Response) => {
   try {
+    const deployment = await k8sService.getDeploymentById(req.params.id);
+    if (!deployment) {
+      return res.status(404).json({ success: false, error: 'Deployment not found' } as ApiResponse);
+    }
+    if (!canReadDeployment(req.user, deployment)) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+    }
     const events = await k8sService.getDeploymentEvents(req.params.id);
     res.json({
       success: true,
@@ -131,8 +145,11 @@ router.post(
         error: errors.array()[0].msg,
       } as ApiResponse);
     }
+    if (!canAccessProject(req.user!, req.body.projectId, 'write')) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+    }
     try {
-      const result = k8sService.validateDeploymentManifestBundle(req.body.manifest);
+      const result = k8sService.validateDeploymentManifestBundle(req.body.manifest, req.body.projectId, req.user!);
       return res.json({
         success: true,
         data: result as DeploymentManifestValidationResult,
@@ -165,6 +182,19 @@ router.post(
     }
 
     const config = req.body as DeploymentConfig;
+    if (!config.projectId) {
+      return res.status(400).json({ success: false, error: 'projectId is required' } as ApiResponse);
+    }
+    const targetProject = store.getTeamProjectById(config.projectId);
+    if (!targetProject) {
+      return res.status(404).json({ success: false, error: 'Project not found' } as ApiResponse);
+    }
+    if (!canAccessProject(req.user!, targetProject.id, 'write')) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+    }
+    if (!targetProject.namespaces.includes(config.namespace)) {
+      return res.status(400).json({ success: false, error: 'Namespace is not allowed for this project' } as ApiResponse);
+    }
     const normalizedConfig: DeploymentConfig = {
       ...config,
       env: Object.fromEntries(
@@ -356,8 +386,15 @@ router.post(
   }
 );
 
-router.put('/:id', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+router.put('/:id', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
   try {
+    const current = await k8sService.getDeploymentById(req.params.id);
+    if (!current) {
+      return res.status(404).json({ success: false, error: 'Deployment not found' } as ApiResponse);
+    }
+    if (!canWriteDeployment(req.user, current)) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+    }
     const deployment = store.updateDeployment(req.params.id, req.body);
     if (!deployment) {
       return res.status(404).json({
@@ -376,7 +413,7 @@ router.put('/:id', requireRole('admin', 'developer'), (req: AuthRequest, res: Re
       type: 'success',
     });
 
-    broadcast('deployment', { type: 'updated', deployment });
+    broadcast('deployment', { type: 'updated', deployment }, deploymentAudience(deployment));
 
     res.json({
       success: true,
@@ -398,6 +435,9 @@ router.post('/:id/restart', requireRole('admin', 'developer'), async (req: AuthR
         success: false,
         error: 'Deployment not found',
       } as ApiResponse);
+    }
+    if (!canWriteDeployment(req.user, deployment)) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
     }
     ensureBaselineChange(deployment);
 
@@ -421,7 +461,7 @@ router.post('/:id/restart', requireRole('admin', 'developer'), async (req: AuthR
       type: 'success',
     });
 
-    broadcast('deployment', { type: 'restarted', deployment: updated });
+    broadcast('deployment', { type: 'restarted', deployment: updated }, deploymentAudience(updated));
 
     res.json({
       success: true,
@@ -445,6 +485,9 @@ router.post('/:id/stop', requireRole('admin', 'developer'), async (req: AuthRequ
         error: 'Deployment not found',
       } as ApiResponse);
     }
+    if (!canWriteDeployment(req.user, deployment)) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+    }
     ensureBaselineChange(deployment);
 
     const updated = await k8sService.stopDeployment(req.params.id);
@@ -467,7 +510,7 @@ router.post('/:id/stop', requireRole('admin', 'developer'), async (req: AuthRequ
       type: 'warning',
     });
 
-    broadcast('deployment', { type: 'stopped', deployment: updated });
+    broadcast('deployment', { type: 'stopped', deployment: updated }, deploymentAudience(updated));
 
     res.json({
       success: true,
@@ -491,6 +534,9 @@ router.delete('/:id', requireRole('admin', 'developer'), async (req: AuthRequest
         error: 'Deployment not found',
       } as ApiResponse);
     }
+    if (!canWriteDeployment(req.user, deployment)) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+    }
     ensureBaselineChange(deployment);
 
     await k8sService.deleteDeployment(req.params.id);
@@ -512,7 +558,7 @@ router.delete('/:id', requireRole('admin', 'developer'), async (req: AuthRequest
       type: 'warning',
     });
 
-    broadcast('deployment', { type: 'deleted', deploymentId: req.params.id });
+    broadcast('deployment', { type: 'deleted', deploymentId: req.params.id }, deploymentAudience(deployment));
 
     res.json({
       success: true,

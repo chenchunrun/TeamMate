@@ -21,20 +21,50 @@ import type {
 } from '../../types';
 import type { K8sProviderMode } from './context';
 import type { K8sContext } from './context';
+import type { AuthUser } from '../../types';
+import { validateManifestDocuments } from './policy';
 import { findDeploymentByName, getDeploymentById, listServices } from './workloads';
 import { collectIngressHosts, isOfficeIngressHost, listIngresses } from './ingress';
 import { createOrPatchConfigMap, createOrPatchDeployment, createOrPatchIngress, createOrPatchNamespace, createOrPatchPersistentVolumeClaim, createOrPatchService, createOrReplaceJob } from './create';
 
-export async function applyDeploymentManifestBundle(ctx: K8sContext, 
+export async function applyDeploymentManifestBundle(ctx: K8sContext,
     manifest: string,
-    createdBy: string
+    createdBy: string,
+    projectId: string,
+    user: AuthUser
   ): Promise<DeploymentManifestImportResult> {
-    const documents = YAML.parseAllDocuments(manifest)
+    const parsed = YAML.parseAllDocuments(manifest)
       .map((doc) => doc.toJSON() as Record<string, unknown> | null)
       .filter((doc): doc is Record<string, unknown> => Boolean(doc));
     const applied: DeploymentManifestImportResult['applied'] = [];
     const skipped: DeploymentManifestImportResult['skipped'] = [];
     const warnings: string[] = [];
+    const project = store.getTeamProjectById(projectId);
+    if (!project) {
+      return {
+        mode: ctx.mode,
+        applied,
+        skipped: [{ kind: 'Unknown', namespace: 'default', name: '-', reason: '项目不存在' }],
+        warnings: [],
+        deployments: [],
+      };
+    }
+    const policy = validateManifestDocuments(parsed, project, user);
+    if (!policy.valid) {
+      return {
+        mode: ctx.mode,
+        applied,
+        skipped: policy.errors.map((error) => ({
+          kind: error.kind,
+          namespace: error.namespace,
+          name: error.name,
+          reason: error.reason,
+        })),
+        warnings: ['存在不安全文档，未执行任何集群写入。'],
+        deployments: [],
+      };
+    }
+    const documents = policy.documents;
 
     if (!documents.length) {
       return {
@@ -47,7 +77,7 @@ export async function applyDeploymentManifestBundle(ctx: K8sContext,
     }
 
     if (ctx.mode === 'mock' || !ctx.appsApi || !ctx.coreApi) {
-      return applyManifestInMock(ctx, documents, createdBy);
+      return applyManifestInMock(ctx, documents, createdBy, projectId);
     }
 
     const deploymentRefs: Array<{ namespace: string; name: string }> = [];
@@ -142,92 +172,41 @@ export async function applyDeploymentManifestBundle(ctx: K8sContext,
     };
   }
 
-export function validateDeploymentManifestBundle(ctx: K8sContext, manifest: string): DeploymentManifestValidationResult {
+export function validateDeploymentManifestBundle(
+    ctx: K8sContext,
+    manifest: string,
+    projectId: string,
+    user: AuthUser
+  ): DeploymentManifestValidationResult {
     const documents = YAML.parseAllDocuments(manifest)
       .map((doc) => doc.toJSON() as Record<string, unknown> | null)
       .filter((doc): doc is Record<string, unknown> => Boolean(doc));
-    const skipped: DeploymentManifestValidationResult['skipped'] = [];
-    const warnings: string[] = [];
-    let applicableDocuments = 0;
-    const supportedKinds = new Set([
-      'Namespace',
-      'PersistentVolumeClaim',
-      'ConfigMap',
-      'Deployment',
-      'Service',
-      'Job',
-      'Ingress',
-    ]);
+    const project = store.getTeamProjectById(projectId);
+    const policy = project
+      ? validateManifestDocuments(documents, project, user)
+      : {
+          valid: false,
+          documents: [],
+          errors: [{ index: 0, kind: 'Unknown', namespace: 'default', name: '-', reason: '项目不存在' }],
+        };
+    const skipped = policy.errors.map((error) => ({
+      kind: error.kind,
+      namespace: error.namespace,
+      name: error.name,
+      reason: error.reason,
+    }));
 
     if (!documents.length) {
-      return {
-        mode: ctx.mode,
-        valid: false,
-        parsedDocuments: 0,
-        applicableDocuments: 0,
-        skipped: [
-          {
-            kind: 'Unknown',
-            namespace: 'default',
-            name: '-',
-            reason: '未解析到有效 YAML 文档',
-          },
-        ],
-        warnings: ['请提供至少一个 Kubernetes 资源文档。'],
-      };
+      skipped.push({ kind: 'Unknown', namespace: 'default', name: '-', reason: '未解析到有效 YAML 文档' });
     }
-
-    documents.forEach((item) => {
-      const kind = String(item.kind || '').trim();
-      const metadata = (item.metadata || {}) as Record<string, unknown>;
-      const name = String(metadata.name || '').trim();
-      const namespace = String(metadata.namespace || 'default').trim() || 'default';
-
-      if (!kind || !name) {
-        skipped.push({
-          kind: kind || 'Unknown',
-          namespace,
-          name: name || '-',
-          reason: '缺少 kind 或 metadata.name',
-        });
-        return;
-      }
-
-      if (!supportedKinds.has(kind)) {
-        skipped.push({
-          kind,
-          namespace,
-          name,
-          reason: `当前不支持导入 ${kind}`,
-        });
-        return;
-      }
-
-      if (kind === 'Ingress') {
-        const hosts = collectIngressHosts(ctx, item as unknown as k8s.V1Ingress);
-        const invalidHosts = hosts.filter((host) => !isOfficeIngressHost(ctx, host));
-        if (invalidHosts.length > 0) {
-          skipped.push({
-            kind,
-            namespace,
-            name,
-            reason: `Ingress host 非办公网域: ${invalidHosts.join(', ')}`,
-          });
-          warnings.push(`仅允许 ${runtimeConfig.ingressDomain} 域名，已标记 ${namespace}/${name}`);
-          return;
-        }
-      }
-
-      applicableDocuments += 1;
-    });
 
     return {
       mode: ctx.mode,
-      valid: skipped.length === 0 && applicableDocuments > 0,
+      valid: policy.valid && documents.length > 0,
       parsedDocuments: documents.length,
-      applicableDocuments,
+      applicableDocuments: policy.valid ? documents.length : 0,
       skipped,
-      warnings,
+      warnings: policy.valid ? [] : ['存在不安全文档，未执行任何集群写入。'],
     };
   }
 
@@ -261,9 +240,10 @@ export async function runDeploymentHealthChecks(ctx: K8sContext,
     return reports;
   }
 
-export function applyManifestInMock(ctx: K8sContext, 
+export function applyManifestInMock(ctx: K8sContext,
     documents: Array<Record<string, unknown>>,
-    createdBy: string
+    createdBy: string,
+    projectId: string
   ): DeploymentManifestImportResult {
     const applied: DeploymentManifestImportResult['applied'] = [];
     const skipped: DeploymentManifestImportResult['skipped'] = [];
@@ -428,6 +408,7 @@ export function applyManifestInMock(ctx: K8sContext,
       const payload = {
         name,
         namespace,
+        projectId,
         image,
         replicas: Number.isFinite(replicas) && replicas > 0 ? Math.floor(replicas) : 1,
         ports: ports.length ? ports : [{ containerPort: 8080, servicePort: 80, protocol: 'TCP' as const }],
@@ -550,11 +531,11 @@ export async function evaluateDeploymentHealth(ctx: K8sContext, deploymentId: st
         });
       } else {
         try {
-          const pvc = await ctx.coreApi.readNamespacedPersistentVolumeClaim(
-            deployment.persistence.pvcName,
-            deployment.namespace
-          );
-          const phase = pvc.body.status?.phase || 'Unknown';
+          const pvc = await ctx.coreApi.readNamespacedPersistentVolumeClaim({
+            name: deployment.persistence.pvcName,
+            namespace: deployment.namespace,
+          });
+          const phase = pvc.status?.phase || 'Unknown';
           checks.push({
             id: 'pvc-bound',
             name: 'PVC 绑定状态',

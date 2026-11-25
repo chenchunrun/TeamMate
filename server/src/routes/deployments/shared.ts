@@ -1,4 +1,6 @@
 import { AuthRequest } from '../../middleware/auth';
+import { canAccessProject, resolveDeploymentProject } from '../../services/accessControl';
+import type { AuthUser } from '../../types';
 import { runtimeConfig } from '../../config/platform';
 import type { Response } from 'express';
 import type { ApiResponse, Deployment } from '../../types';
@@ -12,6 +14,25 @@ export function requireAdminAction(req: AuthRequest, res: Response): boolean {
     return false;
   }
   return true;
+}
+
+export function deploymentAudience(deployment: Deployment | undefined) {
+  const project = deployment ? resolveDeploymentProject(deployment) : undefined;
+  return project ? { projectId: project.id } : { adminOnly: true };
+}
+
+export function canReadDeployment(user: AuthUser | undefined, deployment: Deployment): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const project = resolveDeploymentProject(deployment);
+  return Boolean(project && canAccessProject(user, project.id, 'read'));
+}
+
+export function canWriteDeployment(user: AuthUser | undefined, deployment: Deployment): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const project = resolveDeploymentProject(deployment);
+  return Boolean(project && canAccessProject(user, project.id, 'write'));
 }
 
 export function sanitizeDeploymentForResponse(deployment: Deployment): Deployment {

@@ -2,6 +2,7 @@ import { Request, Router, Response } from 'express';
 import { body, validationResult } from 'express-validator';
 import { ApiResponse } from '../types';
 import { environmentBindingService } from '../services/environmentBinding';
+import { resolveApiBaseUrl } from '../services/securityConfig';
 
 const router = Router();
 
@@ -26,7 +27,7 @@ router.post(
         token: req.body.token,
         deviceName: req.body.deviceName,
         ipAddress: req.body.ipAddress,
-        apiBaseUrl: `${req.protocol}://${req.get('host')}/api`,
+        apiBaseUrl: resolveApiBaseUrl(req),
         associatedTools: req.body.associatedTools,
       });
 

@@ -6,6 +6,7 @@ export interface User {
   password?: string;
   avatar?: string;
   role: 'admin' | 'developer' | 'viewer';
+  sessionVersion: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -23,6 +24,7 @@ export interface TeamProject {
   name: string;
   description: string;
   members: string[]; // User IDs
+  namespaces: string[];
   harborProjectId: string;
   createdAt: string;
 }
@@ -275,6 +277,7 @@ export interface Deployment {
   id: string;
   name: string;
   namespace: string;
+  projectId?: string;
   image: string;
   replicas: number;
   availableReplicas: number;
@@ -304,6 +307,7 @@ export interface PortMapping {
 }
 
 export interface DeploymentConfig {
+  projectId?: string;
   name: string;
   namespace: string;
   image: string;
@@ -473,6 +477,7 @@ export interface DeploymentReleaseRequestPage {
 }
 
 export interface DeploymentAuditExportTask {
+  projectId?: string;
   id: string;
   deploymentId: string;
   deploymentName: string;
@@ -1026,6 +1031,8 @@ export interface Notification {
   type: 'info' | 'success' | 'warning' | 'error';
   timestamp: string;
   read: boolean;
+  projectId?: string;
+  userId?: string;
   targetModule?: string;
   targetResourceId?: string;
 }
@@ -1049,6 +1056,7 @@ export interface AuthUser {
   email: string;
   name: string;
   role: string;
+  sessionVersion: number;
   avatar?: string;
 }
 

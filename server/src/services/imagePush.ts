@@ -2,6 +2,7 @@ import { spawn } from 'child_process';
 import { v4 as uuidv4 } from 'uuid';
 import { runtimeConfig } from '../config/platform';
 import { store } from './store';
+import { harborService } from './harbor';
 import type { ImagePushPrecheckReport, ImagePushTask } from '../types';
 
 type ImagePushProvider = 'mock' | 'docker-cli' | 'workstation-agent';
@@ -308,12 +309,16 @@ class ImagePushService {
         await this.runMockPush(task);
       }
 
+      const artifact = task.provider === 'mock' || harborService.getRuntimeStatus().provider === 'mock'
+        ? { digest: `mock:${uuidv4()}`, size: 0 }
+        : await harborService.verifyPushedImage(task.targetImage);
+
       const image = store.createImage({
         name: task.targetName,
         tag: task.targetTag,
         fullName: task.targetImage,
-        size: 0,
-        digest: `sha256:${Math.random().toString(36).slice(2, 26)}`,
+        size: artifact.size,
+        digest: artifact.digest,
         pushedBy: input.requestedByName,
         projectId: task.targetProject,
         vulnerabilities: {

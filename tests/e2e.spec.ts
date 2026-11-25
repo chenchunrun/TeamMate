@@ -129,7 +129,7 @@ test.describe('TeamMate AI Platform E2E Tests', () => {
 
     // Check stats cards are visible
     await expect(page.locator('text=镜像总数')).toBeVisible();
-    await expect(page.locator('text=部署应用')).toBeVisible();
+    await expect(page.locator('text=部署应用').first()).toBeVisible();
     await expect(page.locator('text=运行 Pod')).toBeVisible();
     await expect(page.locator('text=团队成员')).toBeVisible();
   });

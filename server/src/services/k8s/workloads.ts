@@ -40,8 +40,8 @@ export async function listPods(ctx: K8sContext, namespace: string): Promise<K8sP
       );
     }
 
-    const response = await ctx.coreApi.listNamespacedPod(namespace);
-    return response.body.items.map((pod: k8s.V1Pod) => ({
+    const response = await ctx.coreApi.listNamespacedPod({ namespace });
+    return response.items.map((pod: k8s.V1Pod) => ({
       name: pod.metadata?.name || 'unknown',
       namespace: pod.metadata?.namespace || namespace,
       deployment:
@@ -71,8 +71,8 @@ export async function listServices(ctx: K8sContext, namespace: string): Promise<
         }));
     }
 
-    const response = await ctx.coreApi.listNamespacedService(namespace);
-    return response.body.items.map((service: k8s.V1Service) => ({
+    const response = await ctx.coreApi.listNamespacedService({ namespace });
+    return response.items.map((service: k8s.V1Service) => ({
       name: service.metadata?.name || 'unknown',
       namespace: service.metadata?.namespace || namespace,
       type: service.spec?.type || 'ClusterIP',
@@ -105,19 +105,14 @@ export async function getPodLogs(ctx: K8sContext, namespace: string, podName: st
       };
     }
 
-    const response = await ctx.coreApi.readNamespacedPodLog(
-      podName,
+    const response = await ctx.coreApi.readNamespacedPodLog({
+      name: podName,
       namespace,
-      options?.container,
-      false,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
+      container: options?.container,
+      follow: false,
       tailLines,
-      true
-    );
+      timestamps: true,
+    });
 
     return {
       podName,
@@ -125,7 +120,7 @@ export async function getPodLogs(ctx: K8sContext, namespace: string, podName: st
       container: options?.container,
       tailLines,
       fetchedAt: new Date().toISOString(),
-      content: response.body as string,
+      content: response,
     };
   }
 
@@ -184,7 +179,7 @@ export async function getDeploymentEvents(ctx: K8sContext, id: string): Promise<
       return baseEvents;
     }
 
-    const response = await ctx.coreApi.listNamespacedEvent(deployment.namespace);
+    const response = await ctx.coreApi.listNamespacedEvent({ namespace: deployment.namespace });
     const relatedNames = new Set<string>([
       deployment.name,
       ...(
@@ -194,7 +189,7 @@ export async function getDeploymentEvents(ctx: K8sContext, id: string): Promise<
         .map((pod) => pod.name),
     ]);
 
-    return response.body.items
+    return response.items
       .filter((event: k8s.CoreV1Event) => {
         const involvedName = event.involvedObject?.name;
         return involvedName ? relatedNames.has(involvedName) : false;
@@ -230,7 +225,7 @@ export async function listDeployments(ctx: K8sContext): Promise<Deployment[]> {
       ctx.coreApi!.listPersistentVolumeClaimForAllNamespaces(),
     ]);
     const pvcMap = new Map<string, k8s.V1PersistentVolumeClaim>();
-    pvcs.body.items.forEach((item) => {
+    pvcs.items.forEach((item) => {
       const namespace = item.metadata?.namespace;
       const name = item.metadata?.name;
       if (!namespace || !name) {
@@ -239,7 +234,7 @@ export async function listDeployments(ctx: K8sContext): Promise<Deployment[]> {
       pvcMap.set(`${namespace}/${name}`, item);
     });
 
-    return deployments.body.items.map((deployment: k8s.V1Deployment) => {
+    return deployments.items.map((deployment: k8s.V1Deployment) => {
       const namespace = deployment.metadata?.namespace || 'default';
       const name = deployment.metadata?.name || 'unknown';
       const container = deployment.spec?.template.spec?.containers?.[0];
@@ -249,10 +244,10 @@ export async function listDeployments(ctx: K8sContext): Promise<Deployment[]> {
       const claimName = persistenceVolume?.persistentVolumeClaim?.claimName;
       const pvc = claimName ? pvcMap.get(`${namespace}/${claimName}`) : undefined;
       const mountPath = container?.volumeMounts?.find((mount) => mount.name === persistenceVolume?.name)?.mountPath;
-      const matchedService = services.body.items.find(
+      const matchedService = services.items.find(
         (service: k8s.V1Service) => service.metadata?.namespace === namespace && service.metadata?.name === name
       );
-      const matchedIngress = ingresses.body.items.find((ingress: k8s.V1Ingress) =>
+      const matchedIngress = ingresses.items.find((ingress: k8s.V1Ingress) =>
         ingress.metadata?.namespace === namespace &&
         ingress.spec?.rules?.some((rule: k8s.V1IngressRule) =>
           rule.http?.paths?.some((path: k8s.V1HTTPIngressPath) => path.backend.service?.name === name)
@@ -306,6 +301,7 @@ export async function listDeployments(ctx: K8sContext): Promise<Deployment[]> {
         id: deployment.metadata?.uid || `${namespace}:${name}`,
         name,
         namespace,
+        projectId: deployment.metadata?.annotations?.['teamwork/project-id'],
         image: container?.image || '',
         replicas: deployment.spec?.replicas || 0,
         availableReplicas: deployment.status?.availableReplicas || 0,

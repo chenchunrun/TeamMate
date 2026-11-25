@@ -84,6 +84,7 @@ import gsap from 'gsap';
 const DEPLOYMENT_CREATE_DRAFT_KEY = 'teamwork:deployment-create-draft';
 const DEPLOYMENT_RELEASE_DRAFT_KEY = 'teamwork:deployment-release-draft';
 const DEFAULT_CREATE_FORM = {
+  projectId: '',
   name: '',
   namespace: 'default',
   imageId: '',
@@ -113,6 +114,16 @@ const DEFAULT_RELEASE_DRAFT = {
   targetImage: '',
   reason: '升级镜像版本',
 };
+
+function hasValidDatabasePassword(value: string) {
+  return value.length >= 12
+    && value.length <= 128
+    && !['change-me', 'demo123'].includes(value.toLowerCase())
+    && /[A-Z]/.test(value)
+    && /[a-z]/.test(value)
+    && /[0-9]/.test(value)
+    && /[^A-Za-z0-9]/.test(value);
+}
 
 type GovernanceQueryState = {
   deploymentId?: string;
@@ -369,7 +380,7 @@ function buildDependencyDefaults(kind: DependencyTemplateKind, appName: string) 
       dependencyPort: '3306',
       dependencyDatabase: safeAppName.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase(),
       dependencyUsername: `${safeAppName}_user`.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase(),
-      dependencyPassword: 'change-me',
+      dependencyPassword: '',
     };
   }
   if (kind === 'postgres') {
@@ -378,7 +389,7 @@ function buildDependencyDefaults(kind: DependencyTemplateKind, appName: string) 
       dependencyPort: '5432',
       dependencyDatabase: safeAppName.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase(),
       dependencyUsername: `${safeAppName}_user`.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase(),
-      dependencyPassword: 'change-me',
+      dependencyPassword: '',
     };
   }
   if (kind === 'redis') {
@@ -497,7 +508,7 @@ function buildManifestConnectionInfo(input: {
 
   const dbName = input.dbName.trim() || `${appName.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase()}db`;
   const dbUser = input.dbUser.trim() || 'app';
-  const dbPassword = input.dbPassword.trim() || 'change-me';
+  const dbPassword = input.dbPassword.trim();
   const protocol = input.dbKind === 'mysql' ? 'mysql' : 'postgresql';
   return {
     appAccess,
@@ -530,7 +541,7 @@ function buildDependencyEnv(form: typeof DEFAULT_CREATE_FORM): Record<string, st
 
   const database = form.dependencyDatabase.trim() || form.name.trim().replace(/[^a-zA-Z0-9]/g, '_').toLowerCase();
   const username = form.dependencyUsername.trim() || 'app';
-  const password = form.dependencyPassword.trim() || 'change-me';
+  const password = form.dependencyPassword.trim();
   const protocol = form.dependencyTemplate === 'mysql' ? 'mysql' : 'postgresql';
   const envPrefix = form.dependencyTemplate === 'mysql' ? 'MYSQL' : 'POSTGRES';
 
@@ -735,6 +746,7 @@ function writeGovernanceQueryState(state: GovernanceQueryState) {
 export function DeploymentManager() {
   const {
     currentUser,
+    teamProjects,
     deployments,
     images,
     platformProfile,
@@ -759,6 +771,7 @@ export function DeploymentManager() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [manifestYaml, setManifestYaml] = useState('');
+  const [manifestProjectId, setManifestProjectId] = useState('');
   const [manifestSubmitting, setManifestSubmitting] = useState(false);
   const [manifestValidating, setManifestValidating] = useState(false);
   const [manifestResult, setManifestResult] = useState<string | null>(null);
@@ -777,7 +790,7 @@ export function DeploymentManager() {
   const [manifestTemplateAccessMode, setManifestTemplateAccessMode] =
     useState<'ReadWriteOnce' | 'ReadWriteMany' | 'ReadOnlyMany'>('ReadWriteOnce');
   const [manifestTemplateUser, setManifestTemplateUser] = useState('app');
-  const [manifestTemplatePassword, setManifestTemplatePassword] = useState('change-me');
+  const [manifestTemplatePassword, setManifestTemplatePassword] = useState('');
   const [manifestTemplateDatabase, setManifestTemplateDatabase] = useState('appdb');
   const [manifestTemplateSchemaInitEnabled, setManifestTemplateSchemaInitEnabled] = useState(true);
   const [manifestTemplateSchemaInitImage, setManifestTemplateSchemaInitImage] = useState('mysql:8.4');
@@ -891,9 +904,11 @@ export function DeploymentManager() {
     try {
       const rawCreateDraft = window.localStorage.getItem(DEPLOYMENT_CREATE_DRAFT_KEY);
       if (rawCreateDraft) {
+        const restoredDraft = JSON.parse(rawCreateDraft) as Partial<typeof formData>;
+        delete restoredDraft.dependencyPassword;
         setFormData((current) => ({
           ...current,
-          ...(JSON.parse(rawCreateDraft) as typeof formData),
+          ...restoredDraft,
         }));
         setCreateDraftRestored(true);
       }
@@ -923,7 +938,10 @@ export function DeploymentManager() {
       window.localStorage.removeItem(DEPLOYMENT_CREATE_DRAFT_KEY);
       return;
     }
-    window.localStorage.setItem(DEPLOYMENT_CREATE_DRAFT_KEY, JSON.stringify(formData));
+    const safeDraft = Object.fromEntries(
+      Object.entries(formData).filter(([key]) => key !== 'dependencyPassword')
+    ) as typeof formData;
+    window.localStorage.setItem(DEPLOYMENT_CREATE_DRAFT_KEY, JSON.stringify(safeDraft));
   }, [formData]);
 
   useEffect(() => {
@@ -1302,18 +1320,10 @@ export function DeploymentManager() {
     }
   };
 
-  const availableNamespaces = namespaces.length
-    ? namespaces
-    : diagnostics?.namespaces.map((item) => ({
-        name: item.namespace,
-        status: item.status,
-      })) || [
-        { name: 'default', status: 'Active' },
-        { name: 'production', status: 'Active' },
-        { name: 'staging', status: 'Active' },
-        { name: 'ai-platform', status: 'Active' },
-        { name: 'data-science', status: 'Active' },
-      ];
+  const selectedCreateProject = teamProjects.find((project) => project.id === formData.projectId);
+  const createNamespaces = selectedCreateProject?.namespaces || [];
+  const selectedManifestProject = teamProjects.find((project) => project.id === manifestProjectId);
+  const manifestNamespaces = selectedManifestProject?.namespaces || [];
   const hasAvailableImages = images.length > 0;
   const dependencyEnvPreview = buildDependencyEnv(formData);
   const dependencySecretRefs = buildDependencySecretRefs(formData);
@@ -1361,17 +1371,15 @@ export function DeploymentManager() {
       formData.dependencyService.trim()
       && formData.dependencyPort.trim()
       && (!formData.dependencyUseSecretRefs || formData.dependencySecretName.trim())
+      && hasValidDatabasePassword(formData.dependencyPassword)
       && (
         formData.dependencyTemplate === 'redis'
-        || (
-          formData.dependencyDatabase.trim()
-          && formData.dependencyUsername.trim()
-          && formData.dependencyPassword.trim()
-        )
+        || (formData.dependencyDatabase.trim() && formData.dependencyUsername.trim())
       )
     );
   const canSubmitCreateDeployment = Boolean(
-    formData.name.trim()
+    formData.projectId
+      && formData.name.trim()
       && formData.namespace.trim()
       && formData.image.trim()
       && formData.tag.trim()
@@ -1405,6 +1413,7 @@ export function DeploymentManager() {
       const next = {
         ...current,
         ...defaults,
+        dependencyPassword: current.dependencyPassword,
         dependencySecretName:
           current.dependencyTemplate === 'none'
             ? ''
@@ -1459,6 +1468,7 @@ export function DeploymentManager() {
       setSubmitting(true);
       setError(null);
       const newDeployment = await api.createDeployment({
+        projectId: formData.projectId,
         name: formData.name,
         namespace: formData.namespace,
         image: formData.image,
@@ -1512,7 +1522,7 @@ export function DeploymentManager() {
       setManifestSkippedDetails([]);
       setManifestImportedDeploymentIds([]);
       setManifestHealthReports([]);
-      const result = await api.importDeploymentManifest({ manifest: manifestYaml });
+      const result = await api.importDeploymentManifest({ manifest: manifestYaml, projectId: manifestProjectId });
       const nextDeployments = await api.getDeployments();
       setDeployments(nextDeployments);
       const summary = `导入完成：变更 ${result.applied.length} 项，跳过 ${result.skipped.length} 项。`;
@@ -1555,7 +1565,7 @@ export function DeploymentManager() {
       setManifestValidating(true);
       setManifestResult(null);
       setManifestAppliedDetails([]);
-      const result = await api.validateDeploymentManifest({ manifest: manifestYaml });
+      const result = await api.validateDeploymentManifest({ manifest: manifestYaml, projectId: manifestProjectId });
       setManifestSkippedDetails(
         result.skipped.map((item) => `${item.kind} ${item.namespace}/${item.name}: ${item.reason}`)
       );
@@ -1573,6 +1583,10 @@ export function DeploymentManager() {
   };
 
   const handleGenerateDatabaseTemplate = () => {
+    if (!hasValidDatabasePassword(manifestTemplatePassword)) {
+      setError('数据库密码至少 12 位，且包含大小写字母、数字和特殊字符，不能使用默认密码');
+      return;
+    }
     const yaml = buildDatabaseManifestYaml({
       kind: manifestTemplateKind,
       namespace: manifestTemplateNamespace.trim() || 'default',
@@ -1583,7 +1597,7 @@ export function DeploymentManager() {
       storageClassName: manifestTemplateStorageClass.trim(),
       accessMode: manifestTemplateAccessMode,
       username: manifestTemplateUser.trim() || 'app',
-      password: manifestTemplatePassword.trim() || 'change-me',
+      password: manifestTemplatePassword.trim(),
       database: manifestTemplateDatabase.trim() || 'appdb',
       schemaInitEnabled: manifestTemplateSchemaInitEnabled,
       schemaInitImage: manifestTemplateSchemaInitImage.trim() || manifestTemplateImage.trim(),
@@ -1594,6 +1608,10 @@ export function DeploymentManager() {
   };
 
   const handleGenerateAppBundleTemplate = () => {
+    if (!hasValidDatabasePassword(manifestTemplatePassword)) {
+      setError('数据库密码至少 12 位，且包含大小写字母、数字和特殊字符，不能使用默认密码');
+      return;
+    }
     const namespace = manifestTemplateNamespace.trim() || 'default';
     const ingressHost = bundleTemplateIngressHost.trim()
       || `${(bundleTemplateAppName.trim() || 'ai-service').toLowerCase()}-${namespace}.${
@@ -1616,7 +1634,7 @@ export function DeploymentManager() {
         storageClassName: manifestTemplateStorageClass.trim(),
         accessMode: manifestTemplateAccessMode,
         username: manifestTemplateUser.trim() || 'app',
-        password: manifestTemplatePassword.trim() || 'change-me',
+        password: manifestTemplatePassword.trim(),
         database: manifestTemplateDatabase.trim() || 'appdb',
         schemaInitEnabled: manifestTemplateSchemaInitEnabled,
         schemaInitImage: manifestTemplateSchemaInitImage.trim() || manifestTemplateImage.trim(),
@@ -2260,17 +2278,6 @@ export function DeploymentManager() {
   const handleVerifyAuditDigest = async (task: DeploymentAuditExportTask) => {
     if (!task.artifactDigest) {
       setError('当前任务缺少摘要，无法校验');
-      try {
-        await api.createActivity({
-          action: '校验审计摘要',
-          resource: '部署',
-          resourceId: task.deploymentId,
-          details: `审计任务 ${task.id} 缺少摘要，无法校验`,
-          type: 'warning',
-        });
-      } catch {
-        // Ignore logging failures for UI continuity.
-      }
       return;
     }
     try {
@@ -2286,17 +2293,6 @@ export function DeploymentManager() {
           message,
         },
       }));
-      try {
-        await api.createActivity({
-          action: '校验审计摘要',
-          resource: '部署',
-          resourceId: task.deploymentId,
-          details: `审计任务 ${task.id} ${message}，期望 ${task.artifactDigest.slice(0, 16)}...`,
-          type: passed ? 'success' : 'warning',
-        });
-      } catch {
-        // Ignore logging failures for UI continuity.
-      }
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : '摘要校验失败';
       setAuditDigestChecks((prev) => ({
@@ -2306,17 +2302,6 @@ export function DeploymentManager() {
           message: errorMessage,
         },
       }));
-      try {
-        await api.createActivity({
-          action: '校验审计摘要',
-          resource: '部署',
-          resourceId: task.deploymentId,
-          details: `审计任务 ${task.id} 校验失败: ${errorMessage}`,
-          type: 'warning',
-        });
-      } catch {
-        // Ignore logging failures for UI continuity.
-      }
     } finally {
       setAuditDigestCheckingTaskId(null);
     }
@@ -2502,6 +2487,28 @@ export function DeploymentManager() {
                 </DialogDescription>
               </DialogHeader>
               <div className="mt-4 space-y-3">
+                <div>
+                  <Label className="text-[#d5d5d5]">所属项目</Label>
+                  <Select
+                    value={manifestProjectId}
+                    onValueChange={(value) => {
+                      setManifestProjectId(value);
+                      const project = teamProjects.find((item) => item.id === value);
+                      setManifestTemplateNamespace(project?.namespaces[0] || '');
+                    }}
+                  >
+                    <SelectTrigger data-testid="manifest-project" className="bg-[#2a2c38] border-[#474951] text-white mt-1">
+                      <SelectValue placeholder="请选择项目" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-[#1f2129] border-[#474951] text-white">
+                      {teamProjects.map((project) => (
+                        <SelectItem key={project.id} value={project.id} className="text-white focus:text-white">
+                          {project.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 <div className="rounded-xl border border-white/10 bg-[#252833]/60 p-3">
                   <p className="text-sm font-medium text-white">数据库模板生成</p>
                   <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -2523,11 +2530,21 @@ export function DeploymentManager() {
                     </div>
                     <div>
                       <Label className="text-[#d5d5d5]">命名空间</Label>
-                      <Input
+                      <Select
                         value={manifestTemplateNamespace}
-                        onChange={(event) => setManifestTemplateNamespace(event.target.value)}
-                        className="bg-[#2a2c38] border-[#474951] text-white mt-1"
-                      />
+                        onValueChange={setManifestTemplateNamespace}
+                      >
+                        <SelectTrigger className="bg-[#2a2c38] border-[#474951] text-white mt-1">
+                          <SelectValue placeholder="请选择命名空间" />
+                        </SelectTrigger>
+                        <SelectContent className="bg-[#1f2129] border-[#474951] text-white">
+                          {manifestNamespaces.map((namespace) => (
+                            <SelectItem key={namespace} value={namespace} className="text-white focus:text-white">
+                              {namespace}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
                     <div>
                       <Label className="text-[#d5d5d5]">应用名</Label>
@@ -2869,7 +2886,7 @@ export function DeploymentManager() {
                 <Button
                   variant="outline"
                   onClick={() => void handleValidateManifest()}
-                  disabled={!canManage || manifestSubmitting || manifestHealthCheckRunning || manifestValidating}
+                  disabled={!canManage || !manifestProjectId || manifestSubmitting || manifestHealthCheckRunning || manifestValidating}
                   className="border-[#474951] text-[#d5d5d5]"
                 >
                   {manifestValidating ? '预检中...' : '仅预检'}
@@ -2884,7 +2901,7 @@ export function DeploymentManager() {
                 </Button>
                 <Button
                   onClick={() => void handleImportManifest()}
-                  disabled={!canManage || manifestSubmitting || manifestHealthCheckRunning || manifestValidating}
+                  disabled={!canManage || !manifestProjectId || manifestSubmitting || manifestHealthCheckRunning || manifestValidating}
                   variant="outline"
                   className="border-[#474951] text-[#d5d5d5]"
                 >
@@ -2892,7 +2909,7 @@ export function DeploymentManager() {
                 </Button>
                 <Button
                   onClick={() => void handleImportAndWaitReady()}
-                  disabled={!canManage || manifestSubmitting || manifestHealthCheckRunning || manifestValidating}
+                  disabled={!canManage || !manifestProjectId || manifestSubmitting || manifestHealthCheckRunning || manifestValidating}
                   className="bg-[#ff6a3d] hover:bg-[#ff6a3d]/90 text-white"
                 >
                   {manifestSubmitting || manifestHealthCheckRunning ? '处理中...' : '导入并等待就绪'}
@@ -2920,10 +2937,39 @@ export function DeploymentManager() {
                   创建部署表单已自动保存为本地草稿，页面刷新或误关闭后可继续恢复。
                 </div>
               ) : null}
+              <div>
+                <Label className="text-[#d5d5d5]">所属项目</Label>
+                <Select
+                  value={formData.projectId}
+                  onValueChange={(value) => {
+                    const project = teamProjects.find((item) => item.id === value);
+                    setFormData({
+                      ...formData,
+                      projectId: value,
+                      namespace: project?.namespaces[0] || '',
+                      imageId: '',
+                      image: '',
+                      tag: '',
+                    });
+                  }}
+                >
+                  <SelectTrigger data-testid="deployment-project" className="bg-[#2a2c38] border-[#474951] text-white mt-1">
+                    <SelectValue placeholder="请选择项目" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[#1f2129] border-[#474951] text-white">
+                    {teamProjects.map((project) => (
+                      <SelectItem key={project.id} value={project.id} className="text-white focus:text-white">
+                        {project.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <Label className="text-[#d5d5d5]">应用名称</Label>
                   <Input
+                    data-testid="deployment-name"
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     placeholder="my-app"
@@ -2936,13 +2982,13 @@ export function DeploymentManager() {
                     value={formData.namespace}
                     onValueChange={(value) => setFormData({ ...formData, namespace: value })}
                   >
-                  <SelectTrigger className="bg-[#2a2c38] border-[#474951] text-white mt-1">
+                  <SelectTrigger data-testid="deployment-namespace" className="bg-[#2a2c38] border-[#474951] text-white mt-1">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="bg-[#1f2129] border-[#474951]">
-                    {availableNamespaces.map((namespace) => (
-                      <SelectItem key={namespace.name} value={namespace.name} className="text-white focus:text-white">
-                        {namespace.name}
+                    {createNamespaces.map((namespace) => (
+                      <SelectItem key={namespace} value={namespace} className="text-white focus:text-white">
+                        {namespace}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -2966,7 +3012,7 @@ export function DeploymentManager() {
                     }
                   }}
                 >
-                  <SelectTrigger className="bg-[#2a2c38] border-[#474951] text-white mt-1">
+                  <SelectTrigger data-testid="deployment-image" className="bg-[#2a2c38] border-[#474951] text-white mt-1">
                     <SelectValue placeholder="选择 Harbor 镜像" />
                   </SelectTrigger>
                   <SelectContent className="bg-[#1f2129] border-[#474951] text-white">
@@ -3044,11 +3090,14 @@ export function DeploymentManager() {
                       onValueChange={(value: DependencyTemplateKind) =>
                         setFormData((current) => ({
                           ...current,
+                          ...buildDependencyDefaults(value, current.name),
                           dependencyTemplate: value,
+                          dependencySecretName: current.dependencySecretName
+                            || `${(current.name.trim() || 'app').toLowerCase()}-${value}-secret`,
                         }))
                       }
                     >
-                      <SelectTrigger className="mt-1 bg-[#2a2c38] border-[#474951] text-white">
+                      <SelectTrigger data-testid="dependency-template" className="mt-1 bg-[#2a2c38] border-[#474951] text-white">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent className="bg-[#1f2129] border-[#474951] text-white">
@@ -3102,10 +3151,11 @@ export function DeploymentManager() {
                       <div className="col-span-2">
                         <Label className="text-[#d5d5d5]">密码</Label>
                         <Input
+                          data-testid="dependency-password"
                           type="password"
                           value={formData.dependencyPassword}
                           onChange={(e) => setFormData({ ...formData, dependencyPassword: e.target.value })}
-                          placeholder="change-me"
+                          placeholder="至少 12 位，含大小写、数字和特殊字符"
                           className="mt-1 bg-[#2a2c38] border-[#474951] text-white"
                         />
                       </div>
@@ -3113,12 +3163,13 @@ export function DeploymentManager() {
                   ) : null}
                   {formData.dependencyTemplate === 'redis' ? (
                     <div className="col-span-2">
-                      <Label className="text-[#d5d5d5]">Redis 密码（可选）</Label>
+                      <Label className="text-[#d5d5d5]">Redis 密码</Label>
                       <Input
+                        data-testid="dependency-password"
                         type="password"
                         value={formData.dependencyPassword}
                         onChange={(e) => setFormData({ ...formData, dependencyPassword: e.target.value })}
-                        placeholder="留空表示无密码"
+                        placeholder="至少 12 位，含大小写、数字和特殊字符"
                         className="mt-1 bg-[#2a2c38] border-[#474951] text-white"
                       />
                     </div>

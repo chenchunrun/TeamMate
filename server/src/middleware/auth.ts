@@ -4,9 +4,13 @@ import crypto from 'crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { ApiResponse, AuthUser } from '../types';
+import { store } from '../services/store';
 
 const DEFAULT_JWT_SECRET = 'your-super-secret-jwt-key';
 const DEV_SECRET_FILE = join(process.cwd(), '.runtime', 'jwt-secret.key');
+export const TOKEN_ISSUER = 'teamwork-api';
+export const ACCESS_TOKEN_AUDIENCE = 'teamwork-access';
+export const REFRESH_TOKEN_AUDIENCE = 'teamwork-refresh';
 
 function loadOrGenerateDevSecret(): string {
   const dir = dirname(DEV_SECRET_FILE);
@@ -24,15 +28,55 @@ function loadOrGenerateDevSecret(): string {
   return secret;
 }
 
-const JWT_SECRET = process.env.JWT_SECRET
+export const JWT_SECRET = process.env.JWT_SECRET
   || (process.env.NODE_ENV === 'production' ? DEFAULT_JWT_SECRET : loadOrGenerateDevSecret());
 if (process.env.NODE_ENV === 'production' && JWT_SECRET === DEFAULT_JWT_SECRET) {
   throw new Error('JWT_SECRET must be configured in production');
 }
 
+export interface TokenClaims {
+  id: string;
+  type: 'access' | 'refresh';
+  sessionVersion: number;
+  jti?: string;
+}
+
+export const generateToken = (user: Pick<AuthUser, 'id' | 'sessionVersion'>): string => {
+  const claims: TokenClaims = {
+    id: user.id,
+    type: 'access',
+    sessionVersion: user.sessionVersion,
+  };
+  return jwt.sign(claims, JWT_SECRET, {
+    algorithm: 'HS256',
+    expiresIn: '15m',
+    issuer: TOKEN_ISSUER,
+    audience: ACCESS_TOKEN_AUDIENCE,
+  });
+};
+
 export function verifyAccessToken(token: string): AuthUser | null {
   try {
-    return jwt.verify(token, JWT_SECRET) as AuthUser;
+    const decoded = jwt.verify(token, JWT_SECRET, {
+      algorithms: ['HS256'],
+      issuer: TOKEN_ISSUER,
+      audience: ACCESS_TOKEN_AUDIENCE,
+    }) as TokenClaims;
+    if (decoded.type !== 'access' || !decoded.id || !Number.isInteger(decoded.sessionVersion)) {
+      return null;
+    }
+    const current = store.getUserById(decoded.id);
+    if (!current || current.sessionVersion !== decoded.sessionVersion) {
+      return null;
+    }
+    return {
+      id: current.id,
+      email: current.email,
+      name: current.name,
+      role: current.role,
+      avatar: current.avatar,
+      sessionVersion: current.sessionVersion,
+    };
   } catch {
     return null;
   }
@@ -46,11 +90,7 @@ export function resolveRequestAuthUser(req: Request): AuthUser | null {
   const cookieToken = (req as Request & { cookies?: Record<string, string> }).cookies?.auth_token;
   const token = bearerToken || cookieToken;
 
-  if (!token) {
-    return null;
-  }
-
-  return verifyAccessToken(token);
+  return token ? verifyAccessToken(token) : null;
 }
 
 export interface AuthRequest extends Request {
@@ -83,28 +123,4 @@ export const requireRole = (...roles: string[]) => {
 
     next();
   };
-};
-
-export const generateToken = (user: AuthUser): string => {
-  return jwt.sign(
-    { id: user.id },
-    JWT_SECRET,
-    { algorithm: 'HS256', expiresIn: '1h' }
-  );
-};
-
-export const generateRefreshToken = (userId: string): string => {
-  return jwt.sign({ id: userId, type: 'refresh' }, JWT_SECRET, { expiresIn: '7d' });
-};
-
-export const verifyRefreshToken = (token: string): string | null => {
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET) as { id: string; type: string };
-    if (decoded.type === 'refresh') {
-      return decoded.id;
-    }
-    return null;
-  } catch {
-    return null;
-  }
 };

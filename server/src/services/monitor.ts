@@ -1,6 +1,7 @@
 import { k8sService } from './k8s';
 import { store } from './store';
 import { platformRollbackApprovalService } from './platformRollbackApproval';
+import { toSafeCsv } from './csv';
 import type {
   AppMetrics,
   AuditDigestGovernanceAlert,
@@ -36,7 +37,7 @@ class MonitorService {
     };
   }
 
-  async getDashboardStats(): Promise<DashboardStats> {
+  async getDashboardStats(options: { visibleDeploymentIds?: Set<string> } = {}): Promise<DashboardStats> {
     if (this.mode === 'mock') {
       return store.getDashboardStats();
     }
@@ -46,11 +47,14 @@ class MonitorService {
       k8sService.getClusterInfo(),
     ]);
 
-    const runningPods = deployments.reduce((sum, deployment) => sum + deployment.availableReplicas, 0);
-    const pendingDeployments = deployments.filter((deployment) => deployment.status === 'pending').length;
-    const failedDeployments = deployments.filter((deployment) => deployment.status === 'failed').length;
+    const visibleDeployments = options.visibleDeploymentIds
+      ? deployments.filter((deployment) => options.visibleDeploymentIds!.has(deployment.id))
+      : deployments;
+    const runningPods = visibleDeployments.reduce((sum, deployment) => sum + deployment.availableReplicas, 0);
+    const pendingDeployments = visibleDeployments.filter((deployment) => deployment.status === 'pending').length;
+    const failedDeployments = visibleDeployments.filter((deployment) => deployment.status === 'failed').length;
     const eventGroups = await Promise.all(
-      deployments.map((deployment) => k8sService.getDeploymentEvents(deployment.id))
+      visibleDeployments.map((deployment) => k8sService.getDeploymentEvents(deployment.id))
     );
     const warningEvents = eventGroups.reduce(
       (sum, events) => sum + events.filter((event) => event.type === 'Warning').length,
@@ -62,6 +66,7 @@ class MonitorService {
     const dayAgo = now - 24 * 60 * 60 * 1000;
     const digestLogs = store
       .getActivityLogs(2000)
+      .filter((log) => !options.visibleDeploymentIds || options.visibleDeploymentIds.has(log.resourceId))
       .filter((log) => log.action.includes('校验审计摘要'))
       .filter((log) => {
         const timestamp = new Date(log.timestamp).getTime();
@@ -76,7 +81,7 @@ class MonitorService {
 
     return {
       totalImages: store.getImages().length,
-      totalDeployments: deployments.length,
+      totalDeployments: visibleDeployments.length,
       runningPods,
       totalUsers: store.getUsers().length,
       alerts: {
@@ -84,7 +89,9 @@ class MonitorService {
         failedDeployments,
         warningEvents,
       },
-      recentActivities: store.getActivityLogs(5),
+      recentActivities: store.getActivityLogs(5).filter(
+        (log) => !options.visibleDeploymentIds || options.visibleDeploymentIds.has(log.resourceId)
+      ),
       systemHealth: {
         status: hasCriticalAlerts ? 'critical' : hasWarningAlerts ? 'warning' : 'healthy',
         message:
@@ -114,6 +121,7 @@ class MonitorService {
     status?: 'all' | 'open' | 'handled';
     deploymentId?: string;
     limit?: number;
+    visibleDeploymentIds?: Set<string>;
   } = {}): Promise<AuditDigestGovernanceAlert[]> {
     const digestThresholdRaw = Number(process.env.AUDIT_DIGEST_CONSECUTIVE_FAILURE_THRESHOLD || '3');
     const digestThreshold = Number.isFinite(digestThresholdRaw) && digestThresholdRaw > 0 ? Math.floor(digestThresholdRaw) : 3;
@@ -126,6 +134,7 @@ class MonitorService {
         resource: '部署',
         resourceId: options.deploymentId || undefined,
       })
+      .filter((log) => !options.visibleDeploymentIds || options.visibleDeploymentIds.has(log.resourceId))
       .filter((log) => log.action.includes('校验审计摘要'))
       .filter((log) => {
         const timestamp = new Date(log.timestamp).getTime();
@@ -271,7 +280,7 @@ class MonitorService {
     };
   }
 
-  async getNotifications(): Promise<Notification[]> {
+  async getNotifications(options: { visibleDeploymentIds?: Set<string> } = {}): Promise<Notification[]> {
     if (this.mode === 'mock') {
       return store.getNotifications();
     }
@@ -281,8 +290,11 @@ class MonitorService {
       Promise.resolve(store.getNotifications()),
     ]);
 
+    const visibleDeployments = options.visibleDeploymentIds
+      ? deployments.filter((deployment) => options.visibleDeploymentIds!.has(deployment.id))
+      : deployments;
     const eventGroups = await Promise.all(
-      deployments.map(async (deployment) => ({
+      visibleDeployments.map(async (deployment) => ({
         deployment,
         events: await k8sService.getDeploymentEvents(deployment.id),
       }))
@@ -302,10 +314,11 @@ class MonitorService {
           read: false,
           targetModule: 'deployments',
           targetResourceId: deployment.id,
+          projectId: deployment.projectId,
         }))
     );
 
-    const pendingOrFailedNotifications = deployments
+    const pendingOrFailedNotifications = visibleDeployments
       .filter((deployment) => deployment.status === 'pending' || deployment.status === 'failed')
       .map((deployment) => ({
         id: `deployment-status-${deployment.id}`,
@@ -323,6 +336,7 @@ class MonitorService {
         read: false,
         targetModule: 'deployments',
         targetResourceId: deployment.id,
+        projectId: deployment.projectId,
       }));
 
     const rollbackApprovalSlaMinutesRaw = Number(process.env.PLATFORM_ROLLBACK_APPROVAL_SLA_MINUTES || '30');
@@ -368,13 +382,14 @@ class MonitorService {
       .slice(0, 20);
   }
 
-  async getReleaseRollbackAlerts(limit = 10): Promise<ReleaseRollbackAlert[]> {
+  async getReleaseRollbackAlerts(limit = 10, visibleDeploymentIds?: Set<string>): Promise<ReleaseRollbackAlert[]> {
     const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 50) : 10;
     const deployments = await k8sService.listDeployments();
     const deploymentMap = new Map(deployments.map((item) => [item.id, item]));
     const logs = store.getActivityLogs(500);
 
     const relatedLogs = logs.filter((log) => {
+      if (visibleDeploymentIds && !visibleDeploymentIds.has(log.resourceId)) return false;
       if (log.resource !== '部署') {
         return false;
       }
@@ -534,6 +549,7 @@ class MonitorService {
     to?: string;
     page?: number;
     limit?: number;
+    visibleDeploymentIds?: Set<string>;
   } = {}): Promise<OpsAuditPage> {
     const pageRaw = options.page || 1;
     const limitRaw = options.limit || 10;
@@ -557,13 +573,16 @@ class MonitorService {
       .filter((item) => (operator ? item.operatorName.toLowerCase().includes(operator) : true))
       .sort((left, right) => new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime());
 
-    const total = records.length;
+    const visibleRecords = options.visibleDeploymentIds
+      ? records.filter((item) => options.visibleDeploymentIds!.has(item.deploymentId))
+      : records;
+    const total = visibleRecords.length;
     const totalPages = Math.max(Math.ceil(total / limit), 1);
     const normalizedPage = Math.min(page, totalPages);
     const start = (normalizedPage - 1) * limit;
 
     return {
-      items: records.slice(start, start + limit),
+      items: visibleRecords.slice(start, start + limit),
       page: normalizedPage,
       limit,
       total,
@@ -577,6 +596,7 @@ class MonitorService {
     operator?: string;
     from?: string;
     to?: string;
+    visibleDeploymentIds?: Set<string>;
   } = {}): Promise<string> {
     const page = await this.getOpsAuditPage({
       ...options,
@@ -595,14 +615,7 @@ class MonitorService {
       item.detail,
       item.rawAction,
     ]);
-    const escape = (value: string | number) => {
-      const text = String(value);
-      if (text.includes(',') || text.includes('"') || text.includes('\n')) {
-        return `"${text.replace(/"/g, '""')}"`;
-      }
-      return text;
-    };
-    return [headers, ...rows].map((row) => row.map((cell) => escape(cell)).join(',')).join('\n');
+    return toSafeCsv(headers, rows);
   }
 
   async getAuditDigestVerificationPage(options: {
@@ -614,6 +627,7 @@ class MonitorService {
     to?: string;
     page?: number;
     limit?: number;
+    visibleDeploymentIds?: Set<string>;
   } = {}): Promise<AuditDigestVerificationPage> {
     const pageRaw = options.page || 1;
     const limitRaw = options.limit || 10;
@@ -640,13 +654,16 @@ class MonitorService {
       .filter((item) => (operator ? item.operatorName.toLowerCase().includes(operator) : true))
       .sort((left, right) => new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime());
 
-    const total = records.length;
+    const visibleRecords = options.visibleDeploymentIds
+      ? records.filter((item) => options.visibleDeploymentIds!.has(item.deploymentId))
+      : records;
+    const total = visibleRecords.length;
     const totalPages = Math.max(Math.ceil(total / limit), 1);
     const normalizedPage = Math.min(page, totalPages);
     const start = (normalizedPage - 1) * limit;
 
     return {
-      items: records.slice(start, start + limit),
+      items: visibleRecords.slice(start, start + limit),
       page: normalizedPage,
       limit,
       total,
@@ -661,6 +678,7 @@ class MonitorService {
     operator?: string;
     from?: string;
     to?: string;
+    visibleDeploymentIds?: Set<string>;
   } = {}): Promise<string> {
     const page = await this.getAuditDigestVerificationPage({
       ...options,
@@ -691,14 +709,7 @@ class MonitorService {
       item.actualDigestPrefix || '',
       item.detail,
     ]);
-    const escape = (value: string | number) => {
-      const text = String(value);
-      if (text.includes(',') || text.includes('"') || text.includes('\n')) {
-        return `"${text.replace(/"/g, '""')}"`;
-      }
-      return text;
-    };
-    return [headers, ...rows].map((row) => row.map((cell) => escape(cell)).join(',')).join('\n');
+    return toSafeCsv(headers, rows);
   }
 
   private toOpsAuditRecord(

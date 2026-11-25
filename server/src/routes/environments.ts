@@ -4,6 +4,8 @@ import { AuthRequest, requireRole } from '../middleware/auth';
 import { store } from '../services/store';
 import { ApiResponse } from '../types';
 import { environmentBindingService } from '../services/environmentBinding';
+import { canAccessEnvironment } from '../services/accessControl';
+import { resolveApiBaseUrl } from '../services/securityConfig';
 
 const router = Router();
 
@@ -21,7 +23,7 @@ router.post(
     }
 
     try {
-      const apiBaseUrl = `${req.protocol}://${req.get('host')}/api`;
+      const apiBaseUrl = resolveApiBaseUrl(req);
       const bindingPackage = environmentBindingService.createBindingPackage({
         userId: req.user!.id,
         userName: req.user!.name,
@@ -45,7 +47,7 @@ router.post(
 // Get all environments
 router.get('/', (req: AuthRequest, res: Response) => {
   try {
-    const environments = store.getDevEnvironments();
+    const environments = store.getDevEnvironments().filter((environment) => canAccessEnvironment(req.user!, environment, 'read'));
     res.json({
       success: true,
       data: environments,
@@ -60,9 +62,16 @@ router.get('/', (req: AuthRequest, res: Response) => {
 
 router.get('/:id/heartbeat-guide', (req: AuthRequest, res: Response) => {
   try {
+    const environment = store.getDevEnvironmentById(req.params.id);
+    if (!environment) {
+      return res.status(404).json({ success: false, error: 'Environment not found' } as ApiResponse);
+    }
+    if (!canAccessEnvironment(req.user!, environment, 'read')) {
+      return res.status(403).json({ success: false, error: 'Environment access denied' } as ApiResponse);
+    }
     const guide = environmentBindingService.getHeartbeatGuide({
       environmentId: req.params.id,
-      apiBaseUrl: `${req.protocol}://${req.get('host')}/api`,
+      apiBaseUrl: resolveApiBaseUrl(req),
     });
     res.json({
       success: true,
@@ -79,9 +88,16 @@ router.get('/:id/heartbeat-guide', (req: AuthRequest, res: Response) => {
 
 router.post('/:id/heartbeat-diagnostics', (req: AuthRequest, res: Response) => {
   try {
+    const environment = store.getDevEnvironmentById(req.params.id);
+    if (!environment) {
+      return res.status(404).json({ success: false, error: 'Environment not found' } as ApiResponse);
+    }
+    if (!canAccessEnvironment(req.user!, environment, 'read')) {
+      return res.status(403).json({ success: false, error: 'Environment access denied' } as ApiResponse);
+    }
     const report = environmentBindingService.runHeartbeatDiagnostics({
       environmentId: req.params.id,
-      apiBaseUrl: `${req.protocol}://${req.get('host')}/api`,
+      apiBaseUrl: resolveApiBaseUrl(req),
     });
     res.json({
       success: true,
@@ -105,6 +121,9 @@ router.get('/:id', (req: AuthRequest, res: Response) => {
         success: false,
         error: 'Environment not found',
       } as ApiResponse);
+    }
+    if (!canAccessEnvironment(req.user!, environment, 'read')) {
+      return res.status(403).json({ success: false, error: 'Environment access denied' } as ApiResponse);
     }
     res.json({
       success: true,
@@ -167,6 +186,13 @@ router.post(
 // Update environment
 router.put('/:id', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   try {
+    const existing = store.getDevEnvironmentById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Environment not found' } as ApiResponse);
+    }
+    if (!canAccessEnvironment(req.user!, existing, 'write')) {
+      return res.status(403).json({ success: false, error: 'Environment access denied' } as ApiResponse);
+    }
     const environment = store.updateDevEnvironment(req.params.id, req.body);
     if (!environment) {
       return res.status(404).json({
@@ -189,6 +215,13 @@ router.put('/:id', requireRole('admin', 'developer'), (req: AuthRequest, res: Re
 // Configure Docker
 router.post('/:id/configure-docker', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   try {
+    const existing = store.getDevEnvironmentById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Environment not found' } as ApiResponse);
+    }
+    if (!canAccessEnvironment(req.user!, existing, 'write')) {
+      return res.status(403).json({ success: false, error: 'Environment access denied' } as ApiResponse);
+    }
     const environment = store.updateDevEnvironment(req.params.id, {
       dockerConfigured: true,
     });
@@ -214,6 +247,13 @@ router.post('/:id/configure-docker', requireRole('admin', 'developer'), (req: Au
 // Configure Harbor trust
 router.post('/:id/configure-harbor', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   try {
+    const existing = store.getDevEnvironmentById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Environment not found' } as ApiResponse);
+    }
+    if (!canAccessEnvironment(req.user!, existing, 'write')) {
+      return res.status(403).json({ success: false, error: 'Environment access denied' } as ApiResponse);
+    }
     const environment = store.updateDevEnvironment(req.params.id, {
       harborTrusted: true,
     });

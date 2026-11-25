@@ -22,7 +22,7 @@ import type {
 import type { K8sProviderMode } from './context';
 import type { K8sContext } from './context';
 import { findDeploymentByName } from './workloads';
-import { isNotFoundError } from './helpers';
+import { isNotFoundError, k8sPatchOptions } from './helpers';
 
 export async function createDeployment(ctx: K8sContext, config: DeploymentConfig, createdBy: string): Promise<Deployment> {
     const secretEnvNames = new Set((config.envSecrets || []).map((item) => item.envName));
@@ -34,6 +34,7 @@ export async function createDeployment(ctx: K8sContext, config: DeploymentConfig
       return store.createDeployment({
         name: config.name,
         namespace: config.namespace,
+        projectId: config.projectId,
         image: config.image,
         replicas: config.replicas,
         ports: config.ports || [{ containerPort: 8080, servicePort: 80, protocol: 'TCP' }],
@@ -75,10 +76,10 @@ export async function createDeployment(ctx: K8sContext, config: DeploymentConfig
           stringData,
         };
         try {
-          await ctx.coreApi.createNamespacedSecret(config.namespace, secretPayload);
+          await ctx.coreApi.createNamespacedSecret({ namespace: config.namespace, body: secretPayload });
         } catch (error) {
-          if (error instanceof k8s.HttpError && error.statusCode === 409) {
-            await ctx.coreApi.replaceNamespacedSecret(secretName, config.namespace, secretPayload);
+          if (error instanceof k8s.ApiException && error.code === 409) {
+            await ctx.coreApi.replaceNamespacedSecret({ name: secretName, namespace: config.namespace, body: secretPayload });
           } else {
             throw error;
           }
@@ -109,9 +110,9 @@ export async function createDeployment(ctx: K8sContext, config: DeploymentConfig
         },
       };
       try {
-        await ctx.coreApi.createNamespacedPersistentVolumeClaim(config.namespace, pvcPayload);
+        await ctx.coreApi.createNamespacedPersistentVolumeClaim({ namespace: config.namespace, body: pvcPayload });
       } catch (error) {
-        if (!(error instanceof k8s.HttpError) || error.statusCode !== 409) {
+        if (!(error instanceof k8s.ApiException) || error.code !== 409) {
           throw error;
         }
       }
@@ -133,7 +134,7 @@ export async function createDeployment(ctx: K8sContext, config: DeploymentConfig
       })),
     ];
 
-    await ctx.appsApi.createNamespacedDeployment(config.namespace, {
+    await ctx.appsApi.createNamespacedDeployment({ namespace: config.namespace, body: {
         apiVersion: 'apps/v1',
         kind: 'Deployment',
         metadata: {
@@ -141,6 +142,7 @@ export async function createDeployment(ctx: K8sContext, config: DeploymentConfig
           namespace: config.namespace,
           annotations: {
             'teamwork/created-by': createdBy,
+            ...(config.projectId ? { 'teamwork/project-id': config.projectId } : {}),
           },
           labels: { app: config.name },
         },
@@ -179,9 +181,9 @@ export async function createDeployment(ctx: K8sContext, config: DeploymentConfig
             },
           },
         },
-      });
+      } });
 
-    await ctx.coreApi.createNamespacedService(config.namespace, {
+    await ctx.coreApi.createNamespacedService({ namespace: config.namespace, body: {
         apiVersion: 'v1',
         kind: 'Service',
         metadata: { name: config.name, namespace: config.namespace },
@@ -194,7 +196,7 @@ export async function createDeployment(ctx: K8sContext, config: DeploymentConfig
             protocol: port.protocol,
           })),
         },
-      });
+      } });
 
     if (config.ingressEnabled && ctx.networkingApi) {
       const pathRule: k8s.V1IngressRule = {
@@ -216,7 +218,7 @@ export async function createDeployment(ctx: K8sContext, config: DeploymentConfig
       if (config.ingressHost) {
         pathRule.host = config.ingressHost;
       }
-      await ctx.networkingApi.createNamespacedIngress(config.namespace, {
+      await ctx.networkingApi.createNamespacedIngress({ namespace: config.namespace, body: {
           apiVersion: 'networking.k8s.io/v1',
           kind: 'Ingress',
           metadata: {
@@ -232,7 +234,7 @@ export async function createDeployment(ctx: K8sContext, config: DeploymentConfig
             ingressClassName: runtimeConfig.ingressClassName,
             rules: [pathRule],
           },
-        });
+        } });
     }
 
     const deployment = await findDeploymentByName(ctx, config.namespace, config.name);
@@ -243,30 +245,20 @@ export async function createDeployment(ctx: K8sContext, config: DeploymentConfig
   }
 
 export async function createOrPatchNamespace(ctx: K8sContext, doc: k8s.V1Namespace): Promise<'created' | 'updated' | 'skipped'> {
-    if (!ctx.coreApi) {
-      return 'skipped';
-    }
+    if (!ctx.coreApi) return 'skipped';
     const name = doc.metadata?.name;
-    if (!name) {
-      return 'skipped';
-    }
+    if (!name) return 'skipped';
 
     try {
-      await ctx.coreApi.readNamespace(name);
+      await ctx.coreApi.readNamespace({ name });
       await ctx.coreApi.patchNamespace(
-        name,
-        { metadata: { labels: doc.metadata?.labels || {} } },
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { headers: { 'Content-Type': 'application/merge-patch+json' } }
+        { name, body: { metadata: { labels: doc.metadata?.labels || {} } } },
+        k8sPatchOptions('application/merge-patch+json')
       );
       return 'updated';
     } catch (error) {
       if (isNotFoundError(ctx, error)) {
-        await ctx.coreApi.createNamespace(doc);
+        await ctx.coreApi.createNamespace({ body: doc });
         return 'created';
       }
       throw error;
@@ -283,25 +275,21 @@ export async function createOrPatchDeployment(ctx: K8sContext,
     }
 
     try {
-      const existing = await ctx.appsApi.readNamespacedDeployment(name, namespace);
+      const existing = await ctx.appsApi.readNamespacedDeployment({ name, namespace });
       const replaceDoc: k8s.V1Deployment = {
         ...doc,
         metadata: {
           ...(doc.metadata || {}),
           name,
           namespace,
-          resourceVersion: existing.body.metadata?.resourceVersion,
+          resourceVersion: existing.metadata?.resourceVersion,
         },
       };
-      await ctx.appsApi.replaceNamespacedDeployment(
-        name,
-        namespace,
-        replaceDoc
-      );
+      await ctx.appsApi.replaceNamespacedDeployment({ name, namespace, body: replaceDoc });
       return 'updated';
     } catch (error) {
       if (isNotFoundError(ctx, error)) {
-        await ctx.appsApi.createNamespacedDeployment(namespace, doc);
+        await ctx.appsApi.createNamespacedDeployment({ namespace, body: doc });
         return 'created';
       }
       throw error;
@@ -318,7 +306,7 @@ export async function createOrPatchService(ctx: K8sContext,
     }
 
     try {
-      await ctx.coreApi.readNamespacedService(name, namespace);
+      await ctx.coreApi.readNamespacedService({ name, namespace });
       const safePatch: Partial<k8s.V1Service> = {
         metadata: {
           labels: doc.metadata?.labels || {},
@@ -331,20 +319,13 @@ export async function createOrPatchService(ctx: K8sContext,
         },
       };
       await ctx.coreApi.patchNamespacedService(
-        name,
-        namespace,
-        safePatch,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { headers: { 'Content-Type': 'application/merge-patch+json' } }
+        { name, namespace, body: safePatch },
+        k8sPatchOptions('application/merge-patch+json')
       );
       return 'updated';
     } catch (error) {
       if (isNotFoundError(ctx, error)) {
-        await ctx.coreApi.createNamespacedService(namespace, doc);
+        await ctx.coreApi.createNamespacedService({ namespace, body: doc });
         return 'created';
       }
       throw error;
@@ -361,22 +342,15 @@ export async function createOrPatchIngress(ctx: K8sContext,
     }
 
     try {
-      await ctx.networkingApi.readNamespacedIngress(name, namespace);
+      await ctx.networkingApi.readNamespacedIngress({ name, namespace });
       await ctx.networkingApi.patchNamespacedIngress(
-        name,
-        namespace,
-        doc,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { headers: { 'Content-Type': 'application/strategic-merge-patch+json' } }
+        { name, namespace, body: doc },
+        k8sPatchOptions('application/strategic-merge-patch+json')
       );
       return 'updated';
     } catch (error) {
       if (isNotFoundError(ctx, error)) {
-        await ctx.networkingApi.createNamespacedIngress(namespace, doc);
+        await ctx.networkingApi.createNamespacedIngress({ namespace, body: doc });
         return 'created';
       }
       throw error;
@@ -392,22 +366,15 @@ export async function createOrPatchPersistentVolumeClaim(ctx: K8sContext,
       return 'skipped';
     }
     try {
-      await ctx.coreApi.readNamespacedPersistentVolumeClaim(name, namespace);
+      await ctx.coreApi.readNamespacedPersistentVolumeClaim({ name, namespace });
       await ctx.coreApi.patchNamespacedPersistentVolumeClaim(
-        name,
-        namespace,
-        doc,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { headers: { 'Content-Type': 'application/strategic-merge-patch+json' } }
+        { name, namespace, body: doc },
+        k8sPatchOptions('application/strategic-merge-patch+json')
       );
       return 'updated';
     } catch (error) {
       if (isNotFoundError(ctx, error)) {
-        await ctx.coreApi.createNamespacedPersistentVolumeClaim(namespace, doc);
+        await ctx.coreApi.createNamespacedPersistentVolumeClaim({ namespace, body: doc });
         return 'created';
       }
       throw error;
@@ -423,22 +390,15 @@ export async function createOrPatchConfigMap(ctx: K8sContext,
       return 'skipped';
     }
     try {
-      await ctx.coreApi.readNamespacedConfigMap(name, namespace);
+      await ctx.coreApi.readNamespacedConfigMap({ name, namespace });
       await ctx.coreApi.patchNamespacedConfigMap(
-        name,
-        namespace,
-        doc,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { headers: { 'Content-Type': 'application/strategic-merge-patch+json' } }
+        { name, namespace, body: doc },
+        k8sPatchOptions('application/strategic-merge-patch+json')
       );
       return 'updated';
     } catch (error) {
       if (isNotFoundError(ctx, error)) {
-        await ctx.coreApi.createNamespacedConfigMap(namespace, doc);
+        await ctx.coreApi.createNamespacedConfigMap({ namespace, body: doc });
         return 'created';
       }
       throw error;
@@ -454,28 +414,19 @@ export async function createOrReplaceJob(ctx: K8sContext,
       return 'skipped';
     }
     try {
-      await ctx.batchApi.readNamespacedJob(name, namespace);
+      await ctx.batchApi.readNamespacedJob({ name, namespace });
       try {
-        await ctx.batchApi.deleteNamespacedJob(
-          name,
-          namespace,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          { propagationPolicy: 'Background' }
-        );
+        await ctx.batchApi.deleteNamespacedJob({ name, namespace, propagationPolicy: 'Background' });
       } catch (error) {
         if (!isNotFoundError(ctx, error)) {
           throw error;
         }
       }
-      await ctx.batchApi.createNamespacedJob(namespace, doc);
+      await ctx.batchApi.createNamespacedJob({ namespace, body: doc });
       return 'updated';
     } catch (error) {
       if (isNotFoundError(ctx, error)) {
-        await ctx.batchApi.createNamespacedJob(namespace, doc);
+        await ctx.batchApi.createNamespacedJob({ namespace, body: doc });
         return 'created';
       }
       throw error;

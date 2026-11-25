@@ -5,6 +5,7 @@ import { existsSync } from 'fs';
 import { join } from 'path';
 import crypto from 'crypto';
 import { loadDocument, saveDocument } from './persistence/documentStore';
+import { validatePassword } from './passwordPolicy';
 
 const ALLOWED_AVATAR_DOMAIN = 'api.dicebear.com';
 
@@ -38,6 +39,7 @@ interface User {
   password?: string;
   avatar?: string;
   role: 'admin' | 'developer' | 'viewer';
+  sessionVersion: number;
   source?: string;
   createdAt: string;
   updatedAt: string;
@@ -48,6 +50,7 @@ interface TeamProject {
   name: string;
   description: string;
   members: string[];
+  namespaces: string[];
   harborProjectId: string;
   createdAt: string;
 }
@@ -107,6 +110,7 @@ interface Deployment {
   id: string;
   name: string;
   namespace: string;
+  projectId?: string;
   image: string;
   replicas: number;
   availableReplicas: number;
@@ -163,6 +167,8 @@ interface Notification {
   type: 'info' | 'success' | 'warning' | 'error';
   timestamp: string;
   read: boolean;
+  projectId?: string;
+  userId?: string;
   targetModule?: string;
   targetResourceId?: string;
 }
@@ -300,7 +306,14 @@ const resolveDefaultStoreStateFile = () => {
 
 const storePersistenceFile = resolveDefaultStoreStateFile();
 
+export function assertDemoUsersAllowed(nodeEnv: string | undefined, enableDemoUsers: string | undefined): void {
+  if (nodeEnv === 'production' && enableDemoUsers === 'true') {
+    throw new Error('Demo users must not be enabled in production');
+  }
+}
+
 function shouldSeedDemoUsers() {
+  assertDemoUsersAllowed(process.env.NODE_ENV, process.env.ENABLE_DEMO_USERS);
   if (process.env.NODE_ENV === 'test') {
     return true;
   }
@@ -312,10 +325,10 @@ function buildBootstrapUsers() {
     const demoPassword = process.env.DEMO_USER_PASSWORD || 'demo123';
     const demoPasswordHash = bcrypt.hashSync(demoPassword, 10);
     return [
-      { id: '1', name: '张三', email: 'zhangsan@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=zhangsan', role: 'admin', createdAt: '2024-01-15T08:00:00Z', updatedAt: '2024-01-15T08:00:00Z' },
-      { id: '2', name: '李四', email: 'lisi@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=lisi', role: 'developer', createdAt: '2024-02-20T10:30:00Z', updatedAt: '2024-02-20T10:30:00Z' },
-      { id: '3', name: '王五', email: 'wangwu@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=wangwu', role: 'developer', createdAt: '2024-03-10T14:15:00Z', updatedAt: '2024-03-10T14:15:00Z' },
-      { id: '4', name: '赵六', email: 'zhaoliu@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=zhaoliu', role: 'viewer', createdAt: '2024-04-05T09:45:00Z', updatedAt: '2024-04-05T09:45:00Z' },
+      { id: '1', name: '张三', email: 'zhangsan@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=zhangsan', role: 'admin', sessionVersion: 0, createdAt: '2024-01-15T08:00:00Z', updatedAt: '2024-01-15T08:00:00Z' },
+      { id: '2', name: '李四', email: 'lisi@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=lisi', role: 'developer', sessionVersion: 0, createdAt: '2024-02-20T10:30:00Z', updatedAt: '2024-02-20T10:30:00Z' },
+      { id: '3', name: '王五', email: 'wangwu@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=wangwu', role: 'developer', sessionVersion: 0, createdAt: '2024-03-10T14:15:00Z', updatedAt: '2024-03-10T14:15:00Z' },
+      { id: '4', name: '赵六', email: 'zhaoliu@company.com', password: demoPasswordHash, avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=zhaoliu', role: 'viewer', sessionVersion: 0, createdAt: '2024-04-05T09:45:00Z', updatedAt: '2024-04-05T09:45:00Z' },
     ] satisfies User[];
   }
 
@@ -332,9 +345,10 @@ function buildBootstrapUsers() {
       id: '1',
       name,
       email,
-      password: bcrypt.hashSync(password, 10),
+      password: bcrypt.hashSync(validatePassword(password), 10),
       avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(email)}`,
       role: 'admin',
+      sessionVersion: 0,
       createdAt: now,
       updatedAt: now,
     },
@@ -449,8 +463,8 @@ class DataStore {
 
     // Initialize team projects
     this.teamProjects = [
-      { id: '1', name: 'AI平台组', description: '负责AI模型训练与推理平台开发', members: ['1', '2', '3'], harborProjectId: 'ai-platform', createdAt: '2024-01-15T08:00:00Z' },
-      { id: '2', name: '数据科学组', description: '数据分析与机器学习项目', members: ['1', '2', '3'], harborProjectId: 'data-science', createdAt: '2024-02-01T10:00:00Z' },
+      { id: '1', name: 'AI平台组', description: '负责AI模型训练与推理平台开发', members: ['1', '2', '3'], namespaces: ['production', 'staging', 'ai-platform', 'training'], harborProjectId: 'ai-platform', createdAt: '2024-01-15T08:00:00Z' },
+      { id: '2', name: '数据科学组', description: '数据分析与机器学习项目', members: ['1', '2', '3'], namespaces: ['data-science'], harborProjectId: 'data-science', createdAt: '2024-02-01T10:00:00Z' },
     ];
 
     // Initialize dev environments (empty by default, must be registered via binding flow)
@@ -528,8 +542,8 @@ class DataStore {
         return;
       }
       let sanitizedDeploymentSnapshot = false;
-      if (Array.isArray(snapshot.users)) this.users = snapshot.users;
-      if (Array.isArray(snapshot.teamProjects)) this.teamProjects = snapshot.teamProjects;
+      if (Array.isArray(snapshot.users)) this.users = snapshot.users.map((user) => ({ ...user, sessionVersion: user.sessionVersion ?? 0 }));
+      if (Array.isArray(snapshot.teamProjects)) this.teamProjects = snapshot.teamProjects.map((project) => ({ ...project, namespaces: project.namespaces ?? [] }));
       if (Array.isArray(snapshot.devEnvironments)) this.devEnvironments = snapshot.devEnvironments;
       if (Array.isArray(snapshot.images)) this.images = snapshot.images;
       if (Array.isArray(snapshot.deployments)) {
@@ -600,7 +614,13 @@ class DataStore {
     if (data.avatar !== undefined) {
       data.avatar = sanitizeAvatarUrl(data.avatar);
     }
-    this.users[index] = { ...this.users[index], ...data, updatedAt: new Date().toISOString() };
+    const sessionChanged = (data.role !== undefined && data.role !== this.users[index].role) || data.password !== undefined;
+    this.users[index] = {
+      ...this.users[index],
+      ...data,
+      sessionVersion: sessionChanged ? this.users[index].sessionVersion + 1 : this.users[index].sessionVersion,
+      updatedAt: new Date().toISOString(),
+    };
     this.schedulePersist();
     return { ...this.users[index] };
   }
@@ -613,6 +633,7 @@ class DataStore {
       password: data.password,
       avatar: sanitizeAvatarUrl(data.avatar) || `https://api.dicebear.com/7.x/avataaars/svg?seed=${data.name}`,
       role: data.role || 'viewer',
+      sessionVersion: 0,
       ...(data.source || isE2eEmail(data.email) ? { source: data.source || 'e2e' } : {}),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -647,6 +668,7 @@ class DataStore {
     name: string;
     description?: string;
     harborProjectId: string;
+    namespaces?: string[];
     members?: string[];
   }): TeamProject {
     const project: TeamProject = {
@@ -654,6 +676,7 @@ class DataStore {
       name: data.name,
       description: data.description || '',
       members: data.members || [],
+      namespaces: data.namespaces || [],
       harborProjectId: data.harborProjectId,
       createdAt: new Date().toISOString(),
     };
@@ -855,6 +878,7 @@ class DataStore {
       id: uuidv4(),
       name: data.name || '',
       namespace: data.namespace || 'default',
+      projectId: data.projectId,
       image: data.image || '',
       replicas: data.replicas || 1,
       availableReplicas: 0,
@@ -937,6 +961,8 @@ class DataStore {
     message: string;
     hint?: string;
     type?: 'info' | 'success' | 'warning' | 'error';
+    projectId?: string;
+    userId?: string;
     targetModule?: string;
     targetResourceId?: string;
   }): Notification {
@@ -948,6 +974,8 @@ class DataStore {
       type: notification.type || 'info',
       timestamp: new Date().toISOString(),
       read: false,
+      projectId: notification.projectId,
+      userId: notification.userId,
       targetModule: notification.targetModule,
       targetResourceId: notification.targetResourceId,
     };

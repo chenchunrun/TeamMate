@@ -4,12 +4,28 @@ import { store } from '../services/store';
 import { ApiResponse } from '../types';
 import { monitorService } from '../services/monitor';
 import { requestMetricsService } from '../services/requestMetrics';
+import { canAccessProject } from '../services/accessControl';
+import { canReadDeployment, canWriteDeployment } from './deployments/shared';
+import { k8sService } from '../services/k8s';
+import type { Notification } from '../types';
 
 const router = Router();
 
+async function visibleDeploymentIds(req: AuthRequest): Promise<Set<string> | undefined> {
+  if (req.user?.role === 'admin') return undefined;
+  const deployments = await k8sService.listDeployments();
+  return new Set(deployments.filter((deployment) => canReadDeployment(req.user, deployment)).map((item) => item.id));
+}
+
+function canReadNotification(req: AuthRequest, notification: Notification): boolean {
+  if (req.user?.role === 'admin') return true;
+  if (notification.userId) return notification.userId === req.user?.id;
+  return Boolean(notification.projectId && canAccessProject(req.user!, notification.projectId, 'read'));
+}
+
 // Get dashboard stats
-router.get('/dashboard', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
-  monitorService.getDashboardStats().then((stats) => {
+router.get('/dashboard', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
+  monitorService.getDashboardStats({ visibleDeploymentIds: await visibleDeploymentIds(req) }).then((stats) => {
     res.json({
       success: true,
       data: stats,
@@ -32,7 +48,11 @@ router.get('/request-metrics', requireRole('admin'), (req: AuthRequest, res: Res
 });
 
 // Get app metrics
-router.get('/metrics/:deploymentId', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+router.get('/metrics/:deploymentId', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
+  const deployment = await k8sService.getDeploymentById(req.params.deploymentId);
+  if (deployment && !canReadDeployment(req.user, deployment)) {
+    return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+  }
   monitorService.getDeploymentMetrics(req.params.deploymentId).then((metrics) => {
     if (!metrics) {
       return res.status(404).json({
@@ -52,7 +72,11 @@ router.get('/metrics/:deploymentId', requireRole('admin', 'developer'), (req: Au
   });
 });
 
-router.get('/anomalies/:deploymentId', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+router.get('/anomalies/:deploymentId', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
+  const deployment = await k8sService.getDeploymentById(req.params.deploymentId);
+  if (deployment && !canReadDeployment(req.user, deployment)) {
+    return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+  }
   monitorService.getDeploymentAnomalyReport(req.params.deploymentId).then((report) => {
     if (!report) {
       return res.status(404).json({
@@ -73,8 +97,9 @@ router.get('/anomalies/:deploymentId', requireRole('admin', 'developer'), (req: 
 });
 
 // Get activity logs
-router.get('/activities', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+router.get('/activities', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
   try {
+    const visibleIds = await visibleDeploymentIds(req);
     const limit = parseInt(req.query.limit as string) || 20;
     const resource = typeof req.query.resource === 'string' ? req.query.resource : undefined;
     const resourceId = typeof req.query.resourceId === 'string' ? req.query.resourceId : undefined;
@@ -91,7 +116,7 @@ router.get('/activities', requireRole('admin', 'developer'), (req: AuthRequest, 
       from,
       to,
       userId,
-    });
+    }).filter((log) => !visibleIds || log.userId === req.user?.id || visibleIds.has(log.resourceId));
     res.json({
       success: true,
       data: logs,
@@ -104,63 +129,12 @@ router.get('/activities', requireRole('admin', 'developer'), (req: AuthRequest, 
   }
 });
 
-router.post('/activities', (req: AuthRequest, res: Response) => {
-  try {
-    // Reject activity log creation from unauthenticated requests
-    if (!req.user?.id) {
-      return res.status(401).json({
-        success: false,
-        error: 'Authentication required to create activity logs',
-      } as ApiResponse);
-    }
-
-    const action = typeof req.body?.action === 'string' ? req.body.action.trim() : '';
-    const resource = typeof req.body?.resource === 'string' ? req.body.resource.trim() : '';
-    const resourceId = typeof req.body?.resourceId === 'string' ? req.body.resourceId.trim() : '';
-    const details = typeof req.body?.details === 'string' ? req.body.details.trim() : '';
-    const type = req.body?.type;
-    if (!action || !resource || !resourceId || !details) {
-      return res.status(400).json({
-        success: false,
-        error: 'action/resource/resourceId/details 不能为空',
-      } as ApiResponse);
-    }
-
-    if (type && !['info', 'success', 'warning', 'error'].includes(type)) {
-      return res.status(400).json({
-        success: false,
-        error: 'type 仅支持 info/success/warning/error',
-      } as ApiResponse);
-    }
-
-    const activity = store.addActivityLog({
-      userId: req.user.id,
-      userName: req.user.name || '未知用户',
-      action,
-      resource,
-      resourceId,
-      details,
-      type: (type || 'info') as 'info' | 'success' | 'warning' | 'error',
-    });
-
-    return res.status(201).json({
-      success: true,
-      data: activity,
-    } as ApiResponse);
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      error: 'Failed to create activity log',
-    } as ApiResponse);
-  }
-});
-
 // Get notifications
-router.get('/notifications', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
-  monitorService.getNotifications().then((notifications) => {
+router.get('/notifications', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
+  monitorService.getNotifications({ visibleDeploymentIds: await visibleDeploymentIds(req) }).then((notifications) => {
     res.json({
       success: true,
-      data: notifications,
+      data: notifications.filter((notification) => canReadNotification(req, notification)),
     } as ApiResponse);
   }).catch(() => {
     res.status(500).json({
@@ -170,10 +144,11 @@ router.get('/notifications', requireRole('admin', 'developer'), (req: AuthReques
   });
 });
 
-router.get('/release-alerts', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+router.get('/release-alerts', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
+  const visibleIds = await visibleDeploymentIds(req);
   const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 10;
   const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 10;
-  monitorService.getReleaseRollbackAlerts(limit).then((alerts) => {
+  monitorService.getReleaseRollbackAlerts(limit, visibleIds).then((alerts) => {
     res.json({
       success: true,
       data: alerts,
@@ -186,7 +161,8 @@ router.get('/release-alerts', requireRole('admin', 'developer'), (req: AuthReque
   });
 });
 
-router.get('/ops-audits', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+router.get('/ops-audits', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
+  const visibleIds = await visibleDeploymentIds(req);
   const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
   const actionType =
     req.query.actionType === 'restart' || req.query.actionType === 'stop' || req.query.actionType === 'rollback'
@@ -210,6 +186,7 @@ router.get('/ops-audits', requireRole('admin', 'developer'), (req: AuthRequest, 
     to,
     page,
     limit,
+    visibleDeploymentIds: visibleIds,
   }).then((payload) => {
     res.json({
       success: true,
@@ -223,7 +200,8 @@ router.get('/ops-audits', requireRole('admin', 'developer'), (req: AuthRequest, 
   });
 });
 
-router.get('/ops-audits/export', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+router.get('/ops-audits/export', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
+  const visibleIds = await visibleDeploymentIds(req);
   const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
   const actionType =
     req.query.actionType === 'restart' || req.query.actionType === 'stop' || req.query.actionType === 'rollback'
@@ -241,6 +219,7 @@ router.get('/ops-audits/export', requireRole('admin', 'developer'), (req: AuthRe
     operator,
     from,
     to,
+    visibleDeploymentIds: visibleIds,
   }).then((content) => {
     if (!req.user?.id) {
       throw new Error('User not authenticated');
@@ -266,7 +245,8 @@ router.get('/ops-audits/export', requireRole('admin', 'developer'), (req: AuthRe
   });
 });
 
-router.get('/audit-digest-verifications', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+router.get('/audit-digest-verifications', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
+  const visibleIds = await visibleDeploymentIds(req);
   const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
   const result =
     req.query.result === 'passed' ||
@@ -295,6 +275,7 @@ router.get('/audit-digest-verifications', requireRole('admin', 'developer'), (re
     to,
     page,
     limit,
+    visibleDeploymentIds: visibleIds,
   }).then((payload) => {
     res.json({
       success: true,
@@ -308,7 +289,8 @@ router.get('/audit-digest-verifications', requireRole('admin', 'developer'), (re
   });
 });
 
-router.get('/audit-digest-verifications/export', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+router.get('/audit-digest-verifications/export', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
+  const visibleIds = await visibleDeploymentIds(req);
   const deploymentId = typeof req.query.deploymentId === 'string' ? req.query.deploymentId : undefined;
   const result =
     req.query.result === 'passed' ||
@@ -331,6 +313,7 @@ router.get('/audit-digest-verifications/export', requireRole('admin', 'developer
     operator,
     from,
     to,
+    visibleDeploymentIds: visibleIds,
   }).then((content) => {
     if (!req.user?.id) {
       throw new Error('User not authenticated');
@@ -356,7 +339,8 @@ router.get('/audit-digest-verifications/export', requireRole('admin', 'developer
   });
 });
 
-router.get('/audit-digest-alerts', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+router.get('/audit-digest-alerts', requireRole('admin', 'developer'), async (req: AuthRequest, res: Response) => {
+  const visibleIds = await visibleDeploymentIds(req);
   const status =
     req.query.status === 'open' || req.query.status === 'handled'
       ? req.query.status
@@ -371,6 +355,7 @@ router.get('/audit-digest-alerts', requireRole('admin', 'developer'), (req: Auth
     status,
     deploymentId,
     limit,
+    visibleDeploymentIds: visibleIds,
   }).then((payload) => {
     res.json({
       success: true,
@@ -384,7 +369,7 @@ router.get('/audit-digest-alerts', requireRole('admin', 'developer'), (req: Auth
   });
 });
 
-router.post('/audit-digest-alerts/:id/handle', (req: AuthRequest, res: Response) => {
+router.post('/audit-digest-alerts/:id/handle', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   if (!req.user?.id) {
     return res.status(401).json({
       success: false,
@@ -395,12 +380,16 @@ router.post('/audit-digest-alerts/:id/handle', (req: AuthRequest, res: Response)
   monitorService.markAuditDigestGovernanceAlertHandled(req.params.id, {
     id: actor.id,
     name: actor.name || '未知用户',
-  }).then((alert) => {
+  }).then(async (alert) => {
     if (!alert) {
       return res.status(404).json({
         success: false,
         error: 'Alert not found',
       } as ApiResponse);
+    }
+    const deployment = await k8sService.getDeploymentById(alert.deploymentId);
+    if (!deployment || !canWriteDeployment(req.user, deployment)) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
     }
     store.addActivityLog({
       userId: actor.id,
@@ -423,7 +412,7 @@ router.post('/audit-digest-alerts/:id/handle', (req: AuthRequest, res: Response)
   });
 });
 
-router.post('/audit-digest-alerts/:id/reopen', (req: AuthRequest, res: Response) => {
+router.post('/audit-digest-alerts/:id/reopen', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   if (!req.user?.id) {
     return res.status(401).json({
       success: false,
@@ -431,12 +420,16 @@ router.post('/audit-digest-alerts/:id/reopen', (req: AuthRequest, res: Response)
     } as ApiResponse);
   }
   const actor = req.user;
-  monitorService.reopenAuditDigestGovernanceAlert(req.params.id).then((alert) => {
+  monitorService.reopenAuditDigestGovernanceAlert(req.params.id).then(async (alert) => {
     if (!alert) {
       return res.status(404).json({
         success: false,
         error: 'Alert not found',
       } as ApiResponse);
+    }
+    const deployment = await k8sService.getDeploymentById(alert.deploymentId);
+    if (!deployment || !canWriteDeployment(req.user, deployment)) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
     }
     store.addActivityLog({
       userId: actor.id,
@@ -460,8 +453,12 @@ router.post('/audit-digest-alerts/:id/reopen', (req: AuthRequest, res: Response)
 });
 
 // Mark notification as read
-router.post('/notifications/:id/read', (req: AuthRequest, res: Response) => {
+router.post('/notifications/:id/read', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   try {
+    const notification = store.getNotifications().find((item) => item.id === req.params.id);
+    if (!notification || !canReadNotification(req, notification)) {
+      return res.status(403).json({ success: false, error: 'Notification access denied' } as ApiResponse);
+    }
     const success = store.markNotificationAsRead(req.params.id);
     if (!success) {
       return res.status(404).json({
@@ -482,7 +479,7 @@ router.post('/notifications/:id/read', (req: AuthRequest, res: Response) => {
 });
 
 // Clear all notifications
-router.post('/notifications/clear', (req: AuthRequest, res: Response) => {
+router.post('/notifications/clear', requireRole('admin'), (req: AuthRequest, res: Response) => {
   try {
     store.clearNotifications();
     res.json({

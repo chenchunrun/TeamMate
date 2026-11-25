@@ -6,6 +6,7 @@ import { AuthRequest, requireRole } from '../../middleware/auth';
 import { store } from '../../services/store';
 import { k8sService } from '../../services/k8s';
 import { broadcast } from '../../index';
+import { canAccessProject } from '../../services/accessControl';
 import { runtimeConfig } from '../../config/platform';
 import { harborService } from '../../services/harbor';
 import { monitorService } from '../../services/monitor';
@@ -53,6 +54,7 @@ import type {
 } from '../../types';
 import {
   buildOfficeIngressHost,
+  deploymentAudience,
   isOfficeIngressHost,
   isPrivateIPv4,
   isValidHostname,
@@ -79,8 +81,15 @@ router.post(
       } as ApiResponse);
     }
 
+    if (!canAccessProject(req.user!, req.body.projectId, 'write')) {
+      return res.status(403).json({ success: false, error: 'Project access denied' } as ApiResponse);
+    }
+
     try {
-      const result = await k8sService.applyDeploymentManifestBundle(req.body.manifest, req.user!.id);
+      const result = await k8sService.applyDeploymentManifestBundle(req.body.manifest, req.user!.id, req.body.projectId, req.user!);
+      if (result.skipped.length > 0 && result.applied.length === 0) {
+        return res.status(400).json({ success: false, error: 'Manifest policy validation failed', data: result } as ApiResponse);
+      }
       result.deployments.forEach((deployment) => {
         ensureBaselineChange(deployment);
         addChangeRecord({
@@ -103,7 +112,7 @@ router.post(
       });
 
       if (result.deployments.length > 0) {
-        broadcast('deployment', { type: 'manifest_imported', deployments: result.deployments });
+        broadcast('deployment', { type: 'manifest_imported', deployments: result.deployments }, deploymentAudience(result.deployments[0]));
       }
 
       return res.json({

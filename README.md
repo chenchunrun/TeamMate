@@ -428,12 +428,34 @@ curl -H "Authorization: Bearer <token>" \
   "http://<platform-api>/api/monitor/activities?resource=platform-ingress&type=warning&limit=20"
 ```
 
+## 安全与生产配置
+
+- 生产环境必须设置至少 32 字节的随机 `JWT_SECRET` 和 HTTPS 的 `PUBLIC_BASE_URL`；Harbor API/UI 也必须使用 HTTPS。
+- 上线后旧 JWT 会失效。访问令牌有效期为 15 分钟；降权、删除用户和修改密码会立即使访问/刷新令牌失效。
+- 每个团队项目需要配置 `namespaces` 白名单。创建部署和导入 YAML 时必须选择项目，未映射的历史资源仅管理员可见和管理。
+- 清单导入拒绝特权容器、宿主资源、未授权 namespace 和非 ClusterIP Service；Ingress 的办公网域名、class 和来源 CIDR 由服务端强制规范化。
+- `HARBOR_FAIL_OPEN` 生产环境必须为 `false`。权限同步失败返回 502，并保留待对账操作，不能再将失败视为成功。
+- `ENABLE_DEMO_USERS=true` 禁止用于生产环境。工作站 Agent 使用本机已有的 Docker 登录会话，平台不再向 Agent 下发全局 Harbor 密码。
+- 真实推送只有在 Harbor artifact/digest 查询成功后才会记为成功；Agent 回执只接受原任务 WebSocket 连接。
+- `/ready` 使用短 TTL 缓存，避免每次请求都启动 Docker 自检进程。
+
+示例生产配置：
+
+```bash
+JWT_SECRET=<至少32字节随机密钥>
+PUBLIC_BASE_URL=https://platform.example.com
+HARBOR_API_BASE_URL=https://harbor.example.com/api/v2.0
+HARBOR_UI_BASE_URL=https://harbor.example.com
+HARBOR_FAIL_OPEN=false
+ENABLE_DEMO_USERS=false
+```
+
 ## 已知限制
 
 - 前端包体较大，生产构建会有 chunk size warning
 - Harbor 真实推送依赖宿主机 Docker CLI 与登录态，需在联调前完成 `docker login` 与内网连通性校验
 - 监控真实模式暂未接 metrics-server 或 Prometheus
-- 前端仍以自动登录演示账号为主，未做正式登录流程配置页
+- 演示账号仅用于显式 demo/test 环境；生产必须使用正式账号、项目授权和会话撤销机制
 
 ## 当前验证结论
 
@@ -459,7 +481,7 @@ curl -H "Authorization: Bearer <token>" \
    `GET /api/k8s/cluster`
    `GET /api/k8s/diagnostics`
    `GET /api/k8s/namespaces`
-8. 再验证写接口：
+8. 再验证写接口（部署创建必须携带 `projectId`，且 namespace 在项目白名单内）：
    `POST /api/deployments`
    `POST /api/deployments/:id/restart`
    `POST /api/deployments/:id/stop`

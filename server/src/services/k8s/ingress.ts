@@ -82,8 +82,8 @@ export async function listIngresses(ctx: K8sContext, namespace: string): Promise
         }));
     }
 
-    const response = await ctx.networkingApi.listNamespacedIngress(namespace);
-    return response.body.items.flatMap((ingress: k8s.V1Ingress) =>
+    const response = await ctx.networkingApi.listNamespacedIngress({ namespace });
+    return response.items.flatMap((ingress: k8s.V1Ingress) =>
       (ingress.spec?.rules || []).map((rule: k8s.V1IngressRule) => ({
         name: ingress.metadata?.name || 'unknown',
         namespace: ingress.metadata?.namespace || namespace,
@@ -261,8 +261,8 @@ export async function verifyPlatformOfficeIngressResources(ctx: K8sContext,
     }
 
     const namespaceCheck = await safeVerify(ctx, async () => {
-      const result = await ctx.coreApi!.readNamespace(namespace);
-      const phase = result.body.status?.phase || 'Unknown';
+      const result = await ctx.coreApi!.readNamespace({ name: namespace });
+      const phase = result.status?.phase || 'Unknown';
       if (phase === 'Active') {
         return { status: 'ready' as const, detail: `Namespace ${namespace} 已处于 Active。` };
       }
@@ -270,9 +270,9 @@ export async function verifyPlatformOfficeIngressResources(ctx: K8sContext,
     });
 
     const deploymentCheck = await safeVerify(ctx, async () => {
-      const result = await ctx.appsApi!.readNamespacedDeployment(appName, namespace);
-      const desired = result.body.spec?.replicas || 0;
-      const available = result.body.status?.availableReplicas || 0;
+      const result = await ctx.appsApi!.readNamespacedDeployment({ name: appName, namespace });
+      const desired = result.spec?.replicas || 0;
+      const available = result.status?.availableReplicas || 0;
       if (desired > 0 && available >= desired) {
         return { status: 'ready' as const, detail: `Deployment 就绪副本 ${available}/${desired}。` };
       }
@@ -280,8 +280,8 @@ export async function verifyPlatformOfficeIngressResources(ctx: K8sContext,
     });
 
     const serviceCheck = await safeVerify(ctx, async () => {
-      const result = await ctx.coreApi!.readNamespacedService(appName, namespace);
-      const clusterIP = result.body.spec?.clusterIP;
+      const result = await ctx.coreApi!.readNamespacedService({ name: appName, namespace });
+      const clusterIP = result.spec?.clusterIP;
       if (clusterIP && clusterIP !== 'None') {
         return { status: 'ready' as const, detail: `Service ClusterIP: ${clusterIP}。` };
       }
@@ -289,11 +289,11 @@ export async function verifyPlatformOfficeIngressResources(ctx: K8sContext,
     });
 
     const ingressCheck = await safeVerify(ctx, async () => {
-      const result = await ctx.networkingApi!.readNamespacedIngress(ingressName, namespace);
-      const hosts = (result.body.spec?.rules || []).map((rule) => rule.host).filter(Boolean) as string[];
+      const result = await ctx.networkingApi!.readNamespacedIngress({ name: ingressName, namespace });
+      const hosts = (result.spec?.rules || []).map((rule) => rule.host).filter(Boolean) as string[];
       const hasHost = ingressHost ? hosts.includes(ingressHost) : hosts.length > 0;
-      const className = result.body.spec?.ingressClassName || result.body.metadata?.annotations?.['kubernetes.io/ingress.class'];
-      const whitelist = result.body.metadata?.annotations?.['nginx.ingress.kubernetes.io/whitelist-source-range'];
+      const className = result.spec?.ingressClassName || result.metadata?.annotations?.['kubernetes.io/ingress.class'];
+      const whitelist = result.metadata?.annotations?.['nginx.ingress.kubernetes.io/whitelist-source-range'];
       if (hasHost && className === runtimeConfig.ingressClassName && whitelist === runtimeConfig.officeNetworkCidrs) {
         return { status: 'ready' as const, detail: `Ingress 校验通过，host: ${hosts.join(', ')}。` };
       }
