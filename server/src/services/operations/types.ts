@@ -1,0 +1,161 @@
+export type AgentClientType = 'codex' | 'zcode' | 'kimi-code' | 'generic';
+
+export interface BindingSessionRecord {
+  id: string;
+  tokenHash: string;
+  userId: string;
+  userName: string;
+  deviceName: string;
+  createdAt: string;
+  expiresAt: string;
+  consumedAt?: string;
+}
+
+export interface AgentRuntimeRecord {
+  environmentId: string;
+  credentialHash: string;
+  credentialIssuedAt: string;
+  credentialExpiresAt?: string;
+  protocolVersion: string;
+  capabilities: string[];
+  clientType: AgentClientType;
+  lastSeenAt?: string;
+  revokedAt?: string;
+}
+
+export type OperationStatus =
+  | 'queued'
+  | 'waiting_for_agent'
+  | 'dispatched'
+  | 'acknowledged'
+  | 'running'
+  | 'recovery_pending'
+  | 'reconciling'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled';
+
+export type OperationType = 'docker.inventory' | 'image.push' | 'migration.apply' | 'migration.verify';
+
+export interface Operation {
+  id: string;
+  commandId: string;
+  type: OperationType;
+  projectId: string;
+  environmentId?: string;
+  executionTarget: 'agent' | 'server';
+  migrationRunId?: string;
+  deliveryRunId?: string;
+  status: OperationStatus;
+  request: Record<string, unknown>;
+  requestHash: string;
+  attempt: number;
+  maxAttempts: number;
+  leaseExpiresAt?: string;
+  result?: Record<string, unknown>;
+  error?: { code: string; message: string; retryable: boolean };
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+}
+
+export type MigrationStage =
+  | 'inventory'
+  | 'plan'
+  | 'validate'
+  | 'image_push'
+  | 'data_prepare'
+  | 'resource_apply'
+  | 'verify'
+  | 'awaiting_cutover'
+  | 'completed';
+
+export interface MigrationStageResult {
+  stage: MigrationStage;
+  status: 'pending' | 'running' | 'passed' | 'failed' | 'blocked';
+  operationIds: string[];
+  detail?: string;
+  startedAt?: string;
+  completedAt?: string;
+}
+
+export interface MigrationRun {
+  id: string;
+  projectId: string;
+  environmentId: string;
+  name: string;
+  source: { kind: 'docker-desktop'; reference: string };
+  target: { namespace: string };
+  status: 'draft' | 'ready' | 'running' | 'blocked' | 'awaiting_cutover' | 'completed' | 'failed' | 'cancelled';
+  currentStage: MigrationStage;
+  plan: Record<string, unknown>;
+  stages: MigrationStageResult[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IdempotencyRecord {
+  scope: string;
+  key: string;
+  requestHash: string;
+  operationId?: string;
+  migrationRunId?: string;
+  deliveryRunId?: string;
+  createdAt: string;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApplicationEnvironment {
+  id: string;
+  workspaceId: string;
+  name: string;
+  kind: string;
+  target: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnvironmentVersion {
+  id: string;
+  environmentId: string;
+  workspaceId: string;
+  image: string;
+  tag: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DeliveryRun {
+  id: string;
+  workspaceId: string;
+  environmentId: string;
+  versionId: string;
+  status: string;
+  requestHash: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+}
+
+export interface ReliableOperationsState {
+  version: 1;
+  agents: AgentRuntimeRecord[];
+  bindingSessions: BindingSessionRecord[];
+  operations: Operation[];
+  migrationRuns: MigrationRun[];
+  idempotencyRecords: IdempotencyRecord[];
+  workspaces: Workspace[];
+  applicationEnvironments: ApplicationEnvironment[];
+  environmentVersions: EnvironmentVersion[];
+  deliveryRuns: DeliveryRun[];
+}
