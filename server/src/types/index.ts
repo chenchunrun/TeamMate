@@ -90,6 +90,8 @@ export interface DevEnvironment {
   lastHeartbeatTransport?: 'http' | 'ws';
   lastHeartbeatClientType?: string;
   lastHeartbeatUserAgent?: string;
+  agentProtocolVersion?: string;
+  agentCapabilities?: string[];
   status: 'online' | 'offline';
   createdAt: string;
 }
@@ -234,6 +236,8 @@ export interface ImagePushTask {
   error?: string;
   attemptCount?: number;
   maxAttempts?: number;
+  environmentId?: string;
+  operationId?: string;
 }
 
 export interface ImagePushApprovalRequest {
@@ -255,6 +259,7 @@ export interface ImagePushApprovalRequest {
   };
   reviewedAt?: string;
   taskId?: string;
+  environmentId?: string;
   error?: string;
 }
 
@@ -1051,6 +1056,14 @@ export interface ActivityLog {
 }
 
 // Auth Types
+export type ApiTokenScope = 'workspace:write' | 'delivery:write' | 'environment:read' | 'environment:operate' | 'access:request';
+
+export interface ApiTokenMetadata {
+  scopes?: ApiTokenScope[];
+  projectIds?: string[];
+  clientType?: string;
+}
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -1058,6 +1071,7 @@ export interface AuthUser {
   role: string;
   sessionVersion: number;
   avatar?: string;
+  apiToken?: ApiTokenMetadata;
 }
 
 export interface LoginRequest {

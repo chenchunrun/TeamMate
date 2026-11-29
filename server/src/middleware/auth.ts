@@ -3,8 +3,10 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
-import { ApiResponse, AuthUser } from '../types';
+import { ApiResponse, AuthUser, ApiTokenScope } from '../types';
 import { store } from '../services/store';
+import { apiTokenService } from '../services/apiTokens';
+import { canAccessProject } from '../services/accessControl';
 
 const DEFAULT_JWT_SECRET = 'your-super-secret-jwt-key';
 const DEV_SECRET_FILE = join(process.cwd(), '.runtime', 'jwt-secret.key');
@@ -90,7 +92,9 @@ export function resolveRequestAuthUser(req: Request): AuthUser | null {
   const cookieToken = (req as Request & { cookies?: Record<string, string> }).cookies?.auth_token;
   const token = bearerToken || cookieToken;
 
-  return token ? verifyAccessToken(token) : null;
+  return token
+    ? (token.startsWith('twk_') ? apiTokenService.verify(token) : verifyAccessToken(token))
+    : null;
 }
 
 export interface AuthRequest extends Request {
@@ -124,3 +128,30 @@ export const requireRole = (...roles: string[]) => {
     next();
   };
 };
+
+export const requireScope = (scope: ApiTokenScope) => {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const user = (req as AuthRequest).user;
+    const tokenScopes = user?.apiToken?.scopes;
+
+    if (Array.isArray(tokenScopes) && tokenScopes.length > 0 && !tokenScopes.includes(scope)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Insufficient API token scope',
+      } as ApiResponse);
+    }
+
+    next();
+  };
+};
+
+export function assertApiTokenProject(user: AuthUser, projectId: string): boolean {
+  const tokenProjectIds = user.apiToken?.projectIds;
+  if (!tokenProjectIds || tokenProjectIds.length === 0) {
+    return true;
+  }
+  if (!tokenProjectIds.includes(projectId)) {
+    return false;
+  }
+  return canAccessProject(user, projectId, 'read');
+}
