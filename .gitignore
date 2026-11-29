@@ -27,3 +27,5 @@ server/.env
 
 # Runtime data (contains sensitive state and backups)
 .runtime/
+
+.worktrees/
