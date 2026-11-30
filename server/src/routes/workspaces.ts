@@ -104,11 +104,17 @@ router.delete(
     }
 
     try {
-      const revoked = workspaceService.revoke(req.params.id, req.user!);
-      if (!revoked) {
+      const result = workspaceService.revoke(req.params.id, req.user!);
+      if (result.kind === 'not_found') {
         return res.status(404).json({
           success: false,
           error: 'Workspace not found',
+        } as ApiResponse);
+      }
+      if (result.kind === 'already_revoked') {
+        return res.json({
+          success: true,
+          message: 'Workspace already revoked',
         } as ApiResponse);
       }
       return res.json({

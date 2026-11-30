@@ -108,9 +108,15 @@ export interface IdempotencyRecord {
 
 export interface Workspace {
   id: string;
+  projectId: string;
+  environmentId: string;
   name: string;
+  rootReference: string;
+  defaultDockerfile: string;
+  createdBy: string;
   createdAt: string;
   updatedAt: string;
+  revokedAt?: string;
 }
 
 export interface ApplicationEnvironment {

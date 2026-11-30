@@ -4,7 +4,7 @@ import { store } from './store';
 import { canAccessProject, canAccessEnvironment } from './accessControl';
 import { assertApiTokenProject } from '../middleware/auth';
 import type { AuthUser } from '../types';
-import type { Workspace as PersistedWorkspace } from './operations/types';
+import type { Workspace } from './operations/types';
 
 export interface RegisterWorkspaceInput {
   projectId: string;
@@ -30,16 +30,12 @@ export interface WorkspaceForDelivery extends PublicWorkspace {
   rootReference: string;
 }
 
-interface ControlledWorkspace extends PersistedWorkspace {
-  projectId: string;
-  environmentId: string;
-  rootReference: string;
-  defaultDockerfile: string;
-  createdBy: string;
-  revokedAt?: string;
-}
+export type RevokeResult =
+  | { kind: 'not_found' }
+  | { kind: 'already_revoked' }
+  | { kind: 'revoked' };
 
-function toPublic(workspace: ControlledWorkspace): PublicWorkspace {
+function toPublic(workspace: Workspace): PublicWorkspace {
   return {
     id: workspace.id,
     projectId: workspace.projectId,
@@ -53,16 +49,11 @@ function toPublic(workspace: ControlledWorkspace): PublicWorkspace {
   };
 }
 
-function toDelivery(workspace: ControlledWorkspace): WorkspaceForDelivery {
+function toDelivery(workspace: Workspace): WorkspaceForDelivery {
   return {
     ...toPublic(workspace),
     rootReference: workspace.rootReference,
   };
-}
-
-function asControlled(workspace: PersistedWorkspace | undefined): ControlledWorkspace | undefined {
-  if (!workspace) return undefined;
-  return workspace as ControlledWorkspace;
 }
 
 export class WorkspaceService {
@@ -87,8 +78,8 @@ export class WorkspaceService {
     }
   }
 
-  private findWorkspace(id: string): ControlledWorkspace | undefined {
-    return asControlled(this.operationsStore.read().workspaces.find((workspace) => workspace.id === id));
+  private findWorkspace(id: string): Workspace | undefined {
+    return this.operationsStore.read().workspaces.find((workspace) => workspace.id === id);
   }
 
   register(input: RegisterWorkspaceInput, user: AuthUser): PublicWorkspace {
@@ -96,7 +87,7 @@ export class WorkspaceService {
     this.requireEnvironmentAccess(user, input.environmentId);
 
     const now = new Date().toISOString();
-    const workspace: ControlledWorkspace = {
+    const workspace: Workspace = {
       id: uuidv4(),
       projectId: input.projectId,
       environmentId: input.environmentId,
@@ -109,7 +100,7 @@ export class WorkspaceService {
     };
 
     this.operationsStore.update((state) => {
-      state.workspaces.push(workspace as PersistedWorkspace);
+      state.workspaces.push(workspace);
       return workspace;
     });
 
@@ -130,10 +121,17 @@ export class WorkspaceService {
     return toDelivery(workspace);
   }
 
-  revoke(id: string, user: AuthUser): boolean {
+  revoke(id: string, user: AuthUser): RevokeResult {
     const workspace = this.findWorkspace(id);
-    if (!workspace || workspace.revokedAt) return false;
+    if (!workspace) {
+      return { kind: 'not_found' };
+    }
+
     this.requireProjectAccess(user, workspace.projectId, 'write');
+
+    if (workspace.revokedAt) {
+      return { kind: 'already_revoked' };
+    }
 
     this.operationsStore.update((state) => {
       const index = state.workspaces.findIndex((item) => item.id === id);
@@ -142,12 +140,12 @@ export class WorkspaceService {
           ...state.workspaces[index],
           revokedAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
-        } as PersistedWorkspace;
+        };
       }
       return true;
     });
 
-    return true;
+    return { kind: 'revoked' };
   }
 }
 

@@ -24,7 +24,12 @@ describe('reliability delivery store', () => {
 
     const workspace: Workspace = {
       id: 'ws-1',
+      projectId: 'project-1',
+      environmentId: 'env-1',
       name: 'Production Workspace',
+      rootReference: '/host/workspaces/production',
+      defaultDockerfile: 'Dockerfile',
+      createdBy: 'user-1',
       createdAt: '2026-11-29T00:00:00.000Z',
       updatedAt: '2026-11-29T00:00:00.000Z',
     };

@@ -4,6 +4,7 @@ import { WorkspaceService, workspaceService } from '../services/workspaces';
 import { ReliableOperationsStore } from '../services/operations/store';
 import { store } from '../services/store';
 import { apiTokenService } from '../services/apiTokens';
+import type { Workspace } from '../services/operations/types';
 import type { AuthUser } from '../types';
 
 function memoryPersistence(initial: string | null = null) {
@@ -142,6 +143,58 @@ describe('workspace service', () => {
     const forDelivery = service.getForDelivery(workspace.id, developerUser());
     expect(forDelivery).toHaveProperty('rootReference', '/host/sensitive/path');
   });
+
+  it('persists a Workspace matching the shared spec model', () => {
+    const environment = store.createDevEnvironment({
+      userId: developerUser().id,
+      deviceName: 'dev-macbook',
+      ipAddress: '127.0.0.1',
+    });
+
+    const registered = service.register({
+      projectId: '1',
+      environmentId: environment.id,
+      name: 'spec-workspace',
+      rootReference: '/host/spec/path',
+      defaultDockerfile: 'Dockerfile.prod',
+    }, developerUser());
+
+    const persisted = (service as unknown as { operationsStore: ReliableOperationsStore }).operationsStore
+      .read().workspaces.find((w) => w.id === registered.id) as Workspace;
+
+    expect(persisted).toMatchObject<Workspace>({
+      id: registered.id,
+      projectId: '1',
+      environmentId: environment.id,
+      name: 'spec-workspace',
+      rootReference: '/host/spec/path',
+      defaultDockerfile: 'Dockerfile.prod',
+      createdBy: developerUser().id,
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+    });
+    expect(persisted.revokedAt).toBeUndefined();
+  });
+
+  it('distinguishes not-found, already-revoked, and successful revocation', () => {
+    const environment = store.createDevEnvironment({
+      userId: developerUser().id,
+      deviceName: 'dev-macbook',
+      ipAddress: '127.0.0.1',
+    });
+
+    expect(service.revoke('non-existent-id', developerUser())).toEqual({ kind: 'not_found' });
+
+    const workspace = service.register({
+      projectId: '1',
+      environmentId: environment.id,
+      name: 'revoke-workspace',
+      rootReference: '/host/path',
+    }, developerUser());
+
+    expect(service.revoke(workspace.id, developerUser())).toEqual({ kind: 'revoked' });
+    expect(service.revoke(workspace.id, developerUser())).toEqual({ kind: 'already_revoked' });
+  });
 });
 
 describe('workspace routes', () => {
@@ -214,5 +267,38 @@ describe('workspace routes', () => {
       });
 
     expect(response.status).toBe(403);
+  });
+
+  it('returns idempotent success when deleting an already revoked workspace', async () => {
+    const token = await adminLogin();
+    const environment = store.createDevEnvironment({
+      userId: '1',
+      deviceName: 'revoke-macbook',
+      ipAddress: '127.0.0.1',
+    });
+
+    const registerResponse = await request(app)
+      .post('/api/workspaces/register')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        projectId: '1',
+        environmentId: environment.id,
+        name: 'idempotent-revoke-workspace',
+        rootReference: '/host/idempotent/path',
+      });
+
+    const workspaceId = registerResponse.body.data.id;
+
+    const firstRevoke = await request(app)
+      .delete(`/api/workspaces/${workspaceId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(firstRevoke.status).toBe(200);
+    expect(firstRevoke.body.message).toBe('Workspace revoked');
+
+    const secondRevoke = await request(app)
+      .delete(`/api/workspaces/${workspaceId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(secondRevoke.status).toBe(200);
+    expect(secondRevoke.body.message).toBe('Workspace already revoked');
   });
 });
