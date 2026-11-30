@@ -134,7 +134,7 @@ async function executePushTask(operation, runCommandFn) {
   throw lastError || new Error('docker push failed');
 }
 
-const SECRET_KEY_PATTERN = '(password|passwd|pwd|token|secret|apikey|api_key|access_key|private_key|auth)';
+const SECRET_KEY_PATTERN = '\\w*(?:password|passwd|pwd|token|secret|apikey|api_key|access_key|private_key|auth)\\w*';
 
 function redactBuildLogs(output) {
   let redacted = String(output || '');
@@ -150,7 +150,7 @@ function redactBuildLogs(output) {
   );
 
   redacted = redacted.replace(
-    new RegExp(`\\b(${SECRET_KEY_PATTERN})\\s*[=:]\\s*[^\\s"']+`, 'gi'),
+    new RegExp(`\\b(${SECRET_KEY_PATTERN})\\s*[=:]\\s*[^\\s"]+`, 'gi'),
     '$1=[REDACTED]'
   );
 

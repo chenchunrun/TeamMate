@@ -354,4 +354,25 @@ describe('workstation Agent v1', () => {
       request: { workspaceRoot: '/', dockerfile: 'Dockerfile', tag: 'x' },
     }, jest.fn())).rejects.toThrow('filesystem root');
   });
+
+  it('redacts unquoted secrets containing apostrophes', async () => {
+    const workspaceRoot = resolve(tmpdir(), `agent-build-apostrophe-${Date.now()}`);
+    mkdirSync(workspaceRoot, { recursive: true });
+    writeFileSync(resolve(workspaceRoot, 'Dockerfile'), 'FROM alpine:3.20\n');
+
+    try {
+      const runCommand = jest.fn(async () => 'DB_PASSWORD=O\'Brien other=data');
+      const result = await executeBuildOperation({
+        request: { workspaceRoot, dockerfile: 'Dockerfile', tag: 'x' },
+      }, runCommand);
+
+      const logText = Array.isArray(result.logs) ? result.logs.join('\n') : String(result.logs);
+      expect(logText).not.toContain("O'Brien");
+      expect(logText).not.toContain("Brien");
+      expect(logText).toContain('DB_PASSWORD=[REDACTED]');
+      expect(logText).toContain('other=data');
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  });
 });
