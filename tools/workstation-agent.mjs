@@ -1,25 +1,24 @@
 #!/usr/bin/env node
 
-/**
- * Workstation heartbeat + image push agent prototype.
- * Usage:
- * node tools/workstation-agent.mjs --endpoint "http://host/api/environments/heartbeat" --environment-id "env-id" --token "token" --interval 60
- * Optional:
- *   --transport auto|ws|http   (default auto)
- *   --ws-endpoint ws://host:3001
- *   --agent-type claude-code|codex|kimi|codebuddy|custom
- *   --ip-address 10.x.x.x
- */
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { lstat, readdir, readFile, readlink, realpath } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { isAbsolute, normalize, relative, resolve, sep } from 'node:path';
+import {
+  AGENT_PROTOCOL_VERSION,
+  BUILD_CONTEXT_MAX_BYTES,
+  BUILD_LOG_MAX_BYTES,
+  BUILD_TIMEOUT_MS,
+  normalizeAgentClientType,
+} from './agent-protocol.mjs';
 
 function parseArgs(argv) {
   const args = {};
   for (let i = 2; i < argv.length; i += 1) {
     const key = argv[i];
     const value = argv[i + 1];
-    if (!key || !key.startsWith('--') || typeof value === 'undefined') {
-      continue;
-    }
+    if (!key || !key.startsWith('--') || typeof value === 'undefined') continue;
     args[key.slice(2)] = value;
     i += 1;
   }
@@ -29,31 +28,26 @@ function parseArgs(argv) {
 async function sendHeartbeat(endpoint, environmentId, token, meta = {}) {
   const response = await fetch(endpoint, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       environmentId,
       token,
       ...(meta.ipAddress ? { ipAddress: meta.ipAddress } : {}),
       ...(meta.clientType ? { clientType: meta.clientType } : {}),
       ...(meta.userAgent ? { userAgent: meta.userAgent } : {}),
+      protocolVersion: AGENT_PROTOCOL_VERSION,
+      capabilities: ['image.push', 'image.build', 'docker.inventory'],
     }),
   });
-
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload.success === false) {
-    const message = payload?.error || `HTTP ${response.status}`;
-    throw new Error(message);
+    throw new Error(payload?.error || `HTTP ${response.status}`);
   }
-
   return payload;
 }
 
 function deriveWsEndpoint(endpoint, override) {
-  if (override) {
-    return override;
-  }
+  if (override) return override;
   try {
     const parsed = new URL(endpoint);
     const protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -67,22 +61,25 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function runCommand(command, args, { stdin } = {}) {
+function runCommand(command, args, { stdin, timeoutMs } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      env: process.env,
-    });
+    const child = spawn(command, args, { env: process.env });
     let output = '';
-    child.stdout.on('data', (chunk) => {
-      output += chunk.toString();
-    });
-    child.stderr.on('data', (chunk) => {
-      output += chunk.toString();
-    });
-    child.on('error', (error) => {
-      reject(error);
-    });
+    let killed = false;
+    const timer = timeoutMs ? setTimeout(() => {
+      killed = true;
+      child.kill('SIGTERM');
+      setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+    }, timeoutMs) : null;
+    child.stdout.on('data', (chunk) => { output += chunk.toString(); });
+    child.stderr.on('data', (chunk) => { output += chunk.toString(); });
+    child.on('error', reject);
     child.on('close', (code) => {
+      if (timer) clearTimeout(timer);
+      if (killed) {
+        reject(new Error(`${command} ${args.join(' ')} timed out after ${timeoutMs}ms`));
+        return;
+      }
       if (code === 0) {
         resolve(output.trim());
         return;
@@ -98,63 +95,338 @@ function runCommand(command, args, { stdin } = {}) {
 
 function isRetryablePushError(message) {
   const lower = String(message || '').toLowerCase();
-  return (
-    lower.includes('timeout') ||
-    lower.includes('timed out') ||
-    lower.includes('connection reset') ||
-    lower.includes('temporarily unavailable') ||
-    lower.includes('tls handshake timeout') ||
-    lower.includes('eof') ||
-    lower.includes('network')
-  );
+  return lower.includes('timeout') || lower.includes('timed out') || lower.includes('connection reset')
+    || lower.includes('temporarily unavailable') || lower.includes('tls handshake timeout')
+    || lower.includes('eof') || lower.includes('network');
 }
 
-async function executePushTask(task) {
+async function executePushTask(operation, runCommandFn) {
+  const task = operation.request;
   const logs = [];
-  const maxAttempts = Number.isFinite(Number(task.maxAttempts)) && Number(task.maxAttempts) > 0
-    ? Math.floor(Number(task.maxAttempts))
+  const maxAttempts = Number.isFinite(Number(operation.maxAttempts)) && Number(operation.maxAttempts) > 0
+    ? Math.floor(Number(operation.maxAttempts))
     : 3;
   const targetRegistry = String(task.targetImage || '').split('/')[0];
-
   if (!task.sourceImage || !task.targetImage) {
-    throw new Error('agent_push_task missing sourceImage/targetImage');
+    throw new Error('image.push requires sourceImage/targetImage');
   }
 
   logs.push(`inspect ${task.sourceImage}`);
-  await runCommand('docker', ['image', 'inspect', task.sourceImage]);
+  await runCommandFn('docker', ['image', 'inspect', task.sourceImage]);
   logs.push(`tag ${task.sourceImage} -> ${task.targetImage}`);
-  await runCommand('docker', ['tag', task.sourceImage, task.targetImage]);
-
-  if (task.harborUsername && task.harborPassword && targetRegistry) {
-    logs.push(`docker login ${targetRegistry} -u ${task.harborUsername}`);
-    await runCommand(
-      'docker',
-      ['login', targetRegistry, '-u', task.harborUsername, '--password-stdin'],
-      { stdin: task.harborPassword }
-    );
-  }
+  await runCommandFn('docker', ['tag', task.sourceImage, task.targetImage]);
 
   let lastError = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     logs.push(`push attempt ${attempt}/${maxAttempts}: ${task.targetImage}`);
     try {
-      const output = await runCommand('docker', ['push', task.targetImage]);
-      if (output) {
-        logs.push(output);
-      }
+      const output = await runCommandFn('docker', ['push', task.targetImage]);
+      if (output) logs.push(output);
       return logs;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       lastError = new Error(message);
       logs.push(`push failed: ${message}`);
-      if (attempt >= maxAttempts || !isRetryablePushError(message)) {
-        throw lastError;
-      }
+      if (attempt >= maxAttempts || !isRetryablePushError(message)) throw lastError;
       await sleep(attempt * 1000);
     }
   }
-
   throw lastError || new Error('docker push failed');
+}
+
+function redactBuildLogs(output) {
+  let redacted = String(output || '');
+  redacted = redacted.replace(
+    /\b(password|passwd|pwd|token|secret|apikey|api_key|access_key|private_key|auth)\s*[=:]\s*[^\s"]+/gi,
+    '$1=[REDACTED]'
+  );
+  redacted = redacted.replace(/(https?:\/\/)[^:]+:[^@]+@/gi, '$1[REDACTED]@');
+  return redacted;
+}
+
+function truncateLogs(output) {
+  const text = String(output || '');
+  if (text.length <= BUILD_LOG_MAX_BYTES) return text;
+  return text.slice(-BUILD_LOG_MAX_BYTES);
+}
+
+function ensureContained(rootPath, targetPath, label) {
+  const prefix = rootPath.endsWith(sep) ? rootPath : rootPath + sep;
+  if (!targetPath.startsWith(prefix) && targetPath !== rootPath) {
+    throw new Error(`${label} outside workspace: ${targetPath}`);
+  }
+}
+
+async function resolveBuildContext(workspaceRoot, dockerfile) {
+  if (isAbsolute(dockerfile)) {
+    throw new Error('dockerfile path must be relative');
+  }
+  const rootReal = await realpath(workspaceRoot);
+  const dockerfilePath = resolve(rootReal, dockerfile);
+  const normalizedRelative = normalize(relative(rootReal, dockerfilePath));
+  if (normalizedRelative.startsWith(`..${sep}`) || normalizedRelative === '..') {
+    throw new Error('dockerfile escapes workspace');
+  }
+  let dockerfileReal;
+  try {
+    dockerfileReal = await realpath(dockerfilePath);
+  } catch (error) {
+    throw new Error(`dockerfile not found: ${dockerfile}`);
+  }
+  ensureContained(rootReal, dockerfileReal, 'dockerfile');
+  const stat = await lstat(dockerfilePath);
+  if (stat.isSymbolicLink()) {
+    throw new Error('dockerfile must not be a symlink');
+  }
+  return { rootReal, dockerfileReal };
+}
+
+async function measureAndDigestContext(rootReal) {
+  let size = 0;
+  const hash = createHash('sha256');
+  async function walk(dir) {
+    const entries = await readdir(dir, { withFileTypes: true });
+    const sorted = entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of sorted) {
+      const fullPath = resolve(dir, entry.name);
+      if (entry.isSymbolicLink()) {
+        const linkTarget = await readlink(fullPath);
+        const resolved = resolve(dir, linkTarget);
+        const targetReal = await realpath(resolved).catch(() => resolved);
+        ensureContained(rootReal, targetReal, 'symlink');
+        continue;
+      }
+      if (entry.isDirectory()) {
+        await walk(fullPath);
+        continue;
+      }
+      if (entry.isFile()) {
+        const info = await lstat(fullPath);
+        size += info.size;
+        if (size > BUILD_CONTEXT_MAX_BYTES) {
+          throw new Error('build context exceeds 200 MiB');
+        }
+        const rel = relative(rootReal, fullPath);
+        hash.update(rel);
+        hash.update(await readFile(fullPath));
+      }
+    }
+  }
+  await walk(rootReal);
+  return { size, digest: hash.digest('hex') };
+}
+
+export async function executeBuildOperation(operation, runCommandFn = runCommand) {
+  const task = operation.request || {};
+  const workspaceRoot = String(task.workspaceRoot || '');
+  const dockerfile = String(task.dockerfile || '');
+  const tag = String(task.tag || '');
+  const target = task.target ? String(task.target) : undefined;
+  const sourceRevision = task.sourceRevision ? String(task.sourceRevision) : '';
+
+  if (!workspaceRoot) throw new Error('image.build requires workspaceRoot');
+  if (!dockerfile) throw new Error('image.build requires dockerfile');
+  if (!tag) throw new Error('image.build requires tag');
+
+  const { rootReal, dockerfileReal } = await resolveBuildContext(workspaceRoot, dockerfile);
+  const { digest: contextDigest } = await measureAndDigestContext(rootReal);
+
+  const args = ['build', '--file', dockerfileReal, '--tag', tag];
+  if (target) args.push('--target', target);
+  args.push(rootReal);
+
+  const output = await runCommandFn('docker', args, { timeoutMs: BUILD_TIMEOUT_MS });
+  const logs = truncateLogs(redactBuildLogs(output));
+
+  return {
+    sourceImage: tag,
+    contextDigest,
+    sourceRevision,
+    dockerfile: dockerfileReal,
+    builtAt: new Date().toISOString(),
+    logs: logs ? logs.split('\n') : [],
+  };
+}
+
+function environmentKeys(value) {
+  if (Array.isArray(value)) {
+    return value.map((entry) => String(entry).split('=')[0]).filter(Boolean);
+  }
+  if (value && typeof value === 'object') return Object.keys(value);
+  return [];
+}
+
+function sanitizeContainer(container) {
+  const config = container.Config || {};
+  return {
+    id: container.Id || container.ID || '',
+    name: String(container.Name || container.Names || '').replace(/^\//, ''),
+    image: config.Image || container.Image || '',
+    status: container.State?.Status || container.State || '',
+    composeProject: config.Labels?.['com.docker.compose.project'] || '',
+    envKeys: environmentKeys(config.Env),
+    ports: container.NetworkSettings?.Ports || {},
+    mounts: (container.Mounts || []).map((mount) => ({
+      type: mount.Type,
+      name: mount.Name,
+      source: mount.Source,
+      destination: mount.Destination,
+      mode: mount.Mode,
+    })),
+  };
+}
+
+function sanitizeComposeConfig(config) {
+  const services = {};
+  for (const [name, service] of Object.entries(config.services || {})) {
+    services[name] = {
+      image: service.image || '',
+      ports: service.ports || [],
+      dependsOn: service.depends_on || [],
+      environment: environmentKeys(service.environment),
+      volumes: service.volumes || [],
+    };
+  }
+  return { services };
+}
+
+export async function executeDockerInventory(runCommandFn = runCommand, reference = '') {
+  const warnings = [];
+  const containerOutput = await runCommandFn('docker', ['ps', '--all', '--no-trunc', '--format', '{{json .}}']);
+  const containerRows = containerOutput.split('\n').map((line) => line.trim()).filter(Boolean)
+    .map((line) => JSON.parse(line));
+  const containers = [];
+  for (const row of containerRows) {
+    const id = String(row.Id || row.ID || '');
+    if (!id) continue;
+    const inspected = JSON.parse(await runCommandFn('docker', ['inspect', id]));
+    if (Array.isArray(inspected) && inspected[0]) {
+      const container = sanitizeContainer(inspected[0]);
+      if (!reference || container.composeProject === reference || container.name === reference) {
+        containers.push(container);
+      }
+    }
+  }
+
+  const composeProjects = [];
+  try {
+    const output = await runCommandFn('docker', ['compose', 'ls', '--all', '--format', 'json']);
+    const projects = JSON.parse(output || '[]');
+    for (const project of (Array.isArray(projects) ? projects : []).filter((project) => !reference || project.Name === reference)) {
+      const configFiles = String(project.ConfigFiles || '').split(',').filter(Boolean);
+      let config = { services: {} };
+      if (configFiles[0]) {
+        try {
+          const rawConfig = await runCommandFn(
+            'docker', ['compose', '-f', configFiles[0], 'config', '--format', 'json']
+          );
+          config = sanitizeComposeConfig(JSON.parse(rawConfig));
+        } catch (error) {
+          warnings.push(`Compose 配置读取失败 ${project.Name || 'unknown'}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      composeProjects.push({
+        name: project.Name || '',
+        configFiles,
+        config,
+      });
+    }
+  } catch (error) {
+    warnings.push(`Compose 项目读取失败: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return { containers, composeProjects, warnings };
+}
+
+async function executeAssignedOperation(operation, runCommandFn = runCommand) {
+  if (operation.operationType === 'image.push') {
+    return { logs: await executePushTask(operation, runCommandFn) };
+  }
+  if (operation.operationType === 'image.build') {
+    return executeBuildOperation(operation, runCommandFn);
+  }
+  if (operation.operationType === 'docker.inventory') {
+    return { inventory: await executeDockerInventory(runCommandFn, String(operation.request.reference || '')) };
+  }
+  throw new Error(`Unsupported operation type: ${operation.operationType}`);
+}
+
+export function createOperationProcessor({ execute = executeAssignedOperation, send }) {
+  const executions = new Map();
+  let activeOperationId = null;
+
+  async function handle(operation) {
+    if (activeOperationId && activeOperationId !== operation.operationId) {
+      send({
+        type: 'operation_ack',
+        operationId: operation.operationId,
+        commandId: operation.commandId,
+        accepted: false,
+        error: 'agent busy: another operation is still running',
+      });
+      return;
+    }
+
+    const cached = executions.get(operation.operationId);
+    if (cached?.message) {
+      send(cached.message);
+      return;
+    }
+    if (cached?.promise) {
+      await cached.promise;
+      return;
+    }
+
+    activeOperationId = operation.operationId;
+    const entry = { promise: null, message: null };
+    executions.set(operation.operationId, entry);
+    if (executions.size > 100) executions.delete(executions.keys().next().value);
+    send({
+      type: 'operation_ack',
+      operationId: operation.operationId,
+      commandId: operation.commandId,
+      accepted: true,
+    });
+    entry.promise = (async () => {
+      try {
+        send({
+          type: 'operation_progress',
+          operationId: operation.operationId,
+          commandId: operation.commandId,
+          detail: 'running',
+        });
+        const result = await execute(operation);
+        entry.message = {
+          type: 'operation_result',
+          operationId: operation.operationId,
+          commandId: operation.commandId,
+          requestHash: operation.requestHash,
+          ok: true,
+          result,
+        };
+      } catch (error) {
+        entry.message = {
+          type: 'operation_result',
+          operationId: operation.operationId,
+          commandId: operation.commandId,
+          requestHash: operation.requestHash,
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+      try {
+        send(entry.message);
+      } catch {
+        return;
+      }
+    })();
+    try {
+      await entry.promise;
+    } finally {
+      if (activeOperationId === operation.operationId) activeOperationId = null;
+    }
+  }
+
+  return { handle };
 }
 
 async function runHttpLoop({ endpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress }) {
@@ -162,31 +434,24 @@ async function runHttpLoop({ endpoint, environmentId, token, intervalMs, stopped
   const tick = async () => {
     if (stoppedRef.value) return;
     try {
-      await sendHeartbeat(endpoint, environmentId, token, {
-        ipAddress,
-        clientType: agentType,
-        userAgent,
-      });
-      console.log(
-        `[agent][http] heartbeat sent at ${new Date().toISOString()} env=${environmentId}`
-      );
+      await sendHeartbeat(endpoint, environmentId, token, { ipAddress, clientType: agentType, userAgent });
+      console.log(`[agent][http] heartbeat sent at ${new Date().toISOString()} env=${environmentId}`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(
-        `[agent][http] heartbeat failed at ${new Date().toISOString()} error=${message}`
-      );
+      console.error(`[agent][http] heartbeat failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-
   await tick();
-  const timer = setInterval(() => {
-    void tick();
-  }, intervalMs);
-
+  const timer = setInterval(() => { void tick(); }, intervalMs);
   return () => clearInterval(timer);
 }
 
-async function runWebSocketLoop({
+function loadWebSocketClass() {
+  if (globalThis.WebSocket) return globalThis.WebSocket;
+  const serverRequire = createRequire(resolve(process.cwd(), 'server', 'package.json'));
+  return serverRequire('ws');
+}
+
+export async function runWebSocketLoop({
   wsEndpoint,
   environmentId,
   token,
@@ -194,22 +459,28 @@ async function runWebSocketLoop({
   stoppedRef,
   agentType,
   ipAddress,
+  maxFailures = 0,
+  sleepFn = sleep,
+  WebSocketImpl,
 }) {
-  if (typeof WebSocket === 'undefined') {
-    throw new Error('Current Node runtime does not provide WebSocket client support');
-  }
-
+  const WebSocketClass = WebSocketImpl || loadWebSocketClass();
   let backoffMs = 1000;
-  let activePushTask = false;
+  let failures = 0;
+  let currentSocket = null;
+  const processor = createOperationProcessor({
+    send: (message) => {
+      if (!currentSocket || currentSocket.readyState !== currentSocket.OPEN) throw new Error('disconnected');
+      currentSocket.send(JSON.stringify(message));
+    },
+  });
+
   while (!stoppedRef.value) {
     let ws;
     try {
-      ws = new WebSocket(wsEndpoint);
+      ws = new WebSocketClass(wsEndpoint);
+      currentSocket = ws;
       await new Promise((resolve, reject) => {
-        const onOpen = () => {
-          ws.removeEventListener('error', onError);
-          resolve();
-        };
+        const onOpen = () => { ws.removeEventListener('error', onError); resolve(); };
         const onError = (event) => {
           ws.removeEventListener('open', onOpen);
           reject(event?.error || new Error('WebSocket connect error'));
@@ -218,33 +489,27 @@ async function runWebSocketLoop({
         ws.addEventListener('error', onError, { once: true });
       });
 
-      ws.send(
-        JSON.stringify({
-          type: 'agent_auth',
-          environmentId,
-          token,
-          clientType: agentType,
-          ipAddress,
-          userAgent: `workstation-agent/${agentType || 'unknown'}`,
-        })
-      );
+      ws.send(JSON.stringify({
+        type: 'agent_auth',
+        environmentId,
+        token,
+        protocolVersion: AGENT_PROTOCOL_VERSION,
+        clientType: normalizeAgentClientType(agentType),
+        capabilities: ['image.push', 'image.build', 'docker.inventory'],
+        ipAddress,
+        userAgent: `workstation-agent/${agentType || 'unknown'}`,
+      }));
 
-      const authResult = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          reject(new Error('agent_auth timeout'));
-        }, 5000);
-
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('agent_auth timeout')), 5000);
         const onMessage = (event) => {
           try {
             const payload = JSON.parse(String(event.data || '{}'));
             if (payload.type !== 'agent_auth_result') return;
             clearTimeout(timer);
             ws.removeEventListener('message', onMessage);
-            if (payload.ok) {
-              resolve(payload);
-              return;
-            }
-            reject(new Error(payload.error || 'agent auth failed'));
+            if (payload.ok) resolve(payload);
+            else reject(new Error(payload.error || 'agent auth failed'));
           } catch (error) {
             clearTimeout(timer);
             ws.removeEventListener('message', onMessage);
@@ -255,87 +520,30 @@ async function runWebSocketLoop({
       });
 
       const onTaskMessage = (event) => {
-        let payload = {};
         try {
-          payload = JSON.parse(String(event.data || '{}'));
+          const payload = JSON.parse(String(event.data || '{}'));
+          if (payload.type === 'operation_assigned') void processor.handle(payload);
         } catch {
           return;
         }
-        if (payload.type !== 'agent_push_task' || !payload.commandId) {
-          return;
-        }
-        if (activePushTask) {
-          ws.send(
-            JSON.stringify({
-              type: 'agent_push_result',
-              commandId: payload.commandId,
-              ok: false,
-              error: 'agent busy: previous push task is still running',
-              logs: [],
-              timestamp: new Date().toISOString(),
-            })
-          );
-          return;
-        }
-        activePushTask = true;
-        void executePushTask(payload)
-          .then((logs) => {
-            ws.send(
-              JSON.stringify({
-                type: 'agent_push_result',
-                commandId: payload.commandId,
-                ok: true,
-                logs,
-                timestamp: new Date().toISOString(),
-              })
-            );
-          })
-          .catch((error) => {
-            const message = error instanceof Error ? error.message : String(error);
-            ws.send(
-              JSON.stringify({
-                type: 'agent_push_result',
-                commandId: payload.commandId,
-                ok: false,
-                error: message,
-                logs: [],
-                timestamp: new Date().toISOString(),
-              })
-            );
-          })
-          .finally(() => {
-            activePushTask = false;
-          });
       };
       ws.addEventListener('message', onTaskMessage);
-
-      console.log(
-        `[agent][ws] connected at ${new Date().toISOString()} env=${environmentId} endpoint=${wsEndpoint} auth=${JSON.stringify(authResult)}`
-      );
-
+      failures = 0;
       backoffMs = 1000;
+      console.log(`[agent][ws] connected env=${environmentId} endpoint=${wsEndpoint}`);
       while (!stoppedRef.value && ws.readyState === ws.OPEN) {
-        ws.send(
-          JSON.stringify({
-            type: 'agent_ping',
-            ipAddress,
-          })
-        );
-        await sleep(intervalMs);
+        ws.send(JSON.stringify({ type: 'agent_ping', ipAddress }));
+        await sleepFn(intervalMs);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(
-        `[agent][ws] connection failed at ${new Date().toISOString()} error=${message} retry=${backoffMs}ms`
-      );
-      await sleep(backoffMs);
+      failures += 1;
+      console.error(`[agent][ws] connection failed: ${error instanceof Error ? error.message : String(error)} retry=${backoffMs}ms`);
+      if (maxFailures > 0 && failures >= maxFailures) return;
+      await sleepFn(backoffMs);
       backoffMs = Math.min(backoffMs * 2, 10000);
     } finally {
-      try {
-        ws?.close();
-      } catch {
-        // ignore
-      }
+      try { ws?.close(); } catch { /* ignore close failure */ }
+      if (currentSocket === ws) currentSocket = null;
     }
   }
 }
@@ -348,86 +556,53 @@ async function main() {
   const interval = Number(args.interval || '60');
   const transport = String(args.transport || 'auto').toLowerCase();
   const wsEndpoint = deriveWsEndpoint(endpoint, args['ws-endpoint']);
-  const agentType = args['agent-type'] || 'generic';
+  const agentType = normalizeAgentClientType(args['agent-type'] || 'generic');
   const ipAddress = args['ip-address'];
 
   if (!endpoint || !environmentId || !token) {
-    console.error(
-      'Missing required args: --endpoint --environment-id --token [--interval 60]'
-    );
+    console.error('Missing required args: --endpoint --environment-id --token [--interval 60]');
     process.exit(1);
   }
-
   if (!Number.isFinite(interval) || interval < 5) {
     console.error('Invalid --interval, must be >= 5 seconds');
     process.exit(1);
   }
-
   if (!['auto', 'ws', 'http'].includes(transport)) {
     console.error('Invalid --transport, must be one of: auto, ws, http');
     process.exit(1);
   }
-
   if ((transport === 'ws' || transport === 'auto') && !wsEndpoint) {
-    console.error('Failed to derive --ws-endpoint from --endpoint, please pass --ws-endpoint');
+    console.error('Failed to derive --ws-endpoint; pass --ws-endpoint');
     process.exit(1);
   }
 
   const intervalMs = Math.floor(interval * 1000);
   const stoppedRef = { value: false };
   let stopHttpLoop = null;
-
   const shutdown = () => {
     stoppedRef.value = true;
-    if (stopHttpLoop) {
-      stopHttpLoop();
-    }
+    if (stopHttpLoop) stopHttpLoop();
+    process.exitCode = 0;
     console.log('[agent] stopped');
-    process.exit(0);
   };
-
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
   if (transport === 'http') {
-    stopHttpLoop = await runHttpLoop({
-      endpoint,
-      environmentId,
-      token,
-      intervalMs,
-      stoppedRef,
-      agentType,
-      ipAddress,
-    });
+    stopHttpLoop = await runHttpLoop({ endpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress });
     return;
   }
-
   if (transport === 'ws') {
-    await runWebSocketLoop({
-      wsEndpoint,
-      environmentId,
-      token,
-      intervalMs,
-      stoppedRef,
-      agentType,
-      ipAddress,
-    });
+    await runWebSocketLoop({ wsEndpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress });
     return;
   }
 
-  try {
-    await runWebSocketLoop({
-      wsEndpoint,
-      environmentId,
-      token,
-      intervalMs,
-      stoppedRef,
-      agentType,
-      ipAddress,
-    });
-  } catch {
-    stopHttpLoop = await runHttpLoop({ endpoint, environmentId, token, intervalMs, stoppedRef });
+  await runWebSocketLoop({
+    wsEndpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress, maxFailures: 5,
+  });
+  if (!stoppedRef.value) {
+    stopHttpLoop = await runHttpLoop({ endpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress });
   }
 }
 
-void main();
+if (process.env.NODE_ENV !== 'test' && process.argv[1]?.endsWith('workstation-agent.mjs')) void main();

@@ -35,7 +35,7 @@ export type OperationStatus =
   | 'failed'
   | 'cancelled';
 
-export type OperationType = 'docker.inventory' | 'image.push' | 'migration.apply' | 'migration.verify';
+export type OperationType = 'docker.inventory' | 'image.build' | 'image.push' | 'migration.apply' | 'migration.verify';
 
 export interface Operation {
   id: string;
