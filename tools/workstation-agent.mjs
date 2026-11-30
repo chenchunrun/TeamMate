@@ -134,20 +134,40 @@ async function executePushTask(operation, runCommandFn) {
   throw lastError || new Error('docker push failed');
 }
 
+const SECRET_KEY_PATTERN = '(password|passwd|pwd|token|secret|apikey|api_key|access_key|private_key|auth)';
+
 function redactBuildLogs(output) {
   let redacted = String(output || '');
+
   redacted = redacted.replace(
-    /\b(password|passwd|pwd|token|secret|apikey|api_key|access_key|private_key|auth)\s*[=:]\s*[^\s"]+/gi,
+    new RegExp(`"(${SECRET_KEY_PATTERN})"\\s*:\\s*"[^"]+"`, 'gi'),
+    '"$1": "[REDACTED]"'
+  );
+
+  redacted = redacted.replace(
+    new RegExp(`\\b(${SECRET_KEY_PATTERN})\\s*[=:]\\s*["']([^"']+)["']`, 'gi'),
     '$1=[REDACTED]'
   );
+
+  redacted = redacted.replace(
+    new RegExp(`\\b(${SECRET_KEY_PATTERN})\\s*[=:]\\s*[^\\s"']+`, 'gi'),
+    '$1=[REDACTED]'
+  );
+
   redacted = redacted.replace(/(https?:\/\/)[^:]+:[^@]+@/gi, '$1[REDACTED]@');
   return redacted;
 }
 
 function truncateLogs(output) {
   const text = String(output || '');
-  if (text.length <= BUILD_LOG_MAX_BYTES) return text;
-  return text.slice(-BUILD_LOG_MAX_BYTES);
+  const buffer = Buffer.from(text, 'utf8');
+  if (buffer.length <= BUILD_LOG_MAX_BYTES) return text;
+  const slice = buffer.slice(-BUILD_LOG_MAX_BYTES);
+  let offset = 0;
+  while (offset < slice.length && (slice[offset] & 0b11000000) === 0b10000000) {
+    offset += 1;
+  }
+  return slice.slice(offset).toString('utf8');
 }
 
 function ensureContained(rootPath, targetPath, label) {
@@ -162,6 +182,9 @@ async function resolveBuildContext(workspaceRoot, dockerfile) {
     throw new Error('dockerfile path must be relative');
   }
   const rootReal = await realpath(workspaceRoot);
+  if (rootReal === sep) {
+    throw new Error('workspace root cannot be filesystem root');
+  }
   const dockerfilePath = resolve(rootReal, dockerfile);
   const normalizedRelative = normalize(relative(rootReal, dockerfilePath));
   if (normalizedRelative.startsWith(`..${sep}`) || normalizedRelative === '..') {

@@ -299,4 +299,59 @@ describe('workstation Agent v1', () => {
     expect(execute).toHaveBeenCalledTimes(1);
     expect(sent[3]?.type).toBe('operation_result');
   });
+
+  it('truncates multibyte build logs to a true byte limit without replacement characters', async () => {
+    const workspaceRoot = resolve(tmpdir(), `agent-build-multibyte-${Date.now()}`);
+    mkdirSync(workspaceRoot, { recursive: true });
+    writeFileSync(resolve(workspaceRoot, 'Dockerfile'), 'FROM alpine:3.20\n');
+
+    try {
+      const multibyteChar = '\u4e2d'; // 3 bytes in UTF-8
+      const repeatCount = Math.ceil((BUILD_LOG_MAX_BYTES + 1024) / Buffer.byteLength(multibyteChar));
+      const runCommand = jest.fn(async () => `${multibyteChar.repeat(repeatCount)}END_MARKER`);
+      const result = await executeBuildOperation({
+        request: { workspaceRoot, dockerfile: 'Dockerfile', tag: 'x' },
+      }, runCommand);
+
+      const logText = Array.isArray(result.logs) ? result.logs.join('\n') : String(result.logs);
+      expect(Buffer.byteLength(logText)).toBeLessThanOrEqual(BUILD_LOG_MAX_BYTES);
+      expect(logText).toContain('END_MARKER');
+      expect(logText).not.toContain('\uFFFD');
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('redacts secrets in quoted assignments and JSON values', async () => {
+    const workspaceRoot = resolve(tmpdir(), `agent-build-redact-quoted-${Date.now()}`);
+    mkdirSync(workspaceRoot, { recursive: true });
+    writeFileSync(resolve(workspaceRoot, 'Dockerfile'), 'FROM alpine:3.20\n');
+
+    try {
+      const runCommand = jest.fn(async () => [
+        'password = "secret"',
+        "token='abc'",
+        '{"password":"secret"}',
+        'api_key=xyz',
+      ].join(' '));
+      const result = await executeBuildOperation({
+        request: { workspaceRoot, dockerfile: 'Dockerfile', tag: 'x' },
+      }, runCommand);
+
+      const logText = Array.isArray(result.logs) ? result.logs.join('\n') : String(result.logs);
+      expect(logText).not.toContain('secret');
+      expect(logText).not.toContain('abc');
+      expect(logText).not.toContain('xyz');
+      expect(logText).toContain('[REDACTED]');
+      expect(logText).toContain('{"password": "[REDACTED]"}');
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects filesystem-root workspace', async () => {
+    await expect(executeBuildOperation({
+      request: { workspaceRoot: '/', dockerfile: 'Dockerfile', tag: 'x' },
+    }, jest.fn())).rejects.toThrow('filesystem root');
+  });
 });
