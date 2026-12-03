@@ -442,4 +442,63 @@ describe('application environment fix coverage', () => {
       })
     ).rejects.toThrow(/Referenced secret key app-credentials\/api-key not found/);
   });
+
+  it('validates the default secret name when secretName is omitted', async () => {
+    const p = project();
+    const env = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+
+    const v1 = applicationEnvironmentService.createCandidateVersion({
+      environmentId: env.id,
+      deliveryId: 'delivery-1',
+      image: 'registry.example.com/app',
+      tag: 'v1.0.0',
+      imageDigest: 'sha256:v1',
+      sourceRevision: 'rev1',
+    });
+
+    const defaultSecretName = `${env.name}-credentials`;
+    setMockSecretKeys(env.namespace!, defaultSecretName, ['api-key']);
+
+    const config = uatConfig({
+      env: { API_KEY: 'super-secret-value' },
+      envSecrets: [{ envName: 'API_KEY', secretKey: 'api-key' }],
+    });
+
+    const result = await applicationEnvironmentService.applyAndVerifyVersion({
+      environmentId: env.id,
+      versionId: v1.id,
+      config,
+      user: admin(),
+    });
+    expect(result.version.status).toBe('verified');
+
+    const stableDeployment = store
+      .getDeployments()
+      .find((deployment) => deployment.name === env.name && deployment.namespace === env.namespace);
+    expect(stableDeployment).toBeDefined();
+    expect(stableDeployment!.envSecrets).toEqual([
+      { envName: 'API_KEY', secretName: defaultSecretName, secretKey: 'api-key' },
+    ]);
+
+    clearMockSecretFixtures();
+    setMockSecretKeys(env.namespace!, defaultSecretName, ['other-key']);
+
+    const v2 = applicationEnvironmentService.createCandidateVersion({
+      environmentId: env.id,
+      deliveryId: 'delivery-2',
+      image: 'registry.example.com/app',
+      tag: 'v2.0.0',
+      imageDigest: 'sha256:v2',
+      sourceRevision: 'rev2',
+    });
+
+    await expect(
+      applicationEnvironmentService.applyAndVerifyVersion({
+        environmentId: env.id,
+        versionId: v2.id,
+        config,
+        user: admin(),
+      })
+    ).rejects.toThrow(/Referenced secret key .*\/api-key not found/);
+  });
 });

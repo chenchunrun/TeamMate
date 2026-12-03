@@ -209,7 +209,8 @@ export function clearMockSecretFixtures(): void {
 
 async function validateEnvSecretReferences(
   config: UatApplicationConfig,
-  namespace: string
+  namespace: string,
+  environmentName: string
 ): Promise<void> {
   const refs = config.envSecrets || [];
   if (!refs.length) {
@@ -219,29 +220,31 @@ async function validateEnvSecretReferences(
   const ctx = new K8sContext();
   if (ctx.mode === 'mock' || !ctx.coreApi) {
     for (const ref of refs) {
-      const fixture = mockSecretFixture.get(`${namespace}/${ref.secretName}`);
+      const secretName = ref.secretName || `${environmentName}-credentials`;
+      const fixture = mockSecretFixture.get(`${namespace}/${secretName}`);
       if (fixture && !fixture.has(ref.secretKey)) {
-        throw new Error(`Referenced secret key ${ref.secretName}/${ref.secretKey} not found in namespace ${namespace}`);
+        throw new Error(`Referenced secret key ${secretName}/${ref.secretKey} not found in namespace ${namespace}`);
       }
     }
     return;
   }
 
   for (const ref of refs) {
+    const secretName = ref.secretName || `${environmentName}-credentials`;
     let secret: { data?: Record<string, unknown>; stringData?: Record<string, unknown> } | undefined;
     try {
-      secret = await ctx.coreApi.readNamespacedSecret({ name: ref.secretName, namespace });
+      secret = await ctx.coreApi.readNamespacedSecret({ name: secretName, namespace });
     } catch (error) {
       if (isNotFoundError(ctx, error)) {
-        throw new Error(`Referenced secret ${ref.secretName} not found in namespace ${namespace}`);
+        throw new Error(`Referenced secret ${secretName} not found in namespace ${namespace}`);
       }
       throw new Error(
-        `Failed to validate referenced secret ${ref.secretName}: ${error instanceof Error ? error.message : 'unknown error'}`
+        `Failed to validate referenced secret ${secretName}: ${error instanceof Error ? error.message : 'unknown error'}`
       );
     }
     const keys = new Set([...Object.keys(secret.data || {}), ...Object.keys(secret.stringData || {})]);
     if (!keys.has(ref.secretKey)) {
-      throw new Error(`Referenced secret key ${ref.secretName}/${ref.secretKey} not found in namespace ${namespace}`);
+      throw new Error(`Referenced secret key ${secretName}/${ref.secretKey} not found in namespace ${namespace}`);
     }
   }
 }
@@ -257,7 +260,7 @@ async function applyManifest(
   if (!project) {
     throw new Error(`Project ${environment.projectId} not found`);
   }
-  await validateEnvSecretReferences(config, environment.namespace || 'default');
+  await validateEnvSecretReferences(config, environment.namespace || 'default', environment.name);
   const result = await k8sService.applyDeploymentManifestBundle(manifest, user.id, project.id, user, {
     ownership: ownership(environment, version),
     stopOnError: false,

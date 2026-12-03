@@ -1,7 +1,13 @@
 import YAML from 'yaml';
 import { runtimeConfig } from '../../config/platform';
-import type { DeploymentEnvSecretRef, DeploymentPersistence } from '../../types';
+import type { DeploymentPersistence } from '../../types';
 import type { ApplicationEnvironment } from '../operations/types';
+
+export interface UatEnvSecretRef {
+  envName: string;
+  secretName?: string;
+  secretKey: string;
+}
 
 export interface UatApplicationConfig {
   appName: string;
@@ -10,7 +16,7 @@ export interface UatApplicationConfig {
   healthPath: string;
   protocol: 'http' | 'tcp';
   env?: Record<string, string>;
-  envSecrets?: DeploymentEnvSecretRef[];
+  envSecrets?: UatEnvSecretRef[];
   persistence?: DeploymentPersistence;
   initJob?: { name: string; image: string; command?: string[] };
 }
