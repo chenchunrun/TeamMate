@@ -68,17 +68,6 @@ export function buildStableManifest(
 
   const env = plainEnvEntries(config);
   if (config.envSecrets?.length) {
-    documents.push({
-      apiVersion: 'v1',
-      kind: 'Secret',
-      metadata: { name: `${name}-credentials`, namespace },
-      type: 'Opaque',
-      stringData: Object.fromEntries(
-        config.envSecrets
-          .map((ref) => [ref.secretKey, config.env?.[ref.envName] || ''])
-          .filter((entry) => typeof entry[1] === 'string')
-      ),
-    });
     for (const ref of config.envSecrets) {
       env.push({
         name: ref.envName,

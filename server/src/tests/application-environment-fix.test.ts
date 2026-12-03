@@ -1,7 +1,11 @@
 import YAML from 'yaml';
 import { store } from '../services/store';
 import { reliableOperationsStore } from '../services/operations/store';
-import { applicationEnvironmentService } from '../services/applicationEnvironments/service';
+import {
+  applicationEnvironmentService,
+  setMockSecretKeys,
+  clearMockSecretFixtures,
+} from '../services/applicationEnvironments/service';
 import { k8sService } from '../services/k8s';
 import * as verification from '../services/applicationEnvironments/verification';
 import type { UatApplicationConfig } from '../services/applicationEnvironments/manifests';
@@ -35,6 +39,7 @@ function uatConfig(overrides: Partial<UatApplicationConfig> = {}): UatApplicatio
 describe('application environment fix coverage', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+    clearMockSecretFixtures();
   });
 
   it('persists full config minus secret values and recovers on start', async () => {
@@ -355,5 +360,86 @@ describe('application environment fix coverage', () => {
     const unrelatedAfter = store.getDeploymentById(unrelatedDeployment.id);
     expect(unrelatedAfter).toBeDefined();
     expect(unrelatedAfter!.image).toContain('other:v1');
+  });
+
+  it('never writes an empty Secret on start or restart and keeps valueFrom references', async () => {
+    const p = project();
+    const env = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+
+    const v1 = applicationEnvironmentService.createCandidateVersion({
+      environmentId: env.id,
+      deliveryId: 'delivery-1',
+      image: 'registry.example.com/app',
+      tag: 'v1.0.0',
+      imageDigest: 'sha256:v1',
+      sourceRevision: 'rev1',
+    });
+
+    const config = uatConfig({
+      env: { PUBLIC: 'ok', API_KEY: 'super-secret-value' },
+      envSecrets: [{ envName: 'API_KEY', secretName: 'app-credentials', secretKey: 'api-key' }],
+    });
+
+    const applySpy = jest.spyOn(k8sService, 'applyDeploymentManifestBundle');
+
+    await applicationEnvironmentService.applyAndVerifyVersion({
+      environmentId: env.id,
+      versionId: v1.id,
+      config,
+      user: admin(),
+    });
+
+    await applicationEnvironmentService.stopEnvironment(env.id);
+    await applicationEnvironmentService.startEnvironment(env.id);
+
+    const secretDocs = applySpy.mock.calls
+      .map(([manifest]) => YAML.parseAllDocuments(String(manifest)).map((doc) => doc.toJSON() as Record<string, unknown>))
+      .flat()
+      .filter((doc) => doc.kind === 'Secret');
+    expect(secretDocs).toHaveLength(0);
+
+    const manifests = applySpy.mock.calls.map(([manifest]) => String(manifest));
+    const lastStableManifest = manifests[manifests.length - 1];
+    const docs = YAML.parseAllDocuments(lastStableManifest).map((doc) => doc.toJSON() as Record<string, unknown>);
+    const deployment = docs.find((doc) => doc.kind === 'Deployment');
+    const containerEnv = ((deployment?.spec as Record<string, unknown>)?.template as Record<string, unknown>)?.spec as
+      | { containers?: Array<{ env?: Array<Record<string, unknown>> }> }
+      | undefined;
+    const apiKeyEnv = containerEnv?.containers?.[0]?.env?.find((entry) => entry.name === 'API_KEY');
+    expect(apiKeyEnv).toBeDefined();
+    expect(apiKeyEnv).not.toHaveProperty('value');
+    expect(apiKeyEnv?.valueFrom).toEqual({
+      secretKeyRef: { name: 'app-credentials', key: 'api-key' },
+    });
+  });
+
+  it('rejects apply when referenced secret or key is missing without exposing values', async () => {
+    const p = project();
+    const env = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+
+    const v1 = applicationEnvironmentService.createCandidateVersion({
+      environmentId: env.id,
+      deliveryId: 'delivery-1',
+      image: 'registry.example.com/app',
+      tag: 'v1.0.0',
+      imageDigest: 'sha256:v1',
+      sourceRevision: 'rev1',
+    });
+
+    setMockSecretKeys(env.namespace!, 'app-credentials', ['other-key']);
+
+    const config = uatConfig({
+      env: { API_KEY: 'super-secret-value' },
+      envSecrets: [{ envName: 'API_KEY', secretName: 'app-credentials', secretKey: 'api-key' }],
+    });
+
+    await expect(
+      applicationEnvironmentService.applyAndVerifyVersion({
+        environmentId: env.id,
+        versionId: v1.id,
+        config,
+        user: admin(),
+      })
+    ).rejects.toThrow(/Referenced secret key app-credentials\/api-key not found/);
   });
 });
