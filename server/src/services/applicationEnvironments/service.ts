@@ -1,0 +1,568 @@
+import { v4 as uuidv4 } from 'uuid';
+import { store } from '../store';
+import { reliableOperationsStore } from '../operations/store';
+import { k8sService } from '../k8s';
+import { K8sContext } from '../k8s/context';
+import { remainingManifest } from '../k8s/manifests';
+import { runtimeConfig } from '../../config/platform';
+import type { AuthUser } from '../../types';
+import type { ApplicationEnvironment, EnvironmentVersion } from '../operations/types';
+import {
+  buildStableManifest,
+  buildCandidateManifest,
+  buildRestartPatch,
+  type UatApplicationConfig,
+} from './manifests';
+import { verifyUatVersion, extractVersionConfig } from './verification';
+
+export interface GetOrCreateUatInput {
+  projectId: string;
+  user: AuthUser;
+}
+
+export interface CreateCandidateVersionInput {
+  environmentId: string;
+  deliveryId: string;
+  image: string;
+  tag: string;
+  imageDigest: string;
+  sourceRevision: string;
+}
+
+export interface ApplyAndVerifyVersionInput {
+  environmentId: string;
+  versionId: string;
+  config: UatApplicationConfig;
+  user: AuthUser;
+}
+
+export interface ApplyAndVerifyVersionResult {
+  environment: ApplicationEnvironment;
+  version: EnvironmentVersion;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function uatEnvName(projectId: string): string {
+  return `uat-${projectId.slice(0, 8)}`;
+}
+
+function uatOfficeHost(projectId: string): string {
+  return `${uatEnvName(projectId)}.${runtimeConfig.ingressDomain}`;
+}
+
+function readEnvironment(id: string): ApplicationEnvironment {
+  const env = reliableOperationsStore.read().applicationEnvironments.find((item) => item.id === id);
+  if (!env) {
+    throw new Error(`Application environment ${id} not found`);
+  }
+  return env;
+}
+
+function readVersion(id: string): EnvironmentVersion {
+  const version = reliableOperationsStore.read().environmentVersions.find((item) => item.id === id);
+  if (!version) {
+    throw new Error(`Environment version ${id} not found`);
+  }
+  return version;
+}
+
+function latestVerifiedVersion(environmentId: string): EnvironmentVersion | undefined {
+  return reliableOperationsStore
+    .read()
+    .environmentVersions.filter((item) => item.environmentId === environmentId && item.status === 'verified')
+    .sort((left, right) => {
+      const leftTime = left.verifiedAt || left.updatedAt || left.createdAt;
+      const rightTime = right.verifiedAt || right.updatedAt || right.createdAt;
+      return new Date(rightTime).getTime() - new Date(leftTime).getTime();
+    })[0];
+}
+
+function updateEnvironment(
+  id: string,
+  patch: Partial<ApplicationEnvironment>
+): ApplicationEnvironment {
+  return reliableOperationsStore.update((state) => {
+    const index = state.applicationEnvironments.findIndex((item) => item.id === id);
+    if (index === -1) {
+      throw new Error(`Application environment ${id} not found`);
+    }
+    state.applicationEnvironments[index] = {
+      ...state.applicationEnvironments[index],
+      ...patch,
+      updatedAt: nowIso(),
+    };
+    return state.applicationEnvironments[index];
+  });
+}
+
+function updateVersion(id: string, patch: Partial<EnvironmentVersion>): EnvironmentVersion {
+  return reliableOperationsStore.update((state) => {
+    const index = state.environmentVersions.findIndex((item) => item.id === id);
+    if (index === -1) {
+      throw new Error(`Environment version ${id} not found`);
+    }
+    state.environmentVersions[index] = {
+      ...state.environmentVersions[index],
+      ...patch,
+      updatedAt: nowIso(),
+    };
+    return state.environmentVersions[index];
+  });
+}
+
+async function ensureDeploymentReady(name: string, namespace: string): Promise<void> {
+  const ctx = new K8sContext();
+  const deployment = store.getDeployments().find((item) => item.name === name && item.namespace === namespace);
+  if (!deployment) {
+    return;
+  }
+  if (ctx.mode === 'mock' || !ctx.appsApi) {
+    store.updateDeployment(deployment.id, {
+      status: 'running',
+      availableReplicas: deployment.replicas,
+    });
+    return;
+  }
+  await k8sService.runDeploymentHealthChecks([deployment.id], {
+    waitForReady: true,
+    timeoutMs: 120_000,
+    intervalMs: 2_000,
+  });
+}
+
+async function removeCandidateDeployment(environment: ApplicationEnvironment): Promise<void> {
+  const candidateName = `${environment.name}-candidate`;
+  const deployment = store.getDeployments().find((item) => item.name === candidateName && item.namespace === environment.namespace);
+  if (deployment) {
+    await k8sService.deleteDeployment(deployment.id);
+  }
+}
+
+function recordVersionConfig(versionId: string, config: UatApplicationConfig): void {
+  const existing = readVersion(versionId).target || {};
+  updateVersion(versionId, {
+    target: {
+      ...existing,
+      config: {
+        appName: config.appName,
+        port: config.port,
+        replicas: config.replicas,
+        healthPath: config.healthPath,
+        protocol: config.protocol,
+      },
+    },
+  });
+}
+
+function recordAppliedResources(
+  versionId: string,
+  applied: Array<{ kind: string; namespace: string; name: string; action: 'created' | 'updated' }>
+): void {
+  const existing = (readVersion(versionId).target?.applied || []) as Array<{
+    kind: string;
+    namespace: string;
+    name: string;
+    action: 'created' | 'updated';
+  }>;
+  const merged = [...existing];
+  for (const item of applied) {
+    const identity = `${item.kind}:${item.namespace}:${item.name}`;
+    const index = merged.findIndex((entry) => `${entry.kind}:${entry.namespace}:${entry.name}` === identity);
+    if (index === -1) {
+      merged.push(item);
+    } else {
+      merged[index] = item;
+    }
+  }
+  updateVersion(versionId, {
+    target: { ...readVersion(versionId).target, applied: merged },
+  });
+}
+
+function ownership(environment: ApplicationEnvironment, version: EnvironmentVersion) {
+  return {
+    applicationEnvironmentId: environment.id,
+    deliveryRunId: version.deliveryId,
+    managed: true,
+  };
+}
+
+async function applyManifest(
+  environment: ApplicationEnvironment,
+  version: EnvironmentVersion,
+  config: UatApplicationConfig,
+  user: AuthUser,
+  manifest: string
+): Promise<ReturnType<typeof k8sService.applyDeploymentManifestBundle>> {
+  const project = store.getTeamProjectById(environment.projectId!);
+  if (!project) {
+    throw new Error(`Project ${environment.projectId} not found`);
+  }
+  const result = await k8sService.applyDeploymentManifestBundle(manifest, user.id, project.id, user, {
+    ownership: ownership(environment, version),
+    stopOnError: false,
+  });
+  if (result.skipped.length > 0 && result.applied.length === 0) {
+    throw new Error(`Manifest apply blocked: ${result.skipped.map((item) => `${item.kind}/${item.name}: ${item.reason}`).join(' | ')}`);
+  }
+  return result;
+}
+
+function emitDegraded(
+  environment: ApplicationEnvironment,
+  version: EnvironmentVersion,
+  previousVersion: EnvironmentVersion,
+  user: AuthUser,
+  reason: string
+): void {
+  const title = 'UAT 环境已降级';
+  const message = `候选版本 ${version.tag} 验证失败，已回退到 ${previousVersion.tag}（${reason}）`;
+  store.addNotification({
+    title,
+    message,
+    type: 'warning',
+    projectId: environment.projectId,
+    targetModule: 'application-environments',
+    targetResourceId: environment.id,
+  });
+  store.addActivityLog({
+    userId: user.id,
+    userName: user.name,
+    action: 'UAT 环境降级',
+    resource: '项目',
+    resourceId: environment.projectId!,
+    details: message,
+    type: 'warning',
+  });
+}
+
+function emitRecovered(environment: ApplicationEnvironment, version: EnvironmentVersion, actor: AuthUser): void {
+  const title = 'UAT 环境已恢复';
+  const message = `环境已恢复到已验证版本 ${version.tag}`;
+  store.addNotification({
+    title,
+    message,
+    type: 'success',
+    projectId: environment.projectId,
+    targetModule: 'application-environments',
+    targetResourceId: environment.id,
+  });
+  store.addActivityLog({
+    userId: actor.id,
+    userName: actor.name,
+    action: 'UAT 环境恢复',
+    resource: '项目',
+    resourceId: environment.projectId!,
+    details: message,
+    type: 'success',
+  });
+}
+
+async function handleVerificationFailure(
+  environment: ApplicationEnvironment,
+  version: EnvironmentVersion,
+  previousVersion: EnvironmentVersion | undefined,
+  verify: { passed: boolean; checks: { type: string; name: string; status: 'passed' | 'failed'; detail: string }[] },
+  user: AuthUser
+): Promise<ApplyAndVerifyVersionResult> {
+  await removeCandidateDeployment(environment);
+  const target = readVersion(version.id).target || {};
+  updateVersion(version.id, {
+    status: 'failed',
+    target: { ...target, verification: { passed: false, checks: verify.checks } },
+  });
+  if (previousVersion) {
+    updateEnvironment(environment.id, {
+      status: 'degraded',
+      desiredVersionId: undefined,
+    });
+    emitDegraded(environment, version, previousVersion, user, '业务验证未通过');
+  } else {
+    updateEnvironment(environment.id, {
+      status: 'blocked',
+      desiredVersionId: undefined,
+    });
+  }
+  return { environment: readEnvironment(environment.id), version: readVersion(version.id) };
+}
+
+async function promoteToVerified(
+  environment: ApplicationEnvironment,
+  version: EnvironmentVersion,
+  config: UatApplicationConfig,
+  user: AuthUser,
+  hadCandidate: boolean
+): Promise<ApplyAndVerifyVersionResult> {
+  const project = store.getTeamProjectById(environment.projectId!);
+  if (!project) {
+    throw new Error(`Project ${environment.projectId} not found`);
+  }
+  const stableManifest = buildStableManifest(environment, version, config);
+  await applyManifest(environment, version, config, user, stableManifest);
+  await ensureDeploymentReady(environment.name, environment.namespace || 'default');
+
+  const previousVersion = environment.currentVersionId ? readVersion(environment.currentVersionId) : undefined;
+  const stableVerify = await verifyUatVersion(environment, version, config, previousVersion);
+  if (!stableVerify.passed) {
+    return handleVerificationFailure(environment, version, previousVersion, stableVerify, user);
+  }
+
+  if (hadCandidate) {
+    await removeCandidateDeployment(environment);
+  }
+
+  const time = nowIso();
+  updateVersion(version.id, {
+    status: 'verified',
+    verifiedAt: time,
+    target: { ...readVersion(version.id).target, verification: { passed: true, checks: stableVerify.checks } },
+  });
+  updateEnvironment(environment.id, {
+    status: 'ready',
+    currentVersionId: version.id,
+    desiredVersionId: undefined,
+    officeHost: environment.officeHost,
+  });
+  return { environment: readEnvironment(environment.id), version: readVersion(version.id) };
+}
+
+export async function getOrCreateUat(input: GetOrCreateUatInput): Promise<ApplicationEnvironment> {
+  const existing = reliableOperationsStore
+    .read()
+    .applicationEnvironments.find((item) => item.projectId === input.projectId && item.key === 'uat');
+  if (existing) {
+    return existing;
+  }
+  const project = store.getTeamProjectById(input.projectId);
+  if (!project) {
+    throw new Error(`Project ${input.projectId} not found`);
+  }
+  const namespace = project.namespaces[0] || 'default';
+  const name = uatEnvName(project.id);
+  const officeHost = uatOfficeHost(project.id);
+  const env: ApplicationEnvironment = {
+    id: uuidv4(),
+    projectId: input.projectId,
+    key: 'uat',
+    namespace,
+    name,
+    officeHost,
+    status: 'ready',
+    createdBy: input.user.id,
+    createdAt: nowIso(),
+    updatedAt: nowIso(),
+  };
+  reliableOperationsStore.update((state) => {
+    state.applicationEnvironments.push(env);
+  });
+  return env;
+}
+
+export function createCandidateVersion(input: CreateCandidateVersionInput): EnvironmentVersion {
+  const environment = readEnvironment(input.environmentId);
+  const version: EnvironmentVersion = {
+    id: uuidv4(),
+    environmentId: input.environmentId,
+    deliveryId: input.deliveryId,
+    image: input.image,
+    tag: input.tag,
+    imageDigest: input.imageDigest,
+    sourceRevision: input.sourceRevision,
+    status: 'candidate',
+    createdAt: nowIso(),
+    updatedAt: nowIso(),
+  };
+  reliableOperationsStore.update((state) => {
+    state.environmentVersions.push(version);
+    const env = state.applicationEnvironments.find((item) => item.id === input.environmentId);
+    if (env) {
+      env.desiredVersionId = version.id;
+      env.status = 'updating';
+      env.updatedAt = nowIso();
+    }
+  });
+  return version;
+}
+
+export async function applyAndVerifyVersion(
+  input: ApplyAndVerifyVersionInput
+): Promise<ApplyAndVerifyVersionResult> {
+  const environment = readEnvironment(input.environmentId);
+  const version = readVersion(input.versionId);
+  const previousVersion = environment.currentVersionId ? readVersion(environment.currentVersionId) : undefined;
+
+  if (version.status === 'verified' && environment.currentVersionId === version.id) {
+    await ensureDeploymentReady(environment.name, environment.namespace || 'default');
+    updateEnvironment(environment.id, { status: 'ready', desiredVersionId: undefined });
+    return { environment: readEnvironment(environment.id), version };
+  }
+
+  updateEnvironment(environment.id, { status: 'updating', desiredVersionId: version.id });
+  recordVersionConfig(version.id, input.config);
+
+  try {
+    if (!previousVersion) {
+      const manifest = buildStableManifest(environment, version, input.config);
+      const result = await applyManifest(environment, version, input.config, input.user, manifest);
+      recordAppliedResources(version.id, result.applied);
+      await ensureDeploymentReady(environment.name, environment.namespace || 'default');
+      const verify = await verifyUatVersion(environment, version, input.config, undefined);
+      if (!verify.passed) {
+        return handleVerificationFailure(environment, version, undefined, verify, input.user);
+      }
+      return promoteToVerified(environment, version, input.config, input.user, false);
+    }
+
+    const ctx = new K8sContext();
+    const fullCandidateManifest = buildCandidateManifest(environment, version, input.config);
+    let candidateManifest = fullCandidateManifest;
+    const previousApplied = (version.target?.applied || []) as Array<{
+      kind: string;
+      namespace: string;
+      name: string;
+      action: 'created' | 'updated';
+    }>;
+    if (previousApplied.length > 0) {
+      candidateManifest = remainingManifest(candidateManifest, previousApplied);
+      // In mock mode the "already applied" resources may not actually exist in the in-memory store
+      // because the interruption was simulated. Re-apply the full owned manifest so the candidate
+      // deployment is present for verification; real mode trusts the cluster state.
+      if (ctx.mode === 'mock' || !ctx.appsApi) {
+        candidateManifest = fullCandidateManifest;
+      }
+    }
+    const result = await applyManifest(environment, version, input.config, input.user, candidateManifest);
+    recordAppliedResources(version.id, result.applied);
+    await ensureDeploymentReady(`${environment.name}-candidate`, environment.namespace || 'default');
+    const verify = await verifyUatVersion(environment, version, input.config, previousVersion, undefined, true);
+    if (!verify.passed) {
+      return handleVerificationFailure(environment, version, previousVersion, verify, input.user);
+    }
+    return promoteToVerified(environment, version, input.config, input.user, true);
+  } catch (error) {
+    await removeCandidateDeployment(environment);
+    if (previousVersion) {
+      updateEnvironment(environment.id, { status: 'degraded', desiredVersionId: undefined });
+      emitDegraded(environment, version, previousVersion, input.user, error instanceof Error ? error.message : 'unknown');
+    } else {
+      updateEnvironment(environment.id, { status: 'blocked', desiredVersionId: undefined });
+    }
+    throw error;
+  }
+}
+
+export async function restartEnvironment(environmentId: string): Promise<ApplicationEnvironment> {
+  const environment = readEnvironment(environmentId);
+  const version = latestVerifiedVersion(environmentId);
+  if (!version) {
+    throw new Error(`No verified version for environment ${environmentId}`);
+  }
+  const config = extractVersionConfig(version);
+  if (!config) {
+    throw new Error(`Missing stored config for version ${version.id}`);
+  }
+  const deployment = store.getDeployments().find((item) => item.name === environment.name && item.namespace === environment.namespace);
+  if (deployment && deployment.status !== 'stopped') {
+    await k8sService.restartDeployment(deployment.id);
+  } else {
+    const user = store.getUserById(environment.createdBy || '') || {
+      id: '1',
+      name: '系统',
+      email: 'system@teamwork.local',
+      role: 'admin',
+      sessionVersion: 0,
+    };
+    const manifest = buildStableManifest(environment, version, config);
+    await applyManifest(environment, version, config, user as AuthUser, manifest);
+    await ensureDeploymentReady(environment.name, environment.namespace || 'default');
+    const verify = await verifyUatVersion(environment, version, config, undefined);
+    if (!verify.passed) {
+      updateEnvironment(environment.id, { status: 'blocked' });
+      throw new Error(`Restart verification failed for environment ${environmentId}`);
+    }
+  }
+  updateEnvironment(environment.id, { status: 'ready', desiredVersionId: undefined });
+  return readEnvironment(environmentId);
+}
+
+export async function stopEnvironment(environmentId: string): Promise<ApplicationEnvironment> {
+  const environment = readEnvironment(environmentId);
+  const deployment = store.getDeployments().find((item) => item.name === environment.name && item.namespace === environment.namespace);
+  if (deployment) {
+    await k8sService.stopDeployment(deployment.id);
+  }
+  updateEnvironment(environmentId, {
+    status: 'stopped',
+    desiredVersionId: undefined,
+  });
+  return readEnvironment(environmentId);
+}
+
+export async function startEnvironment(environmentId: string): Promise<ApplicationEnvironment> {
+  const environment = readEnvironment(environmentId);
+  if (environment.status === 'ready') {
+    return environment;
+  }
+  const version = latestVerifiedVersion(environmentId);
+  if (!version) {
+    throw new Error(`No verified version to start environment ${environmentId}`);
+  }
+  const config = extractVersionConfig(version);
+  if (!config) {
+    throw new Error(`Missing stored config for version ${version.id}`);
+  }
+  const actor = store.getUserById(environment.createdBy || '') || {
+    id: '1',
+    name: '系统',
+    email: 'system@teamwork.local',
+    role: 'admin',
+    sessionVersion: 0,
+  };
+  const manifest = buildStableManifest(environment, version, config);
+  await applyManifest(environment, version, config, actor as AuthUser, manifest);
+  await ensureDeploymentReady(environment.name, environment.namespace || 'default');
+  const previousVersion = environment.currentVersionId && environment.currentVersionId !== version.id
+    ? readVersion(environment.currentVersionId)
+    : undefined;
+  const verify = await verifyUatVersion(environment, version, config, previousVersion);
+  if (!verify.passed) {
+    updateEnvironment(environment.id, { status: 'blocked' });
+    throw new Error(`Start verification failed for environment ${environmentId}`);
+  }
+  updateEnvironment(environment.id, {
+    status: 'ready',
+    currentVersionId: version.id,
+    desiredVersionId: undefined,
+  });
+  emitRecovered(environment, version, actor as AuthUser);
+  return readEnvironment(environmentId);
+}
+
+export async function getEnvironmentLogs(environmentId: string): Promise<{ projectId: string; lines: string[] }> {
+  const environment = readEnvironment(environmentId);
+  const namespace = environment.namespace || 'default';
+  const pods = await k8sService.listPods(namespace);
+  const pod = pods.find((item) => item.deployment === environment.name);
+  let content = '';
+  if (pod) {
+    const log = await k8sService.getPodLogs(namespace, pod.name, { tailLines: 200 });
+    content = log.content;
+  }
+  return {
+    projectId: environment.projectId!,
+    lines: content.split('\n').filter((line) => line.length > 0).slice(0, 200),
+  };
+}
+
+export const applicationEnvironmentService = {
+  getOrCreateUat,
+  createCandidateVersion,
+  applyAndVerifyVersion,
+  restartEnvironment,
+  stopEnvironment,
+  startEnvironment,
+  getEnvironmentLogs,
+};

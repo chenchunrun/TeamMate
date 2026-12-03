@@ -22,16 +22,17 @@ import type {
 import type { K8sProviderMode } from './context';
 import type { K8sContext } from './context';
 import type { AuthUser } from '../../types';
-import { validateManifestDocuments } from './policy';
+import { validateManifestDocuments, ManifestOwnership } from './policy';
 import { findDeploymentByName, getDeploymentById, listServices } from './workloads';
 import { collectIngressHosts, isOfficeIngressHost, listIngresses } from './ingress';
-import { createOrPatchConfigMap, createOrPatchDeployment, createOrPatchIngress, createOrPatchNamespace, createOrPatchPersistentVolumeClaim, createOrPatchService, createOrReplaceJob } from './create';
+import { createOrPatchConfigMap, createOrPatchDeployment, createOrPatchIngress, createOrPatchNamespace, createOrPatchPersistentVolumeClaim, createOrPatchSecret, createOrPatchService, createOrReplaceJob } from './create';
 
 export async function applyDeploymentManifestBundle(ctx: K8sContext,
     manifest: string,
     createdBy: string,
     projectId: string,
-    user: AuthUser
+    user: AuthUser,
+    options: { ownership?: ManifestOwnership; stopOnError?: boolean } = {}
   ): Promise<DeploymentManifestImportResult> {
     const parsed = YAML.parseAllDocuments(manifest)
       .map((doc) => doc.toJSON() as Record<string, unknown> | null)
@@ -49,7 +50,7 @@ export async function applyDeploymentManifestBundle(ctx: K8sContext,
         deployments: [],
       };
     }
-    const policy = validateManifestDocuments(parsed, project, user);
+    const policy = validateManifestDocuments(parsed, project, user, options.ownership);
     if (!policy.valid) {
       return {
         mode: ctx.mode,
@@ -107,6 +108,11 @@ export async function applyDeploymentManifestBundle(ctx: K8sContext,
           if (action === 'created' || action === 'updated') applied.push({ kind, namespace, name, action });
           continue;
         }
+        if (kind === 'Secret') {
+          const action = await createOrPatchSecret(ctx, namespace, name, item as unknown as k8s.V1Secret);
+          if (action === 'created' || action === 'updated') applied.push({ kind, namespace, name, action });
+          continue;
+        }
         if (kind === 'Deployment') {
           const deploymentDoc = item as unknown as k8s.V1Deployment;
           deploymentDoc.metadata = {
@@ -156,6 +162,7 @@ export async function applyDeploymentManifestBundle(ctx: K8sContext,
           name,
           reason: error instanceof Error ? error.message : '处理失败',
         });
+        if (options.stopOnError) break;
       }
     }
 
@@ -209,6 +216,26 @@ export function validateDeploymentManifestBundle(
       warnings: policy.valid ? [] : ['存在不安全文档，未执行任何集群写入。'],
     };
   }
+
+export function resourceIdentity(document: Record<string, unknown>): string {
+  const metadata = (document.metadata || {}) as { name?: string; namespace?: string };
+  return `${document.kind}:${metadata.namespace || 'default'}:${metadata.name || ''}`;
+}
+
+export function remainingManifest(
+  manifest: string,
+  applied: Array<{ kind: string; namespace: string; name: string; action?: string }>
+): string {
+  const completed = new Set(applied.map((item) => `${item.kind}:${item.namespace}:${item.name}`));
+  const KIND_ORDER = ['Namespace', 'Secret', 'ConfigMap', 'PersistentVolumeClaim', 'Deployment', 'Service', 'Job', 'Ingress'];
+  return YAML.parseAllDocuments(manifest)
+    .map((document) => document.toJSON() as Record<string, unknown> | null)
+    .filter((document): document is Record<string, unknown> => Boolean(document))
+    .filter((document) => !completed.has(resourceIdentity(document)))
+    .sort((left, right) => KIND_ORDER.indexOf(String(left.kind)) - KIND_ORDER.indexOf(String(right.kind)))
+    .map((document) => YAML.stringify(document))
+    .join('---\n');
+}
 
 export async function runDeploymentHealthChecks(ctx: K8sContext, 
     deploymentIds: string[],
@@ -270,7 +297,7 @@ export function applyManifestInMock(ctx: K8sContext,
           accessMode: (accessModes[0] as 'ReadWriteOnce' | 'ReadWriteMany' | 'ReadOnlyMany' | undefined) || 'ReadWriteOnce',
         });
       }
-      if (kind === 'ConfigMap' || kind === 'Job' || kind === 'Namespace' || kind === 'Service') {
+      if (kind === 'ConfigMap' || kind === 'Secret' || kind === 'Job' || kind === 'Namespace' || kind === 'Service') {
         applied.push({ kind, namespace, name, action: 'created' });
       }
       if (kind === 'Ingress') {
@@ -319,8 +346,8 @@ export function applyManifestInMock(ctx: K8sContext,
         return;
       }
       if (kind !== 'Deployment') {
-        if (!['Service', 'Ingress', 'PersistentVolumeClaim', 'Namespace', 'ConfigMap', 'Job'].includes(kind)) {
-          skipped.push({ kind, namespace, name, reason: 'mock 模式仅跟踪 Deployment/Service/Ingress/PVC/ConfigMap/Job' });
+        if (!['Service', 'Ingress', 'PersistentVolumeClaim', 'Namespace', 'ConfigMap', 'Secret', 'Job'].includes(kind)) {
+          skipped.push({ kind, namespace, name, reason: 'mock 模式仅跟踪 Deployment/Service/Ingress/PVC/ConfigMap/Secret/Job' });
         }
         return;
       }
