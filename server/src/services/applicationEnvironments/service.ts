@@ -141,18 +141,24 @@ async function removeCandidateDeployment(environment: ApplicationEnvironment): P
   }
 }
 
+function redactedConfigForStorage(config: UatApplicationConfig): UatApplicationConfig {
+  const secretEnvNames = new Set((config.envSecrets || []).map((ref) => ref.envName));
+  return {
+    ...config,
+    env: config.env
+      ? Object.fromEntries(
+          Object.entries(config.env).filter(([key]) => !secretEnvNames.has(key))
+        )
+      : config.env,
+  };
+}
+
 function recordVersionConfig(versionId: string, config: UatApplicationConfig): void {
   const existing = readVersion(versionId).target || {};
   updateVersion(versionId, {
     target: {
       ...existing,
-      config: {
-        appName: config.appName,
-        port: config.port,
-        replicas: config.replicas,
-        healthPath: config.healthPath,
-        protocol: config.protocol,
-      },
+      config: redactedConfigForStorage(config),
     },
   });
 }
@@ -289,6 +295,20 @@ async function handleVerificationFailure(
   return { environment: readEnvironment(environment.id), version: readVersion(version.id) };
 }
 
+async function restoreVerifiedStable(
+  environment: ApplicationEnvironment,
+  previousVersion: EnvironmentVersion,
+  user: AuthUser
+): Promise<void> {
+  const previousConfig = extractVersionConfig(previousVersion);
+  if (!previousConfig) {
+    return;
+  }
+  const restoreManifest = buildStableManifest(environment, previousVersion, previousConfig);
+  await applyManifest(environment, previousVersion, previousConfig, user, restoreManifest);
+  await ensureDeploymentReady(environment.name, environment.namespace || 'default');
+}
+
 async function promoteToVerified(
   environment: ApplicationEnvironment,
   version: EnvironmentVersion,
@@ -296,17 +316,19 @@ async function promoteToVerified(
   user: AuthUser,
   hadCandidate: boolean
 ): Promise<ApplyAndVerifyVersionResult> {
-  const project = store.getTeamProjectById(environment.projectId!);
-  if (!project) {
-    throw new Error(`Project ${environment.projectId} not found`);
-  }
+  const previousVersion = environment.currentVersionId ? readVersion(environment.currentVersionId) : undefined;
+  const previousConfig = previousVersion ? extractVersionConfig(previousVersion) : undefined;
+
   const stableManifest = buildStableManifest(environment, version, config);
   await applyManifest(environment, version, config, user, stableManifest);
   await ensureDeploymentReady(environment.name, environment.namespace || 'default');
 
-  const previousVersion = environment.currentVersionId ? readVersion(environment.currentVersionId) : undefined;
   const stableVerify = await verifyUatVersion(environment, version, config, previousVersion);
   if (!stableVerify.passed) {
+    if (previousVersion && previousConfig) {
+      await restoreVerifiedStable(environment, previousVersion, user);
+    }
+    await removeCandidateDeployment(environment);
     return handleVerificationFailure(environment, version, previousVersion, stableVerify, user);
   }
 
@@ -416,7 +438,6 @@ export async function applyAndVerifyVersion(
       return promoteToVerified(environment, version, input.config, input.user, false);
     }
 
-    const ctx = new K8sContext();
     const fullCandidateManifest = buildCandidateManifest(environment, version, input.config);
     let candidateManifest = fullCandidateManifest;
     const previousApplied = (version.target?.applied || []) as Array<{
@@ -427,12 +448,6 @@ export async function applyAndVerifyVersion(
     }>;
     if (previousApplied.length > 0) {
       candidateManifest = remainingManifest(candidateManifest, previousApplied);
-      // In mock mode the "already applied" resources may not actually exist in the in-memory store
-      // because the interruption was simulated. Re-apply the full owned manifest so the candidate
-      // deployment is present for verification; real mode trusts the cluster state.
-      if (ctx.mode === 'mock' || !ctx.appsApi) {
-        candidateManifest = fullCandidateManifest;
-      }
     }
     const result = await applyManifest(environment, version, input.config, input.user, candidateManifest);
     recordAppliedResources(version.id, result.applied);
@@ -454,8 +469,19 @@ export async function applyAndVerifyVersion(
   }
 }
 
+function systemActor(environment: ApplicationEnvironment): AuthUser {
+  return store.getUserById(environment.createdBy || '') || {
+    id: '1',
+    name: '系统',
+    email: 'system@teamwork.local',
+    role: 'admin',
+    sessionVersion: 0,
+  };
+}
+
 export async function restartEnvironment(environmentId: string): Promise<ApplicationEnvironment> {
   const environment = readEnvironment(environmentId);
+  const wasRecovering = environment.status !== 'ready';
   const version = latestVerifiedVersion(environmentId);
   if (!version) {
     throw new Error(`No verified version for environment ${environmentId}`);
@@ -468,15 +494,9 @@ export async function restartEnvironment(environmentId: string): Promise<Applica
   if (deployment && deployment.status !== 'stopped') {
     await k8sService.restartDeployment(deployment.id);
   } else {
-    const user = store.getUserById(environment.createdBy || '') || {
-      id: '1',
-      name: '系统',
-      email: 'system@teamwork.local',
-      role: 'admin',
-      sessionVersion: 0,
-    };
+    const user = systemActor(environment);
     const manifest = buildStableManifest(environment, version, config);
-    await applyManifest(environment, version, config, user as AuthUser, manifest);
+    await applyManifest(environment, version, config, user, manifest);
     await ensureDeploymentReady(environment.name, environment.namespace || 'default');
     const verify = await verifyUatVersion(environment, version, config, undefined);
     if (!verify.passed) {
@@ -485,15 +505,24 @@ export async function restartEnvironment(environmentId: string): Promise<Applica
     }
   }
   updateEnvironment(environment.id, { status: 'ready', desiredVersionId: undefined });
+  if (wasRecovering) {
+    emitRecovered(environment, version, systemActor(environment));
+  }
   return readEnvironment(environmentId);
+}
+
+async function stopDeploymentByName(name: string, namespace: string): Promise<void> {
+  const deployment = store.getDeployments().find((item) => item.name === name && item.namespace === namespace);
+  if (deployment) {
+    await k8sService.stopDeployment(deployment.id);
+  }
 }
 
 export async function stopEnvironment(environmentId: string): Promise<ApplicationEnvironment> {
   const environment = readEnvironment(environmentId);
-  const deployment = store.getDeployments().find((item) => item.name === environment.name && item.namespace === environment.namespace);
-  if (deployment) {
-    await k8sService.stopDeployment(deployment.id);
-  }
+  const namespace = environment.namespace || 'default';
+  await stopDeploymentByName(environment.name, namespace);
+  await stopDeploymentByName(`${environment.name}-candidate`, namespace);
   updateEnvironment(environmentId, {
     status: 'stopped',
     desiredVersionId: undefined,
@@ -514,15 +543,9 @@ export async function startEnvironment(environmentId: string): Promise<Applicati
   if (!config) {
     throw new Error(`Missing stored config for version ${version.id}`);
   }
-  const actor = store.getUserById(environment.createdBy || '') || {
-    id: '1',
-    name: '系统',
-    email: 'system@teamwork.local',
-    role: 'admin',
-    sessionVersion: 0,
-  };
+  const actor = systemActor(environment);
   const manifest = buildStableManifest(environment, version, config);
-  await applyManifest(environment, version, config, actor as AuthUser, manifest);
+  await applyManifest(environment, version, config, actor, manifest);
   await ensureDeploymentReady(environment.name, environment.namespace || 'default');
   const previousVersion = environment.currentVersionId && environment.currentVersionId !== version.id
     ? readVersion(environment.currentVersionId)

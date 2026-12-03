@@ -30,7 +30,7 @@ export function executeDockerInventory(
 ): Promise<{
   containers: Array<Record<string, unknown> & { envKeys: string[] }>;
   composeProjects: Array<{ name: string; config: { services: Record<string, { environment?: string[] }> } }>;
-  warnings: string[]>;
+  warnings: string[];
 }>;
 
 export function runWebSocketLoop(options: {

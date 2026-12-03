@@ -1,4 +1,5 @@
 import YAML from 'yaml';
+import { runtimeConfig } from '../../config/platform';
 import type { DeploymentEnvSecretRef, DeploymentPersistence } from '../../types';
 import type { ApplicationEnvironment } from '../operations/types';
 
@@ -18,10 +19,18 @@ function sanitizeName(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/--+/g, '-').replace(/^-|-$/g, '');
 }
 
+function plainEnvEntries(config: UatApplicationConfig): Array<Record<string, unknown>> {
+  const secretEnvNames = new Set((config.envSecrets || []).map((ref) => ref.envName));
+  return Object.entries(config.env || {})
+    .filter(([key]) => !secretEnvNames.has(key))
+    .map(([key, value]) => ({ name: key, value }));
+}
+
 export function buildUatHost(environment: ApplicationEnvironment): string {
   if (environment.officeHost) return environment.officeHost;
-  const base = sanitizeName(environment.name || 'uat');
-  return `${base}.${environment.namespace}.${process.env.OFFICE_INGRESS_DOMAIN || 'ai-platform.office.local'}`;
+  const projectId = environment.projectId || '';
+  const base = projectId ? `uat-${projectId.slice(0, 8)}` : sanitizeName(environment.name || 'uat');
+  return `${base}.${runtimeConfig.ingressDomain}`;
 }
 
 export function buildStableManifest(
@@ -57,7 +66,7 @@ export function buildStableManifest(
     });
   }
 
-  const env: Array<Record<string, unknown>> = Object.entries(config.env || {}).map(([key, value]) => ({ name: key, value }));
+  const env = plainEnvEntries(config);
   if (config.envSecrets?.length) {
     documents.push({
       apiVersion: 'v1',
@@ -183,7 +192,7 @@ export function buildCandidateManifest(
   const image = `${version.image}:${version.tag}`;
   const labels = { app: stableName, 'teamwork/uat': 'true', 'teamwork/version': 'candidate' };
 
-  const env: Array<Record<string, unknown>> = Object.entries(config.env || {}).map(([key, value]) => ({ name: key, value }));
+  const env = plainEnvEntries(config);
   if (config.envSecrets?.length) {
     for (const ref of config.envSecrets) {
       env.push({

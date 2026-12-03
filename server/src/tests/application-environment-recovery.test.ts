@@ -68,6 +68,17 @@ describe('application environment recovery', () => {
       };
       return undefined;
     });
+    store.createDeployment({
+      name: candidateDeploymentName,
+      namespace: env.namespace!,
+      projectId: p.id,
+      image: 'registry.example.com/app:v2.0.0',
+      replicas: 1,
+      ports: [{ containerPort: 8080, servicePort: 80, protocol: 'TCP' }],
+      labels: { app: env.name, 'teamwork/uat': 'true', 'teamwork/version': 'candidate' },
+      env: {},
+      createdBy: admin().id,
+    });
 
     const result = await applicationEnvironmentService.applyAndVerifyVersion({
       environmentId: env.id,
