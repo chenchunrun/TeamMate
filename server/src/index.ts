@@ -25,6 +25,7 @@ import k8sRoutes from './routes/k8s';
 import platformRoutes from './routes/platform';
 import migrationRoutes from './routes/migrations';
 import workspaceRoutes from './routes/workspaces';
+import deliveryRoutes from './routes/deliveries';
 import { harborService } from './services/harbor';
 import { k8sService } from './services/k8s';
 import { monitorService } from './services/monitor';
@@ -246,6 +247,7 @@ app.use('/api/k8s', authMiddleware, k8sRoutes);
 app.use('/api/platform', authMiddleware, platformRoutes);
 app.use('/api/migrations', authMiddleware, migrationRoutes);
 app.use('/api/workspaces', authMiddleware, workspaceRoutes);
+app.use('/api/deliveries', authMiddleware, deliveryRoutes);
 
 // WebSocket connection for real-time updates
 interface WSClient {

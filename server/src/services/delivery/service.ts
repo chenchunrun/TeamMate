@@ -1,0 +1,550 @@
+import { createHash, randomBytes } from 'crypto';
+import { v4 as uuidv4 } from 'uuid';
+import { ReliableOperationsStore, reliableOperationsStore } from '../operations/store';
+import { OperationOrchestrator, operationOrchestrator } from '../operations/orchestrator';
+import { applicationEnvironmentService } from '../applicationEnvironments/service';
+import { imagePushService } from '../imagePush';
+import { workspaceService } from '../workspaces';
+import { store } from '../store';
+import { assertApiTokenProject } from '../../middleware/auth';
+import { canAccessProject } from '../accessControl';
+import { runtimeConfig } from '../../config/platform';
+import type { DeliveryRun, Operation, OperationStatus } from '../operations/types';
+import type { AuthUser } from '../../types';
+import type { WorkspaceForDelivery } from '../workspaces';
+import type { UatApplicationConfig } from '../applicationEnvironments/manifests';
+import { AgentDockerBuildProvider } from './agentDocker';
+import type { BuildProvider, CreateDeliveryInput, DeliveryResult } from './types';
+
+export class DeliveryError extends Error {
+  constructor(message: string, readonly statusCode = 400) {
+    super(message);
+  }
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function isTerminal(status: string): boolean {
+  return status === 'succeeded' || status === 'failed' || status === 'cancelled';
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return JSON.stringify(value.map(stableStringify));
+  if (value && typeof value === 'object') {
+    return JSON.stringify(
+      Object.fromEntries(
+        Object.entries(value as Record<string, unknown>)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([k, v]) => [k, stableStringify(v)])
+      )
+    );
+  }
+  return JSON.stringify(value);
+}
+
+function hashRequest(request: Record<string, unknown>): string {
+  return createHash('sha256').update(stableStringify(request)).digest('hex');
+}
+
+function readRun(store: ReliableOperationsStore, id: string): DeliveryRun {
+  const run = store.read().deliveryRuns.find((item) => item.id === id);
+  if (!run) throw new DeliveryError('Delivery not found', 404);
+  return run;
+}
+
+function readWorkspace(store: ReliableOperationsStore, id: string): WorkspaceForDelivery {
+  const ws = store.read().workspaces.find((item) => item.id === id && !item.revokedAt);
+  if (!ws) throw new DeliveryError('Workspace not found', 404);
+  return ws as WorkspaceForDelivery;
+}
+
+function requireProjectAccess(user: AuthUser, projectId: string, action: 'read' | 'write'): void {
+  if (!assertApiTokenProject(user, projectId)) {
+    throw new DeliveryError('Project access denied', 403);
+  }
+  if (!canAccessProject(user, projectId, action)) {
+    throw new DeliveryError('Project access denied', 403);
+  }
+}
+
+export class DeliveryService {
+  private readonly buildProvider: BuildProvider;
+
+  constructor(
+    private readonly operationsStore: ReliableOperationsStore = reliableOperationsStore,
+    private readonly orchestrator: OperationOrchestrator = operationOrchestrator,
+    buildProvider?: BuildProvider,
+    private readonly envService = applicationEnvironmentService,
+    private readonly pushService = imagePushService
+  ) {
+    this.buildProvider = buildProvider || new AgentDockerBuildProvider(this.orchestrator);
+  }
+
+  async createDelivery(input: CreateDeliveryInput): Promise<DeliveryResult> {
+    const workspace = readWorkspace(this.operationsStore, input.workspaceId);
+    requireProjectAccess(input.user, workspace.projectId, 'write');
+
+    const request = {
+      workspaceId: workspace.id,
+      config: this.redactedConfig(input.config),
+      tag: input.tag,
+    };
+    const requestHash = hashRequest(request);
+    const scope = `delivery:${workspace.projectId}`;
+
+    if (input.idempotencyKey) {
+      const existing = this.findIdempotencyRecord(scope, input.idempotencyKey);
+      if (existing) {
+        if (existing.requestHash !== requestHash) {
+          throw new DeliveryError('Idempotency key already used with a different request', 409);
+        }
+        const run = readRun(this.operationsStore, existing.deliveryRunId || '');
+        if (run) return this.toResult(run);
+      }
+    }
+
+    const run: DeliveryRun = {
+      id: uuidv4(),
+      workspaceId: workspace.id,
+      environmentId: workspace.environmentId,
+      versionId: '',
+      projectId: workspace.projectId,
+      status: 'building',
+      stage: 'build',
+      requestHash,
+      createdBy: input.user.id,
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+      tag: input.tag,
+      config: this.redactedConfig(input.config) as unknown as Record<string, unknown>,
+    };
+
+    this.operationsStore.update((state) => {
+      state.deliveryRuns.push(run);
+    });
+
+    const buildOperation = await this.buildProvider.start(run, workspace, input.user);
+    run.buildOperationId = buildOperation.id;
+    this.operationsStore.update((state) => {
+      const index = state.deliveryRuns.findIndex((item) => item.id === run.id);
+      if (index !== -1) {
+        state.deliveryRuns[index] = { ...run, buildOperationId: buildOperation.id, updatedAt: nowIso() };
+      }
+    });
+
+    if (input.idempotencyKey) {
+      this.operationsStore.update((state) => {
+        state.idempotencyRecords.push({
+          scope,
+          key: input.idempotencyKey!,
+          requestHash,
+          deliveryRunId: run.id,
+          createdAt: nowIso(),
+        });
+      });
+    }
+
+    return this.toResult(run);
+  }
+
+  async syncDelivery(id: string): Promise<DeliveryResult> {
+    const run = readRun(this.operationsStore, id);
+    if (isTerminal(run.status)) return this.toResult(run);
+
+    if (run.status === 'building' || run.stage === 'build') {
+      return this.handleBuildStage(run);
+    }
+    if (run.status === 'pushing' || run.stage === 'push') {
+      return this.handlePushStage(run);
+    }
+    if (run.status === 'verifying' || run.stage === 'verify') {
+      return this.handleVerifyStage(run);
+    }
+
+    return this.toResult(run);
+  }
+
+  getDelivery(id: string): DeliveryResult | undefined {
+    const run = this.operationsStore.read().deliveryRuns.find((item) => item.id === id);
+    return run ? this.toResult(run) : undefined;
+  }
+
+  listDeliveries(workspaceId?: string): DeliveryResult[] {
+    return this.operationsStore
+      .read()
+      .deliveryRuns.filter((item) => !workspaceId || item.workspaceId === workspaceId)
+      .map((item) => this.toResult(item));
+  }
+
+  cancelDelivery(id: string, user: AuthUser): DeliveryResult {
+    const run = readRun(this.operationsStore, id);
+    requireProjectAccess(user, run.projectId || '', 'write');
+    if (isTerminal(run.status)) {
+      throw new DeliveryError('Delivery is already terminal', 409);
+    }
+
+    this.cancelOperation(run.buildOperationId);
+    this.cancelOperation(run.pushOperationId);
+
+    const updated = this.updateRun(run.id, { status: 'cancelled', stage: 'complete', completedAt: nowIso() });
+    this.emitNotification(updated, 'delivery_cancelled', '交付已取消', `交付 ${run.id.slice(0, 8)} 已取消`, 'warning');
+    return this.toResult(updated);
+  }
+
+  async retryDelivery(id: string, user: AuthUser): Promise<DeliveryResult> {
+    const run = readRun(this.operationsStore, id);
+    requireProjectAccess(user, run.projectId || '', 'write');
+    if (run.status !== 'failed' || !run.error?.retryable) {
+      throw new DeliveryError('Delivery cannot be retried', 409);
+    }
+
+    const workspace = readWorkspace(this.operationsStore, run.workspaceId);
+    const updated = this.updateRun(run.id, {
+      status: 'building',
+      stage: 'build',
+      completedAt: undefined,
+      error: undefined,
+    });
+
+    const buildOperation = await this.buildProvider.start(updated, workspace, user);
+    this.updateRun(run.id, { buildOperationId: buildOperation.id, updatedAt: nowIso() });
+
+    return this.toResult(this.updateRun(run.id, {}));
+  }
+
+  async rollbackDelivery(id: string, user: AuthUser): Promise<DeliveryResult> {
+    const run = readRun(this.operationsStore, id);
+    requireProjectAccess(user, run.projectId || '', 'write');
+
+    if (!run.versionId) {
+      throw new DeliveryError('Delivery has no version to rollback to', 400);
+    }
+
+    const version = this.operationsStore.read().environmentVersions.find((item) => item.id === run.versionId);
+    if (!version || version.status !== 'verified') {
+      throw new DeliveryError('Target version is not verified', 400);
+    }
+
+    const workspace = readWorkspace(this.operationsStore, run.workspaceId);
+    const env = await this.envService.getOrCreateUat({ projectId: run.projectId || workspace.projectId, user });
+
+    const config = (version.target?.config as UatApplicationConfig) || { appName: 'app', port: 8080, replicas: 1, healthPath: '/health', protocol: 'http' as const };
+
+    const rollbackRun: DeliveryRun = {
+      id: uuidv4(),
+      workspaceId: workspace.id,
+      environmentId: env.id,
+      versionId: version.id,
+      projectId: run.projectId || workspace.projectId,
+      status: 'verifying',
+      stage: 'verify',
+      requestHash: run.requestHash,
+      createdBy: user.id,
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+      config: this.redactedConfig(config) as unknown as Record<string, unknown>,
+    };
+
+    this.operationsStore.update((state) => {
+      state.deliveryRuns.push(rollbackRun);
+    });
+
+    try {
+      await this.envService.applyAndVerifyVersion({
+        environmentId: env.id,
+        versionId: version.id,
+        config,
+        user,
+      });
+      const succeeded = this.updateRun(rollbackRun.id, { status: 'succeeded', stage: 'complete', completedAt: nowIso() });
+      this.emitNotification(succeeded, 'delivery_rollback', '交付已回滚', `已回滚到已验证版本 ${version.tag}`, 'warning');
+      return this.toResult(succeeded);
+    } catch (error) {
+      const failed = this.updateRun(rollbackRun.id, {
+        status: 'failed',
+        stage: 'complete',
+        completedAt: nowIso(),
+        error: {
+          code: 'rollback_failed',
+          message: error instanceof Error ? error.message : 'Rollback failed',
+          retryable: false,
+        },
+      });
+      this.emitNotification(failed, 'delivery_rollback_failed', '回滚失败', error instanceof Error ? error.message : 'Rollback failed', 'error');
+      return this.toResult(failed);
+    }
+  }
+
+  private async handleBuildStage(run: DeliveryRun): Promise<DeliveryResult> {
+    const op = run.buildOperationId ? this.orchestrator.getOperation(run.buildOperationId) : undefined;
+    if (!op) return this.toResult(run);
+
+    if (op.status === 'succeeded') {
+      const workspace = readWorkspace(this.operationsStore, run.workspaceId);
+      return await this.startPush(run, workspace, op.result || {});
+    }
+    if (op.status === 'failed' || op.status === 'cancelled') {
+      const status = op.status === 'cancelled' ? 'cancelled' : 'failed';
+      const retryable = status === 'cancelled' ? false : (op.error?.retryable ?? true);
+      const updated = this.updateRun(run.id, {
+        status,
+        stage: 'complete',
+        completedAt: nowIso(),
+        error: op.error || { code: 'build_failed', message: 'Build failed', retryable },
+      });
+      if (status === 'failed') {
+        this.emitNotification(updated, 'deliveries', '交付失败', op.error?.message || '构建失败', 'error');
+      }
+      return this.toResult(updated);
+    }
+    return this.toResult(run);
+  }
+
+  private async startPush(run: DeliveryRun, workspace: WorkspaceForDelivery, buildResult: Record<string, unknown>): Promise<DeliveryResult> {
+    const project = store.getTeamProjectById(workspace.projectId);
+    if (!project) {
+      return this.failRun(run.id, 'project_not_found', 'Project not found', false);
+    }
+
+    const tag = run.tag || String(buildResult.sourceRevision || 'latest');
+    const sourceImage = String(buildResult.sourceImage || '');
+    const targetProject = project.harborProjectId || workspace.projectId;
+    const targetName = sanitizeName(workspace.name);
+    const targetTag = tag;
+
+    const precheck = await this.pushService.runPushPrecheck({
+      sourceImage,
+      targetProject,
+      targetName,
+      targetTag,
+    });
+
+    if (!precheck.passed) {
+      return this.failRun(run.id, 'push_precheck_failed', 'Push precheck failed', false);
+    }
+
+    const task = await this.pushService.createTask({
+      sourceImage,
+      targetProject,
+      targetName,
+      targetTag,
+      requestedByUserId: run.createdBy,
+      requestedByName: this.userName(run.createdBy),
+      environmentId: workspace.environmentId,
+    });
+
+    const pushOperationId = task.operationId;
+    const updated = this.updateRun(run.id, {
+      status: 'pushing',
+      stage: 'push',
+      pushTaskId: task.id,
+      pushOperationId,
+      updatedAt: nowIso(),
+    });
+    return this.toResult(updated);
+  }
+
+  private async handlePushStage(run: DeliveryRun): Promise<DeliveryResult> {
+    if (!run.pushTaskId) return this.toResult(run);
+    const task = this.pushService.getTask(run.pushTaskId);
+    if (!task) {
+      // Task was lost (e.g. backend restart with in-memory provider). Start a new push.
+      const workspace = readWorkspace(this.operationsStore, run.workspaceId);
+      const buildOp = run.buildOperationId ? this.orchestrator.getOperation(run.buildOperationId) : undefined;
+      if (buildOp?.status === 'succeeded') {
+        return this.startPush(run, workspace, buildOp.result || {});
+      }
+      return this.toResult(run);
+    }
+
+    if (task.status === 'succeeded') {
+      return this.startVerify(run);
+    }
+    if (task.status === 'failed') {
+      return this.failRun(run.id, 'push_failed', task.error || 'Image push failed', true);
+    }
+    return this.toResult(run);
+  }
+
+  private async startVerify(run: DeliveryRun): Promise<DeliveryResult> {
+    const workspace = readWorkspace(this.operationsStore, run.workspaceId);
+    const project = store.getTeamProjectById(workspace.projectId);
+    if (!project) {
+      return this.failRun(run.id, 'project_not_found', 'Project not found', false);
+    }
+
+    const task = run.pushTaskId ? this.pushService.getTask(run.pushTaskId) : undefined;
+    const imageRecord = task?.imageId ? store.getImageById(task.imageId) : undefined;
+    const image = imageRecord?.fullName || `${runtimeConfig.harborEndpoint}/${project.harborProjectId || workspace.projectId}/${sanitizeName(workspace.name)}:${run.tag || 'latest'}`;
+    const imageDigest = imageRecord?.digest;
+    const sourceRevision = run.tag || 'latest';
+    const tag = sourceRevision;
+
+    const env = await this.envService.getOrCreateUat({ projectId: workspace.projectId, user: this.systemUser(run.createdBy) });
+
+    const version = this.envService.createCandidateVersion({
+      environmentId: env.id,
+      deliveryId: run.id,
+      image,
+      tag,
+      imageDigest: imageDigest || '',
+      sourceRevision,
+    });
+
+    const updated = this.updateRun(run.id, {
+      status: 'verifying',
+      stage: 'verify',
+      versionId: version.id,
+      environmentId: env.id,
+      updatedAt: nowIso(),
+    });
+
+    return this.applyAndVerify(updated, env.id, version.id, workspace.projectId);
+  }
+
+  private async handleVerifyStage(run: DeliveryRun): Promise<DeliveryResult> {
+    if (!run.versionId) return this.toResult(run);
+    const version = this.operationsStore.read().environmentVersions.find((item) => item.id === run.versionId);
+    if (!version) return this.toResult(run);
+
+    if (version.status === 'verified') {
+      const succeeded = this.updateRun(run.id, { status: 'succeeded', stage: 'complete', completedAt: nowIso() });
+      this.emitNotification(succeeded, 'deliveries', '交付成功', `版本 ${version.tag} 已验证`, 'success');
+      return this.toResult(succeeded);
+    }
+    if (version.status === 'failed') {
+      return this.failRun(run.id, 'verification_failed', 'Version verification failed', false);
+    }
+
+    // Verification was interrupted before completion; resume apply and verify.
+    return this.applyAndVerify(run, run.environmentId, run.versionId, run.projectId);
+  }
+
+  private async applyAndVerify(run: DeliveryRun, environmentId: string, versionId: string, projectId?: string): Promise<DeliveryResult> {
+    const config = (run.config as UatApplicationConfig | undefined)
+      || { appName: 'app', port: 8080, replicas: 1, healthPath: '/health', protocol: 'http' as const };
+
+    try {
+      const result = await this.envService.applyAndVerifyVersion({
+        environmentId,
+        versionId,
+        config,
+        user: this.systemUser(run.createdBy),
+      });
+      if (result.version.status === 'verified') {
+        const succeeded = this.updateRun(run.id, { status: 'succeeded', stage: 'complete', completedAt: nowIso() });
+        this.emitNotification(succeeded, 'deliveries', '交付成功', `版本 ${result.version.tag} 已验证`, 'success');
+        return this.toResult(succeeded);
+      }
+      return this.failRun(run.id, 'verification_failed', 'Version verification failed', false);
+    } catch (error) {
+      return this.failRun(run.id, 'verification_failed', error instanceof Error ? error.message : 'Verification failed', false);
+    }
+  }
+
+  private failRun(id: string, code: string, message: string, retryable: boolean): DeliveryResult {
+    const updated = this.updateRun(id, {
+      status: 'failed',
+      stage: 'complete',
+      completedAt: nowIso(),
+      error: { code, message, retryable },
+    });
+    this.emitNotification(updated, 'delivery_failed', '交付失败', message, 'error');
+    return this.toResult(updated);
+  }
+
+  private updateRun(id: string, patch: Partial<DeliveryRun>): DeliveryRun {
+    return this.operationsStore.update((state) => {
+      const index = state.deliveryRuns.findIndex((item) => item.id === id);
+      if (index === -1) throw new DeliveryError('Delivery not found', 404);
+      state.deliveryRuns[index] = { ...state.deliveryRuns[index], ...patch, updatedAt: nowIso() };
+      return state.deliveryRuns[index];
+    });
+  }
+
+  private toResult(run: DeliveryRun): DeliveryResult {
+    const env = this.operationsStore
+      .read()
+      .applicationEnvironments.find((item) => item.id === run.environmentId || item.projectId === run.projectId);
+    const url = env?.officeHost ? `http://${env.officeHost}` : undefined;
+    return { ...run, url };
+  }
+
+  private findIdempotencyRecord(scope: string, key: string) {
+    return this.operationsStore.read().idempotencyRecords.find((item) => item.scope === scope && item.key === key);
+  }
+
+  private cancelOperation(operationId?: string): void {
+    if (!operationId) return;
+    this.operationsStore.update((state) => {
+      const op = state.operations.find((item) => item.id === operationId);
+      if (op && !isTerminal(op.status)) {
+        op.status = 'cancelled' as OperationStatus;
+        op.completedAt = nowIso();
+        op.updatedAt = nowIso();
+      }
+    });
+  }
+
+  private emitNotification(
+    run: DeliveryRun,
+    targetModule: string,
+    title: string,
+    message: string,
+    type: 'success' | 'error' | 'warning'
+  ): void {
+    const projectId = run.projectId;
+    if (!projectId) return;
+    store.addNotification({
+      title,
+      message,
+      type,
+      projectId,
+      targetModule,
+      targetResourceId: run.id,
+    });
+    store.addActivityLog({
+      userId: run.createdBy,
+      userName: this.userName(run.createdBy),
+      action: title,
+      resource: '项目',
+      resourceId: projectId,
+      details: message,
+      type,
+    });
+  }
+
+  private userName(userId: string): string {
+    return store.getUserById(userId)?.name || '系统';
+  }
+
+  private systemUser(userId: string): AuthUser {
+    const user = store.getUserById(userId);
+    if (user) return { ...user, sessionVersion: user.sessionVersion };
+    return {
+      id: '1',
+      name: '系统',
+      email: 'system@teamwork.local',
+      role: 'admin',
+      sessionVersion: 0,
+    };
+  }
+
+  private redactedConfig(config: UatApplicationConfig): UatApplicationConfig {
+    const secretEnvNames = new Set((config.envSecrets || []).map((ref) => ref.envName));
+    return {
+      ...config,
+      env: config.env
+        ? Object.fromEntries(Object.entries(config.env).filter(([key]) => !secretEnvNames.has(key)))
+        : config.env,
+    };
+  }
+}
+
+function sanitizeName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+export const deliveryService = new DeliveryService();

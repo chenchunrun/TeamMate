@@ -121,10 +121,19 @@ export interface Workspace {
 
 export interface ApplicationEnvironment {
   id: string;
-  workspaceId: string;
+  workspaceId?: string;
+  projectId?: string;
   name: string;
-  kind: string;
-  target: Record<string, unknown>;
+  kind?: string;
+  key?: 'uat';
+  namespace?: string;
+  target?: Record<string, unknown>;
+  status?: string;
+  currentVersionId?: string;
+  desiredVersionId?: string;
+  officeHost?: string;
+  publicExposureId?: string;
+  createdBy?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -132,12 +141,17 @@ export interface ApplicationEnvironment {
 export interface EnvironmentVersion {
   id: string;
   environmentId: string;
-  workspaceId: string;
+  workspaceId?: string;
+  deliveryId?: string;
   image: string;
+  imageDigest?: string;
   tag: string;
+  sourceRevision?: string;
   status: string;
+  target?: Record<string, unknown>;
   createdAt: string;
-  updatedAt: string;
+  updatedAt?: string;
+  verifiedAt?: string;
 }
 
 export interface DeliveryRun {
@@ -145,12 +159,20 @@ export interface DeliveryRun {
   workspaceId: string;
   environmentId: string;
   versionId: string;
+  projectId?: string;
   status: string;
+  stage?: string;
   requestHash: string;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
   completedAt?: string;
+  buildOperationId?: string;
+  pushOperationId?: string;
+  pushTaskId?: string;
+  tag?: string;
+  config?: Record<string, unknown>;
+  error?: { code: string; message: string; retryable: boolean };
 }
 
 export interface ReliableOperationsState {

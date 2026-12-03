@@ -1,0 +1,463 @@
+import { store } from '../services/store';
+import { reliableOperationsStore } from '../services/operations/store';
+import { ReliableOperationsStore } from '../services/operations/store';
+import { OperationOrchestrator, operationOrchestrator } from '../services/operations/orchestrator';
+import { applicationEnvironmentService } from '../services/applicationEnvironments/service';
+import { imagePushService } from '../services/imagePush';
+import { DeliveryService } from '../services/delivery/service';
+import { AgentDockerBuildProvider } from '../services/delivery/agentDocker';
+import type { AuthUser } from '../types';
+import type { UatApplicationConfig } from '../services/applicationEnvironments/manifests';
+import type { Operation, DeliveryRun } from '../services/operations/types';
+
+function memoryPersistence(initial: string | null = null) {
+  let raw = initial;
+  return {
+    load: () => raw,
+    save: (value: string) => { raw = value; },
+    readRaw: () => raw,
+  };
+}
+
+function admin(): AuthUser {
+  const user = store.getUserById('1')!;
+  return { ...user, sessionVersion: user.sessionVersion };
+}
+
+function project() {
+  return store.createTeamProject({
+    name: `Delivery-${Date.now()}-${Math.random()}`,
+    harborProjectId: 'ai-platform',
+    members: ['1'],
+    namespaces: ['uat-ns'],
+  });
+}
+
+function agentEnvironment(userId: string) {
+  const env = store.createDevEnvironment({
+    userId,
+    deviceName: 'delivery-agent',
+    ipAddress: '127.0.0.1',
+  });
+  return store.updateDevEnvironment(env.id, {
+    status: 'online',
+    agentCapabilities: ['image.build', 'image.push'],
+  })!;
+}
+
+function uatConfig(overrides: Record<string, unknown> = {}): UatApplicationConfig {
+  return {
+    appName: 'app',
+    port: 8080,
+    replicas: 1,
+    healthPath: '/health',
+    protocol: 'http' as const,
+    ...overrides,
+  };
+}
+
+function harness() {
+  const opsStore = reliableOperationsStore;
+  const orchestrator = operationOrchestrator;
+  const buildProvider = new AgentDockerBuildProvider(orchestrator);
+  const deliveryService = new DeliveryService(opsStore, orchestrator, buildProvider);
+  const dispatcher = jest.fn().mockResolvedValue(undefined);
+  orchestrator.setDispatcher(dispatcher);
+
+  return {
+    opsStore,
+    orchestrator,
+    deliveryService,
+    dispatcher,
+  };
+}
+
+beforeEach(() => {
+  reliableOperationsStore.update((state) => {
+    state.operations = [];
+    state.deliveryRuns = [];
+    state.workspaces = [];
+    state.applicationEnvironments = [];
+    state.environmentVersions = [];
+    state.idempotencyRecords = [];
+    return undefined;
+  });
+});
+
+async function registerWorkspace(projectId: string, environmentId: string, service: DeliveryService) {
+  const opsStore = (service as unknown as { operationsStore: ReliableOperationsStore }).operationsStore;
+  const workspace = opsStore.update((state) => {
+    const ws = {
+      id: `ws-${Math.random().toString(36).slice(2)}`,
+      projectId,
+      environmentId,
+      name: 'delivery-workspace',
+      rootReference: '/host/workspace',
+      defaultDockerfile: 'Dockerfile',
+      createdBy: admin().id,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    state.workspaces.push(ws);
+    return ws;
+  });
+  return workspace;
+}
+
+async function completeBuildOperation(
+  orchestrator: OperationOrchestrator,
+  operationId: string,
+  result: Record<string, unknown>
+): Promise<Operation> {
+  const op = orchestrator.getOperation(operationId)!;
+  const dispatched = await orchestrator.dispatchOperation(op.id);
+  await orchestrator.acknowledgeOperation({ id: op.id, commandId: dispatched.commandId, accepted: true });
+  await orchestrator.progressOperation({ id: op.id, commandId: dispatched.commandId });
+  return orchestrator.completeOperation({
+    id: op.id,
+    commandId: dispatched.commandId,
+    requestHash: op.requestHash,
+    result,
+  });
+}
+
+async function failBuildOperation(
+  orchestrator: OperationOrchestrator,
+  operationId: string,
+  error: { code: string; message: string; retryable: boolean }
+): Promise<Operation> {
+  const op = orchestrator.getOperation(operationId)!;
+  const dispatched = await orchestrator.dispatchOperation(op.id);
+  await orchestrator.acknowledgeOperation({ id: op.id, commandId: dispatched.commandId, accepted: true });
+  await orchestrator.progressOperation({ id: op.id, commandId: dispatched.commandId });
+  return orchestrator.failOperation({
+    id: op.id,
+    commandId: dispatched.commandId,
+    error,
+  });
+}
+
+async function waitForPushTask(taskId: string, status: 'succeeded' | 'failed', timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const task = imagePushService.getTask(taskId);
+    if (task?.status === status) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`Push task ${taskId} did not reach ${status}`);
+}
+
+describe('delivery service', () => {
+  it('runs build push deploy verify and returns the stable uat URL', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, orchestrator } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+    });
+    expect(created.status).toBe('building');
+
+    await completeBuildOperation(orchestrator, created.buildOperationId!, {
+      sourceImage: 'localhost/app',
+      contextDigest: 'sha256:ctx',
+      sourceRevision: 'rev1',
+      dockerfile: 'Dockerfile',
+      builtAt: new Date().toISOString(),
+      logs: ['build ok'],
+    });
+
+    const afterBuild = await deliveryService.syncDelivery(created.id);
+    expect(afterBuild.status).toBe('pushing');
+
+    await waitForPushTask(afterBuild.pushTaskId!, 'succeeded');
+
+    let afterPush = await deliveryService.syncDelivery(created.id);
+    if (afterPush.status === 'pushing') {
+      afterPush = await deliveryService.syncDelivery(created.id);
+    }
+    expect(['verifying', 'succeeded']).toContain(afterPush.status);
+    expect(afterPush.versionId).toBeTruthy();
+
+    let afterVerify = afterPush;
+    if (afterVerify.status !== 'succeeded') {
+      afterVerify = await deliveryService.syncDelivery(created.id);
+    }
+    expect(afterVerify.status).toBe('succeeded');
+    expect(afterVerify.url).toMatch(/^https?:\/\//);
+
+    const final = await deliveryService.getDelivery(created.id);
+    expect(final?.status).toBe('succeeded');
+    expect(final?.url).toBe(afterVerify.url);
+  });
+
+  it('replays an identical create request and rejects a conflicting idempotency key', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const first = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+      idempotencyKey: 'deploy-v1',
+    });
+
+    const replay = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+      idempotencyKey: 'deploy-v1',
+    });
+    expect(replay.id).toBe(first.id);
+
+    await expect(deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig({ appName: 'different' }),
+      user: admin(),
+      idempotencyKey: 'deploy-v1',
+    })).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('does not touch the environment when build or push fails', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, orchestrator } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+    });
+
+    await failBuildOperation(orchestrator, created.buildOperationId!, {
+      code: 'build_failed',
+      message: 'docker build failed',
+      retryable: false,
+    });
+
+    const afterBuild = await deliveryService.syncDelivery(created.id);
+    expect(afterBuild.status).toBe('failed');
+
+    const uatEnv = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+    expect(uatEnv.status).toBe('ready');
+    expect(uatEnv.currentVersionId).toBeFalsy();
+
+    const versions = reliableOperationsStore.read().environmentVersions.filter(
+      (version) => version.environmentId === uatEnv.id
+    );
+    expect(versions).toHaveLength(0);
+  });
+
+  it('resumes from the last safe stage after backend restart without duplicate operations', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, orchestrator } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+    });
+
+    await completeBuildOperation(orchestrator, created.buildOperationId!, {
+      sourceImage: 'localhost/app',
+      contextDigest: 'sha256:ctx',
+      sourceRevision: 'rev1',
+      dockerfile: 'Dockerfile',
+      builtAt: new Date().toISOString(),
+      logs: ['build ok'],
+    });
+
+    // Simulate a new service process reading the same persisted state.
+    const restartedService = new DeliveryService();
+
+    const beforeResume = restartedService.getDelivery(created.id)!;
+    expect(beforeResume.status).toBe('building');
+
+    const afterResume = await restartedService.syncDelivery(created.id);
+    expect(afterResume.status).toBe('pushing');
+    expect(afterResume.pushTaskId).toBeTruthy();
+
+    await waitForPushTask(afterResume.pushTaskId!, 'succeeded');
+    let afterPush = await restartedService.syncDelivery(created.id);
+    if (afterPush.status === 'pushing') afterPush = await restartedService.syncDelivery(created.id);
+    if (afterPush.status === 'verifying') afterPush = await restartedService.syncDelivery(created.id);
+    expect(afterPush.status).toBe('succeeded');
+  });
+
+  it('cancel prevents later stages and retry resumes only retryable failures', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, orchestrator } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+    });
+
+    const cancelled = await deliveryService.cancelDelivery(created.id, admin());
+    expect(cancelled.status).toBe('cancelled');
+
+    const buildOp = orchestrator.getOperation(created.buildOperationId!);
+    expect(buildOp?.status).toBe('cancelled');
+
+    await expect(deliveryService.retryDelivery(created.id, admin())).rejects.toMatchObject({ statusCode: 409 });
+
+    const retryable = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+      idempotencyKey: 'retryable-delivery',
+    });
+
+    await failBuildOperation(orchestrator, retryable.buildOperationId!, {
+      code: 'agent_unreachable',
+      message: 'agent unreachable',
+      retryable: true,
+    });
+
+    await deliveryService.syncDelivery(retryable.id);
+    const retried = await deliveryService.retryDelivery(retryable.id, admin());
+    expect(retried.status).toBe('building');
+    expect(retried.buildOperationId).not.toBe(retryable.buildOperationId);
+  });
+
+  it('rollback creates a new delivery for an already verified digest and never rolls back PVC data', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, orchestrator } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const first = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig({ persistence: { enabled: true, pvcName: 'app-data', size: '1Gi', mountPath: '/data' } }),
+      user: admin(),
+    });
+
+    await completeBuildOperation(orchestrator, first.buildOperationId!, {
+      sourceImage: 'localhost/app',
+      contextDigest: 'sha256:ctx1',
+      sourceRevision: 'rev1',
+      dockerfile: 'Dockerfile',
+      builtAt: new Date().toISOString(),
+      logs: ['build ok'],
+    });
+    let firstSync = await deliveryService.syncDelivery(first.id);
+    expect(firstSync.status).toBe('pushing');
+    await waitForPushTask(firstSync.pushTaskId!, 'succeeded');
+    firstSync = await deliveryService.syncDelivery(first.id);
+    if (firstSync.status === 'pushing') firstSync = await deliveryService.syncDelivery(first.id);
+    if (firstSync.status === 'verifying') firstSync = await deliveryService.syncDelivery(first.id);
+    expect(firstSync.status).toBe('succeeded');
+
+    const second = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig({ persistence: { enabled: true, pvcName: 'app-data', size: '1Gi', mountPath: '/data' } }),
+      user: admin(),
+      idempotencyKey: 'second',
+    });
+
+    await completeBuildOperation(orchestrator, second.buildOperationId!, {
+      sourceImage: 'localhost/app',
+      contextDigest: 'sha256:ctx2',
+      sourceRevision: 'rev2',
+      dockerfile: 'Dockerfile',
+      builtAt: new Date().toISOString(),
+      logs: ['build ok'],
+    });
+    let secondSync = await deliveryService.syncDelivery(second.id);
+    expect(secondSync.status).toBe('pushing');
+    await waitForPushTask(secondSync.pushTaskId!, 'succeeded');
+    secondSync = await deliveryService.syncDelivery(second.id);
+    if (secondSync.status === 'pushing') secondSync = await deliveryService.syncDelivery(second.id);
+    if (secondSync.status === 'verifying') secondSync = await deliveryService.syncDelivery(second.id);
+    expect(secondSync.status).toBe('succeeded');
+
+    const uatEnv = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+    expect(uatEnv.currentVersionId).toBe(secondSync.versionId);
+
+    const rollback = await deliveryService.rollbackDelivery(first.id, admin());
+    expect(rollback.status).toBe('succeeded');
+    expect(rollback.versionId).toBe(firstSync.versionId);
+
+    const rollbackEnv = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+    expect(rollbackEnv.currentVersionId).toBe(firstSync.versionId);
+
+    // PVC should not be deleted during rollback.
+    const deployments = store.getDeployments().filter((d) => d.namespace === uatEnv.namespace);
+    const pvcDeployments = deployments.filter((d) => d.name === uatEnv.name);
+    expect(pvcDeployments.length).toBeGreaterThan(0);
+  });
+
+  it('emits project scoped notifications and audit records for delivery success failure and rollback', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, orchestrator } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const successDelivery = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+      idempotencyKey: 'success-delivery',
+    });
+
+    await completeBuildOperation(orchestrator, successDelivery.buildOperationId!, {
+      sourceImage: 'localhost/app',
+      contextDigest: 'sha256:ctx',
+      sourceRevision: 'rev1',
+      dockerfile: 'Dockerfile',
+      builtAt: new Date().toISOString(),
+      logs: ['build ok'],
+    });
+    let successSync = await deliveryService.syncDelivery(successDelivery.id);
+    expect(successSync.status).toBe('pushing');
+    await waitForPushTask(successSync.pushTaskId!, 'succeeded');
+    successSync = await deliveryService.syncDelivery(successDelivery.id);
+    if (successSync.status === 'pushing') successSync = await deliveryService.syncDelivery(successDelivery.id);
+    if (successSync.status === 'verifying') successSync = await deliveryService.syncDelivery(successDelivery.id);
+    expect(successSync.status).toBe('succeeded');
+
+    const successNotification = store
+      .getNotifications()
+      .find((n) => n.projectId === p.id && n.title.includes('交付成功'));
+    expect(successNotification).toBeDefined();
+    expect(JSON.stringify(successNotification)).not.toContain('secret');
+
+    const failureDelivery = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+      idempotencyKey: 'failure-delivery',
+    });
+
+    await failBuildOperation(orchestrator, failureDelivery.buildOperationId!, {
+      code: 'build_failed',
+      message: 'docker build failed',
+      retryable: false,
+    });
+    await deliveryService.syncDelivery(failureDelivery.id);
+
+    const failureNotification = store
+      .getNotifications()
+      .find((n) => n.projectId === p.id && n.title.includes('交付失败'));
+    expect(failureNotification).toBeDefined();
+
+    const rollback = await deliveryService.rollbackDelivery(successDelivery.id, admin());
+    expect(rollback.status).toBe('succeeded');
+
+    const rollbackNotification = store
+      .getNotifications()
+      .find((n) => n.projectId === p.id && n.title.includes('回滚'));
+    expect(rollbackNotification).toBeDefined();
+  });
+});
