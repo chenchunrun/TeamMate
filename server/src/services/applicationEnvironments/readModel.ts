@@ -44,12 +44,17 @@ function versionsOf(environmentId: string): EnvironmentVersion[] {
   return reliableOperationsStore.read().environmentVersions.filter((version) => version.environmentId === environmentId);
 }
 
-/** All versions of an environment, newest first. Versions created in the same millisecond keep their order of creation. */
+/** Newest first. Items created in the same millisecond keep their order of creation, the last one first. */
+function newestFirst<T>(items: T[], createdAt: (item: T) => string): T[] {
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((left, right) => (Date.parse(createdAt(right.item)) - Date.parse(createdAt(left.item))) || (right.index - left.index))
+    .map((entry) => entry.item);
+}
+
+/** All versions of an environment, newest first. */
 export function versionViews(environmentId: string): VersionView[] {
-  return versionsOf(environmentId)
-    .map((version, index) => ({ version, index }))
-    .sort((left, right) => (Date.parse(right.version.createdAt) - Date.parse(left.version.createdAt)) || (right.index - left.index))
-    .map((entry) => versionView(entry.version));
+  return newestFirst(versionsOf(environmentId), (version) => version.createdAt).map(versionView);
 }
 
 export type RuntimeView =
@@ -94,7 +99,8 @@ export type PublicExposureState = 'pending' | 'active' | 'expired' | 'revoked';
 export function publicExposureState(exposure: PublicExposure, now: number = Date.now()): PublicExposureState {
   if (exposure.status === 'revoked') return 'revoked';
   if (exposure.status !== 'approved') return 'pending';
-  if (exposure.expiresAt && Date.parse(exposure.expiresAt) <= now) return 'expired';
+  // An expiry that cannot be read as a time is not a future one.
+  if (exposure.expiresAt && !(Date.parse(exposure.expiresAt) > now)) return 'expired';
   return 'active';
 }
 
@@ -156,7 +162,7 @@ export type GrantEffectiveStatus = 'active' | 'expired' | 'revoked';
 export function grantEffectiveStatus(grant: AccessGrant, now: number = Date.now()): GrantEffectiveStatus {
   if (grant.status === 'revoked') return 'revoked';
   if (grant.status === 'expired') return 'expired';
-  if (grant.expiresAt && Date.parse(grant.expiresAt) <= now) return 'expired';
+  if (grant.expiresAt && !(Date.parse(grant.expiresAt) > now)) return 'expired';
   return 'active';
 }
 
@@ -175,11 +181,8 @@ export interface GrantView {
 
 /** Every grant of an environment, newest first. */
 export function grantViews(environmentId: string, now: number = Date.now()): GrantView[] {
-  return accessStore
-    .listForEnvironment(environmentId)
-    .map((grant, index) => ({ grant, index }))
-    .sort((left, right) => (Date.parse(right.grant.createdAt) - Date.parse(left.grant.createdAt)) || (right.index - left.index))
-    .map(({ grant }) => {
+  return newestFirst(accessStore.listForEnvironment(environmentId), (grant) => grant.createdAt)
+    .map((grant) => {
       const user = store.getUserById(grant.userId);
       return {
         id: grant.id,

@@ -9,12 +9,12 @@ import { accessStore } from '../services/applicationEnvironments/accessStore';
 import { publicExposureStore } from '../services/applicationEnvironments/publicExposureStore';
 import { apiTokenService } from '../services/apiTokens';
 import { k8sService } from '../services/k8s';
+import { grantEffectiveStatus, publicExposureState, urlsView } from '../services/applicationEnvironments/readModel';
 import type { AuthUser, K8sPodSummary } from '../types';
-import type { EnvironmentVersion } from '../services/operations/types';
+import type { ApplicationEnvironment, EnvironmentVersion } from '../services/operations/types';
 
 function admin(): AuthUser {
-  const user = store.getUserById('1')!;
-  return { ...user, sessionVersion: user.sessionVersion };
+  return store.getUserById('1')!;
 }
 
 async function login(email: string, password = 'demo123'): Promise<string> {
@@ -241,10 +241,21 @@ describe('application environment read model', () => {
       createdAt: expect.any(String),
       verifiedAt: '2026-12-01T00:00:00.000Z',
     });
-    expect(newer.id).toBeDefined();
     const text = JSON.stringify(response.body);
     expect(text).not.toContain('stored-secret-value');
     expect(text).not.toContain('"target"');
+  });
+
+  it('versions of an environment that has none is an empty list', async () => {
+    const token = await login('zhangsan@company.com');
+    const p = project(['1']);
+    const environment = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+
+    const response = await request(app)
+      .get(`/api/application-environments/${environment.id}/versions`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ success: true, data: { versions: [] } });
   });
 
   it('access lists grants with effective status and the caller management flag', async () => {
@@ -345,9 +356,8 @@ describe('application environment read model', () => {
     const target = store.createUser({ name: 'Grant Target', email: 'rm-target@company.com', role: 'viewer' });
 
     // The viewer reads canManage false and is refused by the write route.
-    const member = await getViewer();
-    store.addUserToTeamProject(environment.projectId!, member.id);
     const viewer = await getViewer();
+    store.addUserToTeamProject(environment.projectId!, viewer.id);
     const asViewer = await request(app)
       .get(`/api/application-environments/${environment.id}/access`)
       .set('Authorization', `Bearer ${viewer.token}`);
@@ -523,6 +533,26 @@ describe('application environment read model', () => {
     });
   });
 
+  it('an expiry that cannot be read as a time counts as expired', () => {
+    const exposure = {
+      id: 'x1', environmentId: 'e1', status: 'approved' as const, publicHost: 'public.example.com', tls: true,
+      requestedBy: '1', requestedAt: '2026-12-01T00:00:00.000Z',
+    };
+    // No expiry is an open-ended approval; a future one is active.
+    expect(publicExposureState(exposure)).toBe('active');
+    expect(publicExposureState({ ...exposure, expiresAt: new Date(Date.now() + 60_000).toISOString() })).toBe('active');
+    expect(publicExposureState({ ...exposure, expiresAt: 'later today' })).toBe('expired');
+    expect(urlsView({ officeHost: 'uat.example.com' } as ApplicationEnvironment, { ...exposure, expiresAt: 'later today' }))
+      .toEqual({ office: 'http://uat.example.com' });
+
+    const grant = {
+      id: 'g1', environmentId: 'e1', userId: '2', role: 'tester' as const, status: 'active' as const,
+      createdBy: '1', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+    expect(grantEffectiveStatus(grant)).toBe('active');
+    expect(grantEffectiveStatus({ ...grant, expiresAt: 'later today' })).toBe('expired');
+  });
+
   it('grant creation rejects unknown users invalid roles and malformed expiry', async () => {
     const token = await login('zhangsan@company.com');
     const { environment } = await uatWithVersions(['1']);
@@ -534,21 +564,19 @@ describe('application environment read model', () => {
       .set('Authorization', `Bearer ${token}`)
       .send(body);
 
-    const rejected: Array<[string, Record<string, unknown>]> = [
-      ['unknown user', { environmentId: environment.id, userId: 'rm-nobody', role: 'tester' }],
-      ['deleted user', { environmentId: environment.id, userId: deleted.id, role: 'tester' }],
-      ['role admin', { environmentId: environment.id, userId: target.id, role: 'admin' }],
-      ['role developer', { environmentId: environment.id, userId: target.id, role: 'developer' }],
-      ['empty role', { environmentId: environment.id, userId: target.id, role: '' }],
-      ['unparsable expiry', { environmentId: environment.id, userId: target.id, role: 'tester', expiresAt: 'tomorrow evening' }],
-      ['past expiry', { environmentId: environment.id, userId: target.id, role: 'tester', expiresAt: '2020-01-01T00:00:00.000Z' }],
-      ['empty expiry string', { environmentId: environment.id, userId: target.id, role: 'tester', expiresAt: '' }],
+    const rejected: Array<[string, Record<string, unknown>, string]> = [
+      ['unknown user', { environmentId: environment.id, userId: 'rm-nobody', role: 'tester' }, 'userId must name an existing user'],
+      ['deleted user', { environmentId: environment.id, userId: deleted.id, role: 'tester' }, 'userId must name an existing user'],
+      ['role admin', { environmentId: environment.id, userId: target.id, role: 'admin' }, 'role must be tester or viewer'],
+      ['role developer', { environmentId: environment.id, userId: target.id, role: 'developer' }, 'role must be tester or viewer'],
+      ['empty role', { environmentId: environment.id, userId: target.id, role: '' }, 'role must be tester or viewer'],
+      ['unparsable expiry', { environmentId: environment.id, userId: target.id, role: 'tester', expiresAt: 'tomorrow evening' }, 'expiresAt must be a valid date and time'],
+      ['past expiry', { environmentId: environment.id, userId: target.id, role: 'tester', expiresAt: '2020-01-01T00:00:00.000Z' }, 'expiresAt must be in the future'],
+      ['empty expiry string', { environmentId: environment.id, userId: target.id, role: 'tester', expiresAt: '' }, 'expiresAt must be a valid date and time'],
     ];
-    for (const [label, body] of rejected) {
+    for (const [label, body, message] of rejected) {
       const response = await create(body);
-      expect([label, response.status]).toEqual([label, 400]);
-      expect(response.body).toEqual({ success: false, error: expect.any(String) });
-      expect(response.body.error.length).toBeGreaterThan(5);
+      expect([label, response.status, response.body]).toEqual([label, 400, { success: false, error: message }]);
     }
     // Nothing rejected left a grant behind.
     expect(accessStore.listForEnvironment(environment.id).map((grant) => grant.userId)).toEqual(['1']);
