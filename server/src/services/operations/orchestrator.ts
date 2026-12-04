@@ -303,6 +303,20 @@ export class OperationOrchestrator {
     });
   }
 
+  cancelOperation(id: string): Operation {
+    return this.store.update((state) => {
+      const operation = this.requireOperation(state.operations, id);
+      if (isTerminal(operation.status) || operation.status === 'cancelled') {
+        return clone(operation);
+      }
+      operation.status = 'cancelled';
+      operation.completedAt = new Date(this.now()).toISOString();
+      operation.leaseExpiresAt = undefined;
+      this.touch(operation);
+      return clone(operation);
+    });
+  }
+
   async recoverOperations(): Promise<Array<{ id: string; status: OperationStatus; error?: string }>> {
     const candidates = this.listOperations().filter((operation) => {
       if (isTerminal(operation.status) || operation.status === 'queued' || operation.status === 'waiting_for_agent') {

@@ -1,11 +1,16 @@
+import request from 'supertest';
+import bcrypt from 'bcryptjs';
 import { store } from '../services/store';
 import { reliableOperationsStore } from '../services/operations/store';
 import { ReliableOperationsStore } from '../services/operations/store';
 import { OperationOrchestrator, operationOrchestrator } from '../services/operations/orchestrator';
 import { applicationEnvironmentService } from '../services/applicationEnvironments/service';
 import { imagePushService } from '../services/imagePush';
+import { apiTokenService } from '../services/apiTokens';
 import { DeliveryService } from '../services/delivery/service';
 import { AgentDockerBuildProvider } from '../services/delivery/agentDocker';
+import type { BuildProvider } from '../services/delivery/types';
+import { app } from '../index';
 import type { AuthUser } from '../types';
 import type { UatApplicationConfig } from '../services/applicationEnvironments/manifests';
 import type { Operation, DeliveryRun } from '../services/operations/types';
@@ -22,6 +27,21 @@ function memoryPersistence(initial: string | null = null) {
 function admin(): AuthUser {
   const user = store.getUserById('1')!;
   return { ...user, sessionVersion: user.sessionVersion };
+}
+
+function viewer(): AuthUser {
+  const user = store.getUserById('1')!;
+  return { ...user, role: 'viewer', sessionVersion: user.sessionVersion };
+}
+
+function otherUser(): AuthUser {
+  return {
+    id: '99',
+    name: 'Other',
+    email: 'other@company.com',
+    role: 'developer',
+    sessionVersion: 0,
+  };
 }
 
 function project() {
@@ -135,6 +155,28 @@ async function failBuildOperation(
     commandId: dispatched.commandId,
     error,
   });
+}
+
+async function adminLogin(): Promise<string> {
+  const response = await request(app).post('/api/auth/login').send({ email: 'zhangsan@company.com', password: 'demo123' });
+  expect(response.status).toBe(200);
+  return response.body.data.token as string;
+}
+
+async function viewerLogin(): Promise<string> {
+  // Ensure a viewer user exists with a properly hashed password.
+  if (!store.getUserById('viewer-1')) {
+    store.createUser({
+      id: 'viewer-1',
+      name: 'Viewer',
+      email: 'viewer@company.com',
+      password: await bcrypt.hash('demo123', 10),
+      role: 'viewer',
+    });
+  }
+  const response = await request(app).post('/api/auth/login').send({ email: 'viewer@company.com', password: 'demo123' });
+  expect(response.status).toBe(200);
+  return response.body.data.token as string;
 }
 
 async function waitForPushTask(taskId: string, status: 'succeeded' | 'failed', timeoutMs = 5000): Promise<void> {
@@ -459,5 +501,253 @@ describe('delivery service', () => {
       .getNotifications()
       .find((n) => n.projectId === p.id && n.title.includes('回滚'));
     expect(rollbackNotification).toBeDefined();
+  });
+
+  it('prevents overlapping syncs from creating duplicate push tasks', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, orchestrator } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+      idempotencyKey: 'overlap-delivery',
+    });
+
+    await completeBuildOperation(orchestrator, created.buildOperationId!, {
+      sourceImage: 'localhost/app',
+      contextDigest: 'sha256:ctx',
+      sourceRevision: 'rev1',
+      dockerfile: 'Dockerfile',
+      builtAt: new Date().toISOString(),
+      logs: ['build ok'],
+    });
+
+    const [first, second] = await Promise.all([
+      deliveryService.syncDelivery(created.id),
+      deliveryService.syncDelivery(created.id),
+    ]);
+
+    expect(first.status).toBe('pushing');
+    expect(second.status).toBe('pushing');
+    expect(first.pushTaskId).toBe(second.pushTaskId);
+
+    const runs = reliableOperationsStore.read().deliveryRuns.filter((r) => r.id === created.id);
+    expect(runs).toHaveLength(1);
+  });
+
+  it('marks recovery_pending when push task is lost instead of duplicating', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, orchestrator } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+      idempotencyKey: 'lost-task-delivery',
+    });
+
+    await completeBuildOperation(orchestrator, created.buildOperationId!, {
+      sourceImage: 'localhost/app',
+      contextDigest: 'sha256:ctx',
+      sourceRevision: 'rev1',
+      dockerfile: 'Dockerfile',
+      builtAt: new Date().toISOString(),
+      logs: ['build ok'],
+    });
+
+    const pushing = await deliveryService.syncDelivery(created.id);
+    expect(pushing.status).toBe('pushing');
+    expect(pushing.pushTaskId).toBeTruthy();
+
+    // Simulate a non-durable provider losing the in-memory task after restart.
+    reliableOperationsStore.update((state) => {
+      const run = state.deliveryRuns.find((r) => r.id === created.id)!;
+      run.pushTaskId = 'missing-task-id';
+      return undefined;
+    });
+
+    const recovered = await deliveryService.syncDelivery(created.id);
+    expect(recovered.status).toBe('recovery_pending');
+    expect(recovered.error?.code).toBe('push_task_lost');
+    expect(recovered.error?.retryable).toBe(true);
+  });
+
+  it('marks run failed when buildProvider.start throws after persistence', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const opsStore = reliableOperationsStore;
+    const orchestrator = operationOrchestrator;
+    const failingProvider: BuildProvider = {
+      start: async () => {
+        throw new Error('provider refused to start');
+      },
+    };
+    const deliveryService = new DeliveryService(opsStore, orchestrator, failingProvider);
+    orchestrator.setDispatcher(jest.fn().mockResolvedValue(undefined));
+
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+      idempotencyKey: 'failing-provider-delivery',
+    });
+
+    expect(created.status).toBe('failed');
+    expect(created.error?.code).toBe('build_start_failed');
+    expect(created.error?.retryable).toBe(true);
+
+    const persisted = reliableOperationsStore.read().deliveryRuns.find((r) => r.id === created.id);
+    expect(persisted?.status).toBe('failed');
+  });
+
+  it('uses OperationOrchestrator.cancelOperation and ignores late build results', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, orchestrator } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+      idempotencyKey: 'cancel-transition-delivery',
+    });
+
+    const cancelled = await deliveryService.cancelDelivery(created.id, admin());
+    expect(cancelled.status).toBe('cancelled');
+
+    const buildOp = orchestrator.getOperation(created.buildOperationId!);
+    expect(buildOp?.status).toBe('cancelled');
+
+    // Simulate a late agent build result arriving after cancel.
+    reliableOperationsStore.update((state) => {
+      const op = state.operations.find((item) => item.id === created.buildOperationId!);
+      if (op) op.status = 'succeeded';
+      return undefined;
+    });
+
+    const afterLateBuild = await deliveryService.syncDelivery(created.id);
+    expect(afterLateBuild.status).toBe('cancelled');
+  });
+
+  it('enforces project scoping on list, get and sync', async () => {
+    const p = project();
+    const otherP = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+      idempotencyKey: 'scoped-delivery',
+    });
+
+    expect(deliveryService.listDeliveries(undefined, admin())).toHaveLength(1);
+    expect(deliveryService.listDeliveries(undefined, viewer())).toHaveLength(1);
+    expect(deliveryService.listDeliveries(undefined, otherUser())).toHaveLength(0);
+
+    expect(deliveryService.getDelivery(created.id, admin())).toBeDefined();
+    expect(() => deliveryService.getDelivery(created.id, otherUser())).toThrow(expect.objectContaining({ statusCode: 403 }));
+
+    await expect(deliveryService.syncDelivery(created.id, otherUser())).rejects.toMatchObject({ statusCode: 403 });
+  });
+});
+
+describe('delivery routes', () => {
+  it('GET /api/deliveries requires environment:read scope and filters by project', async () => {
+    const adminToken = await adminLogin();
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+      idempotencyKey: 'route-list-delivery',
+    });
+
+    const listResponse = await request(app)
+      .get('/api/deliveries')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(listResponse.status).toBe(200);
+    expect(listResponse.body.data).toHaveLength(1);
+
+    const viewerToken = await viewerLogin();
+    const viewerListResponse = await request(app)
+      .get('/api/deliveries')
+      .set('Authorization', `Bearer ${viewerToken}`);
+    expect(viewerListResponse.status).toBe(200);
+    expect(viewerListResponse.body.data).toHaveLength(0);
+  });
+
+  it('GET /api/deliveries/:id hides cross-project IDs as 404', async () => {
+    const adminToken = await adminLogin();
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+      idempotencyKey: 'route-get-delivery',
+    });
+
+    const getResponse = await request(app)
+      .get(`/api/deliveries/${created.id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(getResponse.status).toBe(200);
+    expect(getResponse.body.data.id).toBe(created.id);
+
+    // Admin member of a different project should not see this ID (404 not 403).
+    const otherP = project();
+    const scopedToken = apiTokenService.create({
+      userId: admin().id,
+      name: 'other-project-token',
+      scopes: ['environment:read'],
+      projectIds: [otherP.id],
+    });
+    const crossProjectResponse = await request(app)
+      .get(`/api/deliveries/${created.id}`)
+      .set('Authorization', `Bearer ${scopedToken.token}`);
+    expect(crossProjectResponse.status).toBe(404);
+  });
+
+  it('POST /api/deliveries/:id/sync requires delivery:write and project access', async () => {
+    const adminToken = await adminLogin();
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+      idempotencyKey: 'route-sync-delivery',
+    });
+
+    const syncResponse = await request(app)
+      .post(`/api/deliveries/${created.id}/sync`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(syncResponse.status).toBe(200);
+
+    const viewerToken = await viewerLogin();
+    const viewerSyncResponse = await request(app)
+      .post(`/api/deliveries/${created.id}/sync`)
+      .set('Authorization', `Bearer ${viewerToken}`);
+    expect(viewerSyncResponse.status).toBe(403);
   });
 });

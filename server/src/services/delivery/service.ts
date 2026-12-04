@@ -9,12 +9,31 @@ import { store } from '../store';
 import { assertApiTokenProject } from '../../middleware/auth';
 import { canAccessProject } from '../accessControl';
 import { runtimeConfig } from '../../config/platform';
-import type { DeliveryRun, Operation, OperationStatus } from '../operations/types';
-import type { AuthUser } from '../../types';
+import type { DeliveryRun, Operation } from '../operations/types';
+import type { AuthUser, ImagePushPrecheckReport, ImagePushTask } from '../../types';
 import type { WorkspaceForDelivery } from '../workspaces';
 import type { UatApplicationConfig } from '../applicationEnvironments/manifests';
 import { AgentDockerBuildProvider } from './agentDocker';
 import type { BuildProvider, CreateDeliveryInput, DeliveryResult } from './types';
+
+interface PushService {
+  runPushPrecheck(input: {
+    sourceImage: string;
+    targetProject: string;
+    targetName: string;
+    targetTag: string;
+  }): Promise<ImagePushPrecheckReport>;
+  createTask(input: {
+    sourceImage: string;
+    targetProject: string;
+    targetName: string;
+    targetTag: string;
+    requestedByUserId: string;
+    requestedByName: string;
+    environmentId?: string;
+  }): Promise<ImagePushTask>;
+  getTask(id: string): ImagePushTask | undefined;
+}
 
 export class DeliveryError extends Error {
   constructor(message: string, readonly statusCode = 400) {
@@ -71,13 +90,14 @@ function requireProjectAccess(user: AuthUser, projectId: string, action: 'read' 
 
 export class DeliveryService {
   private readonly buildProvider: BuildProvider;
+  private readonly pushLocks = new Map<string, Promise<DeliveryResult>>();
 
   constructor(
     private readonly operationsStore: ReliableOperationsStore = reliableOperationsStore,
     private readonly orchestrator: OperationOrchestrator = operationOrchestrator,
     buildProvider?: BuildProvider,
     private readonly envService = applicationEnvironmentService,
-    private readonly pushService = imagePushService
+    private readonly pushService: PushService = imagePushService
   ) {
     this.buildProvider = buildProvider || new AgentDockerBuildProvider(this.orchestrator);
   }
@@ -125,14 +145,26 @@ export class DeliveryService {
       state.deliveryRuns.push(run);
     });
 
-    const buildOperation = await this.buildProvider.start(run, workspace, input.user);
-    run.buildOperationId = buildOperation.id;
-    this.operationsStore.update((state) => {
-      const index = state.deliveryRuns.findIndex((item) => item.id === run.id);
-      if (index !== -1) {
-        state.deliveryRuns[index] = { ...run, buildOperationId: buildOperation.id, updatedAt: nowIso() };
-      }
-    });
+    try {
+      const buildOperation = await this.buildProvider.start(run, workspace, input.user);
+      run.buildOperationId = buildOperation.id;
+      this.operationsStore.update((state) => {
+        const index = state.deliveryRuns.findIndex((item) => item.id === run.id);
+        if (index !== -1) {
+          state.deliveryRuns[index] = { ...run, buildOperationId: buildOperation.id, updatedAt: nowIso() };
+        }
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Build provider failed to start';
+      const failed = this.updateRun(run.id, {
+        status: 'failed',
+        stage: 'complete',
+        completedAt: nowIso(),
+        error: { code: 'build_start_failed', message, retryable: true },
+      });
+      this.emitNotification(failed, 'deliveries', '交付失败', message, 'error');
+      return this.toResult(failed);
+    }
 
     if (input.idempotencyKey) {
       this.operationsStore.update((state) => {
@@ -149,8 +181,11 @@ export class DeliveryService {
     return this.toResult(run);
   }
 
-  async syncDelivery(id: string): Promise<DeliveryResult> {
+  async syncDelivery(id: string, user?: AuthUser): Promise<DeliveryResult> {
     const run = readRun(this.operationsStore, id);
+    if (user) {
+      requireProjectAccess(user, run.projectId || '', 'write');
+    }
     if (isTerminal(run.status)) return this.toResult(run);
 
     if (run.status === 'building' || run.stage === 'build') {
@@ -166,15 +201,30 @@ export class DeliveryService {
     return this.toResult(run);
   }
 
-  getDelivery(id: string): DeliveryResult | undefined {
+  getDelivery(id: string, user?: AuthUser): DeliveryResult | undefined {
     const run = this.operationsStore.read().deliveryRuns.find((item) => item.id === id);
-    return run ? this.toResult(run) : undefined;
+    if (!run) return undefined;
+    if (user) {
+      requireProjectAccess(user, run.projectId || '', 'read');
+    }
+    return this.toResult(run);
   }
 
-  listDeliveries(workspaceId?: string): DeliveryResult[] {
+  listDeliveries(workspaceId?: string, user?: AuthUser): DeliveryResult[] {
     return this.operationsStore
       .read()
-      .deliveryRuns.filter((item) => !workspaceId || item.workspaceId === workspaceId)
+      .deliveryRuns.filter((item) => {
+        if (workspaceId && item.workspaceId !== workspaceId) return false;
+        if (user && item.projectId) {
+          try {
+            requireProjectAccess(user, item.projectId, 'read');
+            return true;
+          } catch {
+            return false;
+          }
+        }
+        return true;
+      })
       .map((item) => this.toResult(item));
   }
 
@@ -185,8 +235,12 @@ export class DeliveryService {
       throw new DeliveryError('Delivery is already terminal', 409);
     }
 
-    this.cancelOperation(run.buildOperationId);
-    this.cancelOperation(run.pushOperationId);
+    if (run.buildOperationId) {
+      this.orchestrator.cancelOperation(run.buildOperationId);
+    }
+    if (run.pushOperationId) {
+      this.orchestrator.cancelOperation(run.pushOperationId);
+    }
 
     const updated = this.updateRun(run.id, { status: 'cancelled', stage: 'complete', completedAt: nowIso() });
     this.emitNotification(updated, 'delivery_cancelled', '交付已取消', `交付 ${run.id.slice(0, 8)} 已取消`, 'warning');
@@ -303,60 +357,96 @@ export class DeliveryService {
   }
 
   private async startPush(run: DeliveryRun, workspace: WorkspaceForDelivery, buildResult: Record<string, unknown>): Promise<DeliveryResult> {
-    const project = store.getTeamProjectById(workspace.projectId);
-    if (!project) {
-      return this.failRun(run.id, 'project_not_found', 'Project not found', false);
-    }
+    const existingLock = this.pushLocks.get(run.id);
+    if (existingLock) return existingLock;
 
-    const tag = run.tag || String(buildResult.sourceRevision || 'latest');
-    const sourceImage = String(buildResult.sourceImage || '');
-    const targetProject = project.harborProjectId || workspace.projectId;
-    const targetName = sanitizeName(workspace.name);
-    const targetTag = tag;
+    const promise = (async (): Promise<DeliveryResult> => {
+      try {
+        // Atomic compare-and-set: only the first concurrent caller moves the run to pushing.
+        const fresh = this.operationsStore.update((state) => {
+          const current = state.deliveryRuns.find((item) => item.id === run.id);
+          if (!current) throw new DeliveryError('Delivery not found', 404);
+          if (current.pushTaskId || current.status !== 'building') {
+            return current;
+          }
+          current.status = 'pushing';
+          current.updatedAt = nowIso();
+          return current;
+        });
 
-    const precheck = await this.pushService.runPushPrecheck({
-      sourceImage,
-      targetProject,
-      targetName,
-      targetTag,
-    });
+        if (fresh.pushTaskId || fresh.status !== 'pushing') {
+          return this.toResult(fresh);
+        }
 
-    if (!precheck.passed) {
-      return this.failRun(run.id, 'push_precheck_failed', 'Push precheck failed', false);
-    }
+        const project = store.getTeamProjectById(workspace.projectId);
+        if (!project) {
+          return this.failRun(fresh.id, 'project_not_found', 'Project not found', false);
+        }
 
-    const task = await this.pushService.createTask({
-      sourceImage,
-      targetProject,
-      targetName,
-      targetTag,
-      requestedByUserId: run.createdBy,
-      requestedByName: this.userName(run.createdBy),
-      environmentId: workspace.environmentId,
-    });
+        const tag = fresh.tag || String(buildResult.sourceRevision || 'latest');
+        const sourceImage = String(buildResult.sourceImage || '');
+        const targetProject = project.harborProjectId || workspace.projectId;
+        const targetName = sanitizeName(workspace.name);
+        const targetTag = tag;
 
-    const pushOperationId = task.operationId;
-    const updated = this.updateRun(run.id, {
-      status: 'pushing',
-      stage: 'push',
-      pushTaskId: task.id,
-      pushOperationId,
-      updatedAt: nowIso(),
-    });
-    return this.toResult(updated);
+        const precheck = await this.pushService.runPushPrecheck({
+          sourceImage,
+          targetProject,
+          targetName,
+          targetTag,
+        });
+
+        if (!precheck.passed) {
+          return this.failRun(fresh.id, 'push_precheck_failed', 'Push precheck failed', false);
+        }
+
+        const task = await this.pushService.createTask({
+          sourceImage,
+          targetProject,
+          targetName,
+          targetTag,
+          requestedByUserId: fresh.createdBy,
+          requestedByName: this.userName(fresh.createdBy),
+          environmentId: workspace.environmentId,
+        });
+
+        const pushOperationId = task.operationId;
+        const updated = this.updateRun(fresh.id, {
+          status: 'pushing',
+          stage: 'push',
+          pushTaskId: task.id,
+          pushOperationId,
+          updatedAt: nowIso(),
+        });
+        return this.toResult(updated);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Push start failed';
+        return this.failRun(run.id, 'push_start_failed', message, true);
+      } finally {
+        this.pushLocks.delete(run.id);
+      }
+    })();
+
+    this.pushLocks.set(run.id, promise);
+    return promise;
   }
 
   private async handlePushStage(run: DeliveryRun): Promise<DeliveryResult> {
     if (!run.pushTaskId) return this.toResult(run);
     const task = this.pushService.getTask(run.pushTaskId);
     if (!task) {
-      // Task was lost (e.g. backend restart with in-memory provider). Start a new push.
-      const workspace = readWorkspace(this.operationsStore, run.workspaceId);
-      const buildOp = run.buildOperationId ? this.orchestrator.getOperation(run.buildOperationId) : undefined;
-      if (buildOp?.status === 'succeeded') {
-        return this.startPush(run, workspace, buildOp.result || {});
-      }
-      return this.toResult(run);
+      // Push task was lost (e.g. backend restart with in-memory provider). Do not duplicate;
+      // mark recovery_pending so an operator or durable reconciler can decide.
+      const updated = this.updateRun(run.id, {
+        status: 'recovery_pending',
+        error: {
+          code: 'push_task_lost',
+          message: 'Push task is not durable and was lost after restart; manual retry required',
+          retryable: true,
+        },
+        updatedAt: nowIso(),
+      });
+      return this.toResult(updated);
     }
 
     if (task.status === 'succeeded') {
@@ -474,18 +564,6 @@ export class DeliveryService {
 
   private findIdempotencyRecord(scope: string, key: string) {
     return this.operationsStore.read().idempotencyRecords.find((item) => item.scope === scope && item.key === key);
-  }
-
-  private cancelOperation(operationId?: string): void {
-    if (!operationId) return;
-    this.operationsStore.update((state) => {
-      const op = state.operations.find((item) => item.id === operationId);
-      if (op && !isTerminal(op.status)) {
-        op.status = 'cancelled' as OperationStatus;
-        op.completedAt = nowIso();
-        op.updatedAt = nowIso();
-      }
-    });
   }
 
   private emitNotification(

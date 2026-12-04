@@ -52,6 +52,7 @@ router.post(
 router.get(
   '/',
   authMiddleware,
+  requireScope('environment:read'),
   [query('workspaceId').optional().isString()],
   (req: AuthRequest, res: Response) => {
     const errors = validationResult(req);
@@ -63,14 +64,19 @@ router.get(
     }
 
     try {
-      const deliveries = deliveryService.listDeliveries(req.query.workspaceId as string | undefined);
+      const deliveries = deliveryService.listDeliveries(req.query.workspaceId as string | undefined, req.user);
       return res.json({
         success: true,
         data: deliveries,
       } as ApiResponse);
     } catch (error) {
+      const statusCode = error && typeof error === 'object' && 'statusCode' in error
+        ? (error as { statusCode: number }).statusCode
+        : 500;
+      // Cross-project deliveries must be invisible on list.
+      const status = statusCode === 403 ? 404 : statusCode;
       const message = error instanceof Error ? error.message : 'Failed to list deliveries';
-      return res.status(500).json({
+      return res.status(status).json({
         success: false,
         error: message,
       } as ApiResponse);
@@ -81,6 +87,7 @@ router.get(
 router.get(
   '/:id',
   authMiddleware,
+  requireScope('environment:read'),
   [param('id').notEmpty().withMessage('id is required')],
   (req: AuthRequest, res: Response) => {
     const errors = validationResult(req);
@@ -92,7 +99,7 @@ router.get(
     }
 
     try {
-      const delivery = deliveryService.getDelivery(req.params.id);
+      const delivery = deliveryService.getDelivery(req.params.id, req.user);
       if (!delivery) {
         return res.status(404).json({
           success: false,
@@ -104,8 +111,13 @@ router.get(
         data: delivery,
       } as ApiResponse);
     } catch (error) {
+      const statusCode = error && typeof error === 'object' && 'statusCode' in error
+        ? (error as { statusCode: number }).statusCode
+        : 500;
+      // Cross-project IDs must be invisible.
+      const status = statusCode === 403 ? 404 : statusCode;
       const message = error instanceof Error ? error.message : 'Failed to fetch delivery';
-      return res.status(500).json({
+      return res.status(status).json({
         success: false,
         error: message,
       } as ApiResponse);
@@ -128,7 +140,7 @@ router.post(
     }
 
     try {
-      const delivery = await deliveryService.syncDelivery(req.params.id);
+      const delivery = await deliveryService.syncDelivery(req.params.id, req.user);
       return res.json({
         success: true,
         data: delivery,
