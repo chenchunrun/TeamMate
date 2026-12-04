@@ -1,7 +1,8 @@
 import { createConnection } from 'net';
 import { k8sService } from '../k8s';
 import { K8sContext } from '../k8s/context';
-import { store } from '../store';
+import { fetchThroughPortForward, withServicePortForward } from '../k8s/portForwardProbe';
+import type { PortForwardTarget } from '../k8s/portForwardProbe';
 import { runtimeConfig } from '../../config/platform';
 import type { Deployment, K8sServiceSummary } from '../../types';
 import type { ApplicationEnvironment, EnvironmentVersion } from '../operations/types';
@@ -24,8 +25,9 @@ export interface UatVerificationDependencies {
   listServices: (namespace: string) => Promise<K8sServiceSummary[]>;
   readPersistentVolumeClaim: (namespace: string, name: string) => Promise<{ status?: { phase?: string } }>;
   readJob: (namespace: string, name: string) => Promise<{ status?: { succeeded?: number } }>;
-  probeHttp: (url: string) => Promise<{ ok: boolean; detail: string }>;
-  probeTcp: (host: string, port: number) => Promise<{ ok: boolean; detail: string }>;
+  /** `portForward` is given when the target is a Service only the API server can reach. */
+  probeHttp: (input: { url: string; portForward?: PortForwardTarget }) => Promise<{ ok: boolean; detail: string }>;
+  probeTcp: (input: { host: string; port: number; portForward?: PortForwardTarget }) => Promise<{ ok: boolean; detail: string }>;
 }
 
 const ctx = new K8sContext();
@@ -40,40 +42,66 @@ async function fetchStatus(url: string): Promise<{ status: number }> {
   return { status: response.status };
 }
 
-async function defaultProbeHttp(url: string): Promise<{ ok: boolean; detail: string }> {
-  if (ctx.mode === 'mock' || !ctx.coreApi) {
-    return { ok: true, detail: 'mock 模式跳过真实网络探测' };
-  }
-  try {
-    const result = await fetchStatus(url);
-    const expected = 200;
-    if (result.status === expected) {
-      return { ok: true, detail: `HTTP ${result.status}` };
-    }
-    return { ok: false, detail: `HTTP ${result.status}，期望 ${expected}` };
-  } catch (error) {
-    return { ok: false, detail: error instanceof Error ? error.message : 'HTTP 探测失败' };
-  }
-}
-
-async function defaultProbeTcp(host: string, port: number): Promise<{ ok: boolean; detail: string }> {
-  if (ctx.mode === 'mock' || !ctx.coreApi) {
-    return { ok: true, detail: 'mock 模式跳过真实网络探测' };
-  }
-  return new Promise((resolve) => {
+function connectTcp(host: string, port: number): Promise<void> {
+  return new Promise((resolve, reject) => {
     const socket = createConnection({ host, port, timeout: 5000 });
     socket.once('connect', () => {
       socket.end();
-      resolve({ ok: true, detail: 'TCP 已连接' });
+      resolve();
     });
     socket.once('timeout', () => {
       socket.destroy();
-      resolve({ ok: false, detail: 'TCP 探测超时' });
+      reject(new Error('TCP 探测超时'));
     });
-    socket.once('error', (error) => {
-      resolve({ ok: false, detail: error instanceof Error ? error.message : 'TCP 连接失败' });
-    });
+    socket.once('error', reject);
   });
+}
+
+const kubeconfig = () => process.env.KUBECONFIG;
+
+/**
+ * Both probes go through the API server when the backend holds a kubeconfig —
+ * it runs outside the cluster and cannot reach a Service address — and to the
+ * address itself otherwise.
+ */
+export function uatHttpProbe(dependencies: {
+  kubeconfig: () => string | undefined;
+  forward: typeof fetchThroughPortForward;
+  fetchStatus: (url: string) => Promise<{ status: number }>;
+}): (input: { url: string; portForward?: PortForwardTarget }) => Promise<{ ok: boolean; detail: string }> {
+  return async (input) => {
+    try {
+      const result = input.portForward && dependencies.kubeconfig()
+        ? await dependencies.forward(input.url, input.portForward, dependencies.fetchStatus)
+        : await dependencies.fetchStatus(input.url);
+      const expected = 200;
+      if (result.status === expected) {
+        return { ok: true, detail: `HTTP ${result.status}` };
+      }
+      return { ok: false, detail: `HTTP ${result.status}，期望 ${expected}` };
+    } catch (error) {
+      return { ok: false, detail: error instanceof Error ? error.message : 'HTTP 探测失败' };
+    }
+  };
+}
+
+export function uatTcpProbe(dependencies: {
+  kubeconfig: () => string | undefined;
+  forward: (target: PortForwardTarget, use: (localPort: number) => Promise<void>) => Promise<void>;
+  connect: (host: string, port: number) => Promise<void>;
+}): (input: { host: string; port: number; portForward?: PortForwardTarget }) => Promise<{ ok: boolean; detail: string }> {
+  return async (input) => {
+    try {
+      if (input.portForward && dependencies.kubeconfig()) {
+        await dependencies.forward(input.portForward, (localPort) => dependencies.connect('127.0.0.1', localPort));
+      } else {
+        await dependencies.connect(input.host, input.port);
+      }
+      return { ok: true, detail: 'TCP 已连接' };
+    } catch (error) {
+      return { ok: false, detail: error instanceof Error ? error.message : 'TCP 连接失败' };
+    }
+  };
 }
 
 const defaultDependencies: UatVerificationDependencies = {
@@ -91,8 +119,14 @@ const defaultDependencies: UatVerificationDependencies = {
     }
     return ctx.batchApi.readNamespacedJob({ namespace, name });
   },
-  probeHttp: defaultProbeHttp,
-  probeTcp: defaultProbeTcp,
+  probeHttp: async (input) => {
+    if (ctx.mode === 'mock' || !ctx.coreApi) return { ok: true, detail: 'mock 模式跳过真实网络探测' };
+    return uatHttpProbe({ kubeconfig, forward: fetchThroughPortForward, fetchStatus })(input);
+  },
+  probeTcp: async (input) => {
+    if (ctx.mode === 'mock' || !ctx.coreApi) return { ok: true, detail: 'mock 模式跳过真实网络探测' };
+    return uatTcpProbe({ kubeconfig, forward: withServicePortForward, connect: connectTcp })(input);
+  },
 };
 
 function joinPath(path: unknown): string {
@@ -188,6 +222,7 @@ export async function verifyUatVersion(
   }
 
   const previousConfig = previousVersion?.target?.config as { port?: number } | undefined;
+  const portForward = service.clusterIP ? { namespace, service: serviceName, port: servicePort } : undefined;
   if (previousConfig && previousConfig.port !== undefined && previousConfig.port !== config.port) {
     checks.push({
       type: 'port-stability',
@@ -197,10 +232,10 @@ export async function verifyUatVersion(
     });
   } else if (config.protocol === 'http') {
     const url = `http://${host}:${servicePort}${joinPath(config.healthPath)}`;
-    const result = await dependencies.probeHttp(url);
+    const result = await dependencies.probeHttp({ url, portForward });
     checks.push({ type: 'http', name: serviceName, status: result.ok ? 'passed' : 'failed', detail: result.detail });
   } else if (config.protocol === 'tcp') {
-    const result = await dependencies.probeTcp(host, servicePort);
+    const result = await dependencies.probeTcp({ host, port: servicePort, portForward });
     checks.push({ type: 'tcp', name: serviceName, status: result.ok ? 'passed' : 'failed', detail: result.detail });
   }
 

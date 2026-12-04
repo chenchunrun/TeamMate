@@ -596,7 +596,7 @@ ENABLE_DEMO_USERS=false
 - 监控真实模式暂未接 metrics-server 或 Prometheus
 - 演示账号仅用于显式 demo/test 环境；生产必须使用正式账号、项目授权和会话撤销机制
 - 公网 Exposure 的集群侧入口（公网 Ingress、TLS 证书、分享链接交换路径的路由）尚未实现：审批只改变平台状态，不会真正开放公网访问
-- UAT 验证由后端进程直接探测 Service 的 ClusterIP。在 ClusterIP 不能从宿主机直达的 kind 环境里（本仓库的迁移验证为此使用 `kubectl port-forward`）会验证失败；尚未在真实集群确认
+- UAT 验证的 HTTP / TCP 探测在后端配置了 `KUBECONFIG` 时经 `kubectl port-forward` 访问 Service（后端在集群外，不能直达 ClusterIP），与迁移验证的做法相同；没有 `KUBECONFIG` 时直接探测目标地址。这条路径尚未在真实集群确认，确认前真实环境需要后端所在机器有可用的 `kubectl`
 
 ## 当前验证结论
 
