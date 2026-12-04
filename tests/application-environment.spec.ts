@@ -98,6 +98,9 @@ interface Call { method: string; path: string; body: unknown }
 function uatApi() {
   const calls: Call[] = [];
   const state = {
+    // How many coming reads of a path answer 500 before it answers normally.
+    failures: {} as Record<string, number>,
+    list: [{ id: ENVIRONMENT, projectId: '1', name: 'uat-1a2b3c4d', officeHost: OFFICE_HOST, status: 'ready', access: 'granted' }] as Array<{ id: string; projectId: string; name: string; officeHost: string; status: string; access: 'granted' | 'denied' }>,
     detail: environment(),
     // One line for each rule the page must apply, around two harmless lines.
     logs: [
@@ -119,16 +122,21 @@ function uatApi() {
     const body = method === 'POST' ? request.postDataJSON() : undefined;
     calls.push({ method, path, body });
     await new Promise((resolve) => setTimeout(resolve, 120));
+    if ((state.failures[`${method} ${path}`] || 0) > 0) {
+      state.failures[`${method} ${path}`] -= 1;
+      return fulfillJson(route, { message: 'temporarily unavailable' }, 500);
+    }
     const root = `/api/application-environments/${ENVIRONMENT}`;
+    // The shape the route really answers: the list under an `environments` key.
     if (path === '/api/access/environments') {
-      return fulfillJson(route, [{ id: ENVIRONMENT, projectId: '1', name: state.detail.name, officeHost: state.detail.officeHost, status: state.detail.status, access: 'granted' }]);
+      return fulfillJson(route, { environments: state.list });
     }
     if (path === '/api/permissions/harbor-access') return fulfillJson(route, memberReport);
     if (path === '/api/deliveries') return fulfillJson(route, []);
     if (path === '/api/access/grants' && method === 'POST') {
       const user = memberReport.projects[0].members.find((item) => item.userId === body.userId)!;
       const grant = {
-        id: `grant-${state.access.grants.length + 1}`, userId: user.id, userName: user.name, userEmail: user.email,
+        id: `grant-${state.access.grants.length + 1}`, userId: user.userId, userName: user.name, userEmail: user.email,
         role: body.role, status: 'active', effectiveStatus: 'active', createdAt: at, ...(body.expiresAt ? { expiresAt: body.expiresAt } : {}),
       };
       state.access.grants = [grant, ...state.access.grants];
@@ -175,6 +183,10 @@ function uatApi() {
     calls,
     handler,
     state,
+    /** Makes the next `count` GETs of a path under the environment fail; the page must cope. */
+    failNext: (suffix: string, count: number) => {
+      state.failures[`GET /api/application-environments/${ENVIRONMENT}${suffix}`] = count;
+    },
     posts: (suffix: string) => calls.filter((call) => call.method === 'POST' && call.path.endsWith(suffix)),
   };
 }
@@ -267,7 +279,7 @@ test('adds expires and revokes tester grants without displaying cookies', async 
   await openUat(page);
   await expect(page.getByTestId('access-caller')).toContainText('tester');
   await expect(page.getByTestId('access-grant-grant-1')).toContainText('李四');
-  await expect(page.getByTestId('access-grant-grant-1')).toContainText('active');
+  await expect(page.getByTestId('access-grant-grant-1')).toContainText('有效');
 
   // The two members who already hold a grant are not offered again.
   await expect(page.getByTestId('access-user').locator('option')).toHaveText(['选择要授权的成员', '王五 · wangwu@company.com']);
@@ -281,8 +293,10 @@ test('adds expires and revokes tester grants without displaying cookies', async 
   await page.getByTestId('access-grant-submit').click();
   await expect(page.getByTestId('access-grant-grant-3')).toContainText('王五');
   await expect(page.getByTestId('access-grant-grant-3')).toContainText('viewer');
-  // The form does not keep asking for the member it just granted.
+  await expect(page.getByTestId('access-grant-grant-3')).toContainText('有效');
+  // The form does not keep asking for the member it just granted: nobody is left to choose.
   await expect(page.getByTestId('access-user')).toHaveValue('');
+  await expect(page.getByTestId('access-user').locator('option')).toHaveText(['选择要授权的成员']);
   expect(api.posts('/api/access/grants')[0].body).toEqual({
     environmentId: ENVIRONMENT, userId: '3', role: 'viewer', expiresAt: new Date('2026-12-31T18:00').toISOString(),
   });
@@ -291,7 +305,7 @@ test('adds expires and revokes tester grants without displaying cookies', async 
   await expect(page.getByTestId('access-confirm')).toContainText('撤销');
   expect(api.posts('/revoke')).toHaveLength(0);
   await page.getByTestId('access-confirm-accept').click();
-  await expect(page.getByTestId('access-grant-grant-1')).toContainText('revoked');
+  await expect(page.getByTestId('access-grant-grant-1')).toContainText('已撤销');
   expect(api.posts('/revoke')).toHaveLength(1);
 
   // The page manages grants; it never exchanges a cookie, and none is shown or kept.
@@ -305,10 +319,14 @@ test('requests public exposure and shows pending active expired and revoked stat
   await page.route(/\/api\/(?:application-environments|access|deliveries)(?:\/|$|\?)|\/api\/permissions\/harbor-access$/, api.handler);
 
   await openUat(page);
-  await expect(page.getByTestId('exposure-state')).toHaveText('none');
+  await expect(page.getByTestId('exposure-state')).toHaveText('未申请');
   await page.getByTestId('exposure-host').fill(PUBLIC_HOST);
   await page.getByTestId('exposure-request').click();
-  await expect(page.getByTestId('exposure-state')).toHaveText('pending');
+  await expect(page.getByTestId('exposure-state')).toHaveText('等待审批');
+  await expect(page.getByTestId('exposure-state')).toHaveAttribute('title', 'pending');
+  await expect(page.getByTestId('exposure-state').locator('..')).toContainText('等待管理员审批');
+  // A second request would silently replace the one waiting, so the form closes until it is decided.
+  await expect(page.getByTestId('exposure-host')).toHaveCount(0);
   expect(api.posts('/public-exposure/request')[0].body).toEqual({ publicHost: PUBLIC_HOST });
   // A request that waits for approval opens nothing.
   await page.getByTestId('uat-refresh').click();
@@ -318,15 +336,18 @@ test('requests public exposure and shows pending active expired and revoked stat
   api.state.detail = { ...api.state.detail, urls: { office: OFFICE_URL, public: PUBLIC_URL } };
   await page.getByTestId('uat-refresh').click();
   await expect(page.getByTestId('uat-public-url')).toHaveText(PUBLIC_URL);
+  await expect(page.getByTestId('exposure-state')).toHaveText('已开放');
 
   api.state.access = { ...api.state.access, publicExposure: { ...api.state.access.publicExposure!, state: 'expired' } };
   api.state.detail = { ...api.state.detail, urls: { office: OFFICE_URL } };
   await page.getByTestId('uat-refresh').click();
-  await expect(page.getByTestId('exposure-state')).toHaveText('expired');
+  await expect(page.getByTestId('exposure-state')).toHaveText('已过期');
+  // An exposure that has ended can be asked for again.
+  await expect(page.getByTestId('exposure-host')).toBeVisible();
 
   await page.getByTestId('exposure-revoke').click();
   await page.getByTestId('access-confirm-accept').click();
-  await expect(page.getByTestId('exposure-state')).toHaveText('revoked');
+  await expect(page.getByTestId('exposure-state')).toHaveText('已撤销');
   expect(api.posts('/public-exposure/revoke')).toHaveLength(1);
 });
 
@@ -334,6 +355,7 @@ test('admin approval requires TLS and never exposes signed token material in log
   const api = uatApi();
   api.state.access = { ...api.state.access, publicExposure: { id: 'exp-1', state: 'pending', publicHost: PUBLIC_HOST, tls: true, requestedAt: at, requestedByName: '李四' } };
   await page.route(/\/api\/(?:application-environments|access|deliveries)(?:\/|$|\?)|\/api\/permissions\/harbor-access$/, api.handler);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   const consoleText: string[] = [];
   page.on('console', (message) => consoleText.push(message.text()));
 
@@ -346,12 +368,14 @@ test('admin approval requires TLS and never exposes signed token material in log
   await page.getByTestId('exposure-approve').click();
   await expect(page.getByTestId('access-confirm')).toContainText('TLS');
   await page.getByTestId('access-confirm-accept').click();
-  await expect(page.getByTestId('exposure-state')).toHaveText('active');
+  await expect(page.getByTestId('exposure-state')).toHaveText('已开放');
   expect(api.posts('/public-exposure/approve')[0].body).toEqual({ tls: true });
 
   await page.getByTestId('share-create').click();
   await expect(page.getByTestId('share-url')).toHaveText(SHARE_URL);
   expect(api.posts('/api/access/public-share/links')).toHaveLength(1);
+  await page.getByTestId('share-copy').click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(SHARE_URL);
   // The link lives in the page's memory only: nothing is logged and nothing is stored.
   expect(consoleText.join('\n')).not.toContain(SHARE_TOKEN);
   const storage = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
@@ -409,7 +433,7 @@ test('lets a project manager request exposure but leaves approval revocation and
   await expect(page.getByTestId('exposure-host')).toBeVisible();
   await page.getByTestId('exposure-host').fill(PUBLIC_HOST);
   await page.getByTestId('exposure-request').click();
-  await expect(page.getByTestId('exposure-state')).toHaveText('pending');
+  await expect(page.getByTestId('exposure-state')).toHaveText('等待审批');
   await expect(page.getByTestId('exposure-state').locator('..')).toContainText('等待管理员审批');
   await expect(page.getByTestId('exposure-approve')).toHaveCount(0);
   await expect(page.getByTestId('exposure-revoke')).toHaveCount(0);
@@ -436,7 +460,8 @@ test('offers no change to a caller the server says cannot manage the environment
   await expect(page.getByTestId('uat-rollback-ver-2')).toHaveCount(0);
   await expect(page.getByTestId('access-user')).toHaveCount(0);
   await expect(page.getByTestId('access-revoke-grant-1')).toBeDisabled();
-  await expect(page.getByTestId('exposure-host')).toHaveCount(0);
+  // Asking for public access only needs to read the project on the server, so it stays offered; an admin decides.
+  await expect(page.getByTestId('exposure-host')).toBeVisible();
   // The member list is read for the grant form alone, so it is not read at all.
   expect(api.calls.filter((call) => call.path === '/api/permissions/harbor-access')).toHaveLength(0);
 });
@@ -451,4 +476,59 @@ test('shows at most the last 200 log lines', async ({ page }) => {
   expect(lines).toHaveLength(200);
   expect(lines[0]).toBe('line 51');
   expect(lines[199]).toBe('line 250');
+});
+
+test('keeps the card standing when the history or the log fails to load', async ({ page }) => {
+  const api = uatApi();
+  // Two, because StrictMode's first pass reads once and is discarded.
+  api.failNext('/logs', 2);
+  await page.route(/api\/(?:application-environments|access|deliveries)(?:\/|$|\?)|\/api\/permissions\/harbor-access$/, api.handler);
+
+  await openUat(page);
+  await expect(page.getByTestId('uat-status')).toHaveText('ready');
+  await expect(page.getByTestId('uat-current-version')).toContainText('v2');
+  await expect(page.getByTestId('uat-replicas')).toHaveText('1 / 2');
+  await expect(page.getByTestId('uat-read-error')).toContainText('版本历史或日志读取失败');
+  await expect(page.getByTestId('uat-logs')).toHaveText('暂无日志。');
+
+  await page.getByTestId('uat-refresh').click();
+  await expect(page.getByTestId('uat-read-error')).toHaveCount(0);
+  await expect(page.getByTestId('uat-logs')).toContainText('listening on 8080');
+});
+
+test('marks an environment the caller cannot enter and says so when there is none', async ({ page }) => {
+  const api = uatApi();
+  api.state.list = [
+    ...api.state.list,
+    { id: 'env-uat-2', projectId: '1', name: 'uat-other', officeHost: 'uat-other.office.example.com', status: 'stopped', access: 'denied' },
+  ];
+  await page.route(/api\/(?:application-environments|access|deliveries)(?:\/|$|\?)|\/api\/permissions\/harbor-access$/, api.handler);
+
+  await login(page);
+  await showUatTab(page);
+  await expect(page.getByTestId('uat-environment').locator('option')).toHaveText(['uat-1a2b3c4d · ready', 'uat-other · stopped · 未授权']);
+
+  api.state.list = [];
+  await page.reload();
+  await showUatTab(page);
+  await expect(page.getByTestId('uat-environment').locator('option')).toHaveText(['还没有 UAT 环境']);
+  await expect(page.getByTestId('uat-card')).toHaveCount(0);
+});
+
+test('reports a failed copy of the share link', async ({ page }) => {
+  const api = uatApi();
+  api.state.access = { ...api.state.access, publicExposure: { id: 'exp-1', state: 'active', publicHost: PUBLIC_HOST, tls: true, requestedAt: at, approvedAt: at, approvedByName: '张三', expiresAt: '2026-12-02T02:00:00.000Z' } };
+  // A browser that refuses the clipboard: the message says what happened, and not something about permissions.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('Write permission denied')) }, configurable: true });
+  });
+  await page.route(/api\/(?:application-environments|access|deliveries)(?:\/|$|\?)|\/api\/permissions\/harbor-access$/, api.handler);
+
+  await openUat(page);
+  await page.getByTestId('share-create').click();
+  await expect(page.getByTestId('share-url')).toHaveText(SHARE_URL);
+  await page.getByTestId('share-copy').click();
+  await expect(page.getByTestId('access-error')).toHaveText('复制失败，请手动选择链接');
+  // The link stays on the page so it can still be selected by hand.
+  await expect(page.getByTestId('share-url')).toHaveText(SHARE_URL);
 });

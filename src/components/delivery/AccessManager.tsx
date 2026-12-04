@@ -23,14 +23,29 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { selectClass, when } from './uatView';
 import type { AccessRole, EnvironmentAccess, HarborProjectMemberAccess, PublicExposureView, ShareLink } from '@/types';
 
-const EXPOSURE_LABEL: Record<PublicExposureView['state'] | 'none', string> = {
+const EXPOSURE_STATE_LABEL: Record<PublicExposureView['state'] | 'none', string> = {
   none: '未申请',
-  pending: '等待管理员审批',
+  pending: '等待审批',
+  active: '已开放',
+  expired: '已过期',
+  revoked: '已撤销',
+};
+
+const EXPOSURE_STATE_NOTE: Record<PublicExposureView['state'] | 'none', string> = {
+  none: '',
+  pending: '等待管理员审批；审批需要启用 TLS，公网入口默认 24 小时后过期。',
   active: '公网入口已开放',
-  expired: '已过期，公网入口已关闭',
-  revoked: '已撤销，公网入口已关闭',
+  expired: '公网入口已关闭',
+  revoked: '公网入口已关闭',
+};
+
+const GRANT_STATUS_LABEL: Record<EnvironmentAccess['grants'][number]['effectiveStatus'], string> = {
+  active: '有效',
+  expired: '已过期',
+  revoked: '已撤销',
 };
 
 type Confirm =
@@ -38,11 +53,7 @@ type Confirm =
   | { kind: 'approve-exposure' }
   | { kind: 'revoke-exposure' };
 
-const selectClass = 'h-10 w-full min-w-0 rounded-md border border-[#474951] bg-[#1f2129] px-3 text-sm text-white';
-
-function when(value?: string): string {
-  return value ? new Date(value).toLocaleString('zh-CN') : '';
-}
+const formSelectClass = `${selectClass} w-full min-w-0`;
 
 export function AccessManager({ environmentId, projectId, access, onChanged }: {
   environmentId: string;
@@ -117,6 +128,16 @@ export function AccessManager({ environmentId, projectId, access, onChanged }: {
     });
   }
 
+  async function copyShare() {
+    if (!share) return;
+    try {
+      await navigator.clipboard.writeText(share.url);
+    } catch {
+      // A clipboard refusal is about the browser, not the platform; the platform's hints would mislead.
+      setError('复制失败，请手动选择链接');
+    }
+  }
+
   function requestExposure() {
     if (!publicHost.trim()) {
       setError('请填写公网域名');
@@ -129,6 +150,8 @@ export function AccessManager({ environmentId, projectId, access, onChanged }: {
   const candidates = members.filter((member) => !grantedUserIds.has(member.userId));
   const state = exposure ? exposure.state : 'none';
   const caller = access.callerAccess;
+  // Requesting is a read-level act on the server (any project member); approving it is not.
+  const canRequest = state === 'none' || state === 'expired' || state === 'revoked';
 
   return (
     <section data-testid="access-manager" data-overflow-check className="min-w-0 space-y-5 rounded-xl border border-white/10 bg-[#1f2129]/70 p-4">
@@ -150,7 +173,7 @@ export function AccessManager({ environmentId, projectId, access, onChanged }: {
                 <span className="font-medium text-white">{grant.userName || grant.userId}</span>
                 {grant.userEmail ? <span className="ml-2 text-[#d5d5d5]">{grant.userEmail}</span> : null}
                 <span className="ml-2 text-[#d5d5d5]">{grant.role}</span>
-                <span className={`ml-2 ${grant.effectiveStatus === 'active' ? 'text-emerald-300' : 'text-[#8b8d98]'}`}>{grant.effectiveStatus}</span>
+                <span className={`ml-2 ${grant.effectiveStatus === 'active' ? 'text-emerald-300' : 'text-[#8b8d98]'}`}>{GRANT_STATUS_LABEL[grant.effectiveStatus] || grant.effectiveStatus}</span>
                 <span className="ml-2 text-[#8b8d98]">授权于 {when(grant.createdAt)}{grant.expiresAt ? ` · 有效期至 ${when(grant.expiresAt)}` : ''}</span>
               </span>
               <Button
@@ -169,7 +192,7 @@ export function AccessManager({ environmentId, projectId, access, onChanged }: {
           <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-4">
             <div className="min-w-0">
               <Label htmlFor="access-user" className="text-xs text-[#d5d5d5]">项目成员</Label>
-              <select id="access-user" data-testid="access-user" className={selectClass} value={userId} disabled={busy} onChange={(event) => setUserId(event.target.value)}>
+              <select id="access-user" data-testid="access-user" className={formSelectClass} value={userId} disabled={busy} onChange={(event) => setUserId(event.target.value)}>
                 <option value="">选择要授权的成员</option>
                 {candidates.map((member) => (
                   <option key={member.userId} value={member.userId}>{member.name} · {member.email}</option>
@@ -181,7 +204,7 @@ export function AccessManager({ environmentId, projectId, access, onChanged }: {
             </div>
             <div className="min-w-0">
               <Label htmlFor="access-role" className="text-xs text-[#d5d5d5]">角色</Label>
-              <select id="access-role" data-testid="access-role" className={selectClass} value={role} disabled={busy} onChange={(event) => setRole(event.target.value as AccessRole)}>
+              <select id="access-role" data-testid="access-role" className={formSelectClass} value={role} disabled={busy} onChange={(event) => setRole(event.target.value as AccessRole)}>
                 <option value="tester">tester</option>
                 <option value="viewer">viewer</option>
               </select>
@@ -200,8 +223,9 @@ export function AccessManager({ environmentId, projectId, access, onChanged }: {
       <div className="space-y-3">
         <h4 className="text-xs text-[#d5d5d5]">公网访问</h4>
         <p className="flex flex-wrap items-center gap-2 text-sm">
-          <span data-testid="exposure-state" className="rounded-full border border-white/15 px-3 py-1 text-xs text-white">{state}</span>
-          <span className="text-[#d5d5d5]">{EXPOSURE_LABEL[state]}</span>
+          <span data-testid="exposure-state" title={state} className="rounded-full border border-white/15 px-3 py-1 text-xs text-white">{EXPOSURE_STATE_LABEL[state]}</span>
+          <span className="text-xs text-[#8b8d98]">{state}</span>
+          {EXPOSURE_STATE_NOTE[state] ? <span className="text-[#d5d5d5]">{EXPOSURE_STATE_NOTE[state]}</span> : null}
         </p>
         {exposure ? (
           <p className="break-all text-xs text-[#d5d5d5]">
@@ -212,7 +236,7 @@ export function AccessManager({ environmentId, projectId, access, onChanged }: {
           </p>
         ) : null}
 
-        {canManage && state !== 'active' ? (
+        {canRequest ? (
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-0 flex-1 basis-56">
               <Label htmlFor="exposure-host" className="text-xs text-[#d5d5d5]">公网域名</Label>
@@ -220,10 +244,6 @@ export function AccessManager({ environmentId, projectId, access, onChanged }: {
             </div>
             <Button data-testid="exposure-request" variant="outline" disabled={busy || !publicHost.trim()} onClick={requestExposure} className="border-[#474951] text-[#d5d5d5] hover:text-white">申请公网访问</Button>
           </div>
-        ) : null}
-
-        {canManage && !isAdmin && state === 'pending' ? (
-          <p className="text-xs text-[#8b8d98]">等待管理员审批；审批需要启用 TLS，公网入口默认 24 小时后过期。</p>
         ) : null}
 
         {isAdmin && exposure ? (
@@ -308,7 +328,7 @@ export function AccessManager({ environmentId, projectId, access, onChanged }: {
             </DialogHeader>
             <p data-testid="share-url" className="break-all rounded-lg bg-[#171922] p-3 text-xs text-[#ff8f6b]">{share.url}</p>
             <DialogFooter className="sm:justify-start">
-              <Button variant="outline" className="border-[#474951] text-[#d5d5d5] hover:text-white" onClick={() => void navigator.clipboard.writeText(share.url).catch(() => undefined)}>复制</Button>
+              <Button data-testid="share-copy" variant="outline" className="border-[#474951] text-[#d5d5d5] hover:text-white" onClick={() => void copyShare()}>复制</Button>
               <Button data-testid="share-close" variant="ghost" onClick={() => setShare(null)}>关闭</Button>
             </DialogFooter>
           </DialogContent>

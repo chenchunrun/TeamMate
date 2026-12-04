@@ -1364,7 +1364,8 @@ export const api = {
 
   // Application environments: the project's fixed UAT environment and who may reach it.
   getAccessEnvironments() {
-    return request<AccessEnvironment[]>('/access/environments');
+    // The route answers the list under an `environments` key.
+    return request<{ environments: AccessEnvironment[] }>('/access/environments').then((result) => result.environments);
   },
 
   getApplicationEnvironment(id: string) {

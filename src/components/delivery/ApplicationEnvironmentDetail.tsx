@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { AccessManager } from './AccessManager';
+import { selectClass, when } from './uatView';
 import type {
   AccessEnvironment,
   ApplicationEnvironmentDetail as Environment,
@@ -36,20 +37,19 @@ type LifecycleAction = 'restart' | 'stop' | 'start';
 
 const LIFECYCLE_LABEL: Record<LifecycleAction, string> = { restart: '重启环境', stop: '停止环境', start: '启动环境' };
 
-const selectClass = 'h-10 rounded-md border border-[#474951] bg-[#1f2129] px-3 text-sm text-white';
-
-// Every read below stands behind the same project-access check, so they pass or fail together.
-function readEnvironment(environmentId: string) {
-  return Promise.all([
+/**
+ * Reads the environment with its access view, which the card cannot do without,
+ * and the history and the log beside them, which it can: a history or log that
+ * fails to load leaves the rest of the card standing (undefined for that part).
+ */
+async function readEnvironment(environmentId: string) {
+  const [detail, access, history, lines] = await Promise.all([
     api.getApplicationEnvironment(environmentId),
-    api.getEnvironmentVersions(environmentId),
-    api.getEnvironmentLogs(environmentId),
     api.getEnvironmentAccess(environmentId),
+    api.getEnvironmentVersions(environmentId).then((result) => result.versions, () => undefined),
+    api.getEnvironmentLogs(environmentId).then((result) => result.lines, () => undefined),
   ]);
-}
-
-function when(value?: string): string {
-  return value ? new Date(value).toLocaleString('zh-CN') : '';
+  return { detail, access, history, lines };
 }
 
 export function ApplicationEnvironmentDetail({ onDeliveryCreated }: {
@@ -118,19 +118,20 @@ function UatEnvironmentCard({ environmentId, onDeliveryCreated }: {
   const [copied, setCopied] = useState(false);
   const inFlight = useRef(false);
 
-  const show = useCallback((fresh: Environment, history: EnvironmentVersionView[], lines: string[], freshAccess: EnvironmentAccess) => {
-    setDetail(fresh);
-    setVersions(history);
-    setLogs(lines);
-    setAccess(freshAccess);
-    setReadError(null);
+  const show = useCallback((read: Awaited<ReturnType<typeof readEnvironment>>) => {
+    setDetail(read.detail);
+    setAccess(read.access);
+    // A part that failed to load keeps what was shown before, which is nothing on the first read.
+    if (read.history) setVersions(read.history);
+    if (read.lines) setLogs(read.lines);
+    setReadError(read.history && read.lines ? null : '版本历史或日志读取失败，其余状态已更新');
   }, []);
 
   // The page renders one card per environment, so the first read is keyed by the environment alone.
   useEffect(() => {
     let active = true;
     void readEnvironment(environmentId).then(
-      ([fresh, history, logLines, freshAccess]) => { if (active) show(fresh, history.versions, logLines.lines, freshAccess); },
+      (read) => { if (active) show(read); },
       (err: unknown) => { if (active) setReadError(formatActionError(err, '读取环境失败')); },
     );
     return () => { active = false; };
@@ -139,7 +140,7 @@ function UatEnvironmentCard({ environmentId, onDeliveryCreated }: {
   /** Reads the environment and its access state again. */
   function refresh() {
     void readEnvironment(environmentId).then(
-      ([fresh, history, logLines, freshAccess]) => show(fresh, history.versions, logLines.lines, freshAccess),
+      show,
       (err: unknown) => setReadError(formatActionError(err, '读取环境失败')),
     );
   }
@@ -154,8 +155,7 @@ function UatEnvironmentCard({ environmentId, onDeliveryCreated }: {
       if (action === 'restart') await api.restartEnvironment(environmentId);
       if (action === 'stop') await api.stopEnvironment(environmentId);
       if (action === 'start') await api.startEnvironment(environmentId);
-      const [fresh, history, logLines, freshAccess] = await readEnvironment(environmentId);
-      show(fresh, history.versions, logLines.lines, freshAccess);
+      show(await readEnvironment(environmentId));
     } catch (err) {
       setActionError(formatActionError(err, `${LIFECYCLE_LABEL[action]}失败`));
     } finally {
@@ -187,8 +187,9 @@ function UatEnvironmentCard({ environmentId, onDeliveryCreated }: {
     try {
       await navigator.clipboard.writeText(detail.urls.office);
       setCopied(true);
-    } catch (err) {
-      setActionError(formatActionError(err, '复制失败，请手动选择地址'));
+    } catch {
+      // A clipboard refusal is about the browser, not the platform; the platform's hints would mislead.
+      setActionError('复制失败，请手动选择地址');
     }
   }
 
