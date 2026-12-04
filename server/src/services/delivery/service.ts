@@ -84,6 +84,16 @@ function readWorkspaceLineage(store: ReliableOperationsStore, id: string): Works
   return store.read().workspaces.find((item) => item.id === id) as WorkspaceForDelivery | undefined;
 }
 
+/** Why a version's verification did not pass, as the run reports it: the version holds the checks. */
+function verificationFailure(version: { target?: Record<string, unknown> }): string {
+  const verification = version.target?.verification as { checks?: Array<{ name: string; status: string; detail: string }> } | undefined;
+  const refused = (verification?.checks || [])
+    .filter((check) => check.status === 'failed')
+    .map((check) => `${check.name}: ${check.detail}`)
+    .join('; ');
+  return refused ? `Version verification failed: ${refused}` : 'Version verification failed';
+}
+
 function requireProjectAccess(user: AuthUser, projectId: string, action: 'read' | 'write'): void {
   if (!canReachProject(user, projectId, action)) {
     throw new DeliveryError('Project access denied', 403);
@@ -661,7 +671,7 @@ export class DeliveryService {
       return this.toResult(succeeded);
     }
     if (version.status === 'failed') {
-      return this.failRun(run.id, 'verification_failed', 'Version verification failed', false);
+      return this.failRun(run.id, 'verification_failed', verificationFailure(version), false);
     }
 
     // Verification was interrupted before completion; resume apply and verify.
@@ -723,7 +733,7 @@ export class DeliveryService {
       }
       return rollback
         ? this.failRollbackRun(run.id, 'Rollback failed')
-        : this.failRun(run.id, 'verification_failed', 'Version verification failed', false);
+        : this.failRun(run.id, 'verification_failed', verificationFailure(result.version), false);
     } catch (error) {
       const cancelled = this.currentIfFinished(run.id);
       if (cancelled) return cancelled;

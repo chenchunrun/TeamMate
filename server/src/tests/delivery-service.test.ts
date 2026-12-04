@@ -425,6 +425,62 @@ describe('delivery service', () => {
     expect(result.error?.message).toBe('Push precheck failed: Harbor 目标项目: 目标 Harbor 项目不存在');
   });
 
+  // Found by the first real run: the run said only "Version verification failed",
+  // while the version held the checks that had refused.
+  it('a failed verification names the checks that failed', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const refusingHealth = {
+      ...applicationEnvironmentService,
+      applyAndVerifyVersion: async (input: Parameters<typeof applicationEnvironmentService.applyAndVerifyVersion>[0]) => {
+        const result = await applicationEnvironmentService.applyAndVerifyVersion(input);
+        return {
+          ...result,
+          version: {
+            ...result.version,
+            status: 'failed' as const,
+            target: {
+              ...result.version.target,
+              verification: {
+                passed: false,
+                checks: [
+                  { type: 'deployment' as const, name: 'uat-1a2b3c4d', status: 'passed' as const, detail: '状态 running，就绪副本 1/1' },
+                  { type: 'http' as const, name: 'uat-1a2b3c4d', status: 'failed' as const, detail: 'HTTP 探测失败：connect ECONNREFUSED' },
+                ],
+              },
+            },
+          },
+        };
+      },
+    };
+    const deliveryService = new DeliveryService(
+      reliableOperationsStore,
+      operationOrchestrator,
+      new AgentDockerBuildProvider(operationOrchestrator),
+      refusingHealth as never
+    );
+    operationOrchestrator.setDispatcher(jest.fn().mockResolvedValue(undefined));
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+    const created = await deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: admin() });
+    await completeBuildOperation(operationOrchestrator, created.buildOperationId!, {
+      sourceImage: 'localhost/app',
+      contextDigest: 'sha256:ctx',
+      sourceRevision: 'rev1',
+      dockerfile: 'Dockerfile',
+      builtAt: new Date().toISOString(),
+      logs: ['build ok'],
+    });
+    let result = await deliveryService.syncDelivery(created.id);
+    if (result.pushTaskId) await waitForPushTask(result.pushTaskId, 'succeeded');
+    for (let step = 0; step < 3 && result.status !== 'succeeded' && result.status !== 'failed'; step += 1) {
+      result = await deliveryService.syncDelivery(created.id);
+    }
+
+    expect(result.status).toBe('failed');
+    expect(result.error).toMatchObject({ code: 'verification_failed', retryable: false });
+    expect(result.error?.message).toBe('Version verification failed: uat-1a2b3c4d: HTTP 探测失败：connect ECONNREFUSED');
+  });
+
   it('retry after a failed push starts a new push instead of stopping at the old task', async () => {
     const p = project();
     const env = agentEnvironment(admin().id);
