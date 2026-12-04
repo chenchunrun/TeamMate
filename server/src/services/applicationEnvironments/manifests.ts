@@ -138,8 +138,9 @@ export function buildStableManifest(
   };
   const authorizeUrl = accessAuthorizeUrl();
   if (authorizeUrl) {
+    const signinUrl = authorizeUrl.replace(/\/authorize$/, '/signin');
     ingressAnnotations['nginx.ingress.kubernetes.io/auth-url'] = authorizeUrl;
-    ingressAnnotations['nginx.ingress.kubernetes.io/auth-signin'] = `${authorizeUrl}/signin`;
+    ingressAnnotations['nginx.ingress.kubernetes.io/auth-signin'] = signinUrl;
     ingressAnnotations['nginx.ingress.kubernetes.io/auth-response-headers'] = 'Authorization';
   }
 

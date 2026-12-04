@@ -276,5 +276,26 @@ describe('Ingress forward-auth configuration', () => {
     expect(manifest).toContain('nginx.ingress.kubernetes.io/auth-url');
     expect(manifest).toContain(fixedAuthorizeUrl);
     expect(manifest).not.toContain('evil.example.com');
+    // The signin annotation must point to the sibling signin endpoint, not
+    // a non-existent path under /authorize.
+    expect(manifest).toContain('nginx.ingress.kubernetes.io/auth-signin');
+    expect(manifest).toContain(`${fixedAuthorizeUrl.replace(/\/authorize$/, '/signin')}`);
+    expect(manifest).not.toContain('/authorize/signin');
+  });
+
+  it('redirects unauthenticated browser traffic to the platform login UI safely', async () => {
+    const signin = await request(app).get('/api/access/signin');
+    expect(signin.status).toBe(302);
+    expect(signin.headers.location).toMatch(/\/login$/);
+
+    const withInternalReturn = await request(app).get('/api/access/signin?rd=/uat/app/path');
+    expect(withInternalReturn.status).toBe(302);
+    expect(withInternalReturn.headers.location).toContain('/login');
+    expect(withInternalReturn.headers.location).toContain('rd=%2Fuat%2Fapp%2Fpath');
+
+    const withExternalReturn = await request(app).get('/api/access/signin?rd=https://evil.example.com/');
+    expect(withExternalReturn.status).toBe(302);
+    expect(withExternalReturn.headers.location).toMatch(/\/login$/);
+    expect(withExternalReturn.headers.location).not.toContain('evil.example.com');
   });
 });

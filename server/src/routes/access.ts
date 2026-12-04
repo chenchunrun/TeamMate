@@ -5,6 +5,7 @@ import { accessStore } from '../services/applicationEnvironments/accessStore';
 import { authMiddleware, AuthRequest, requireRole } from '../middleware/auth';
 import { ApiResponse } from '../types';
 import { canAccessProject } from '../services/accessControl';
+import { resolvePublicBaseUrl } from '../services/securityConfig';
 
 const router = Router();
 
@@ -39,6 +40,32 @@ router.post('/authorize', (req: Request, res: Response) => {
       access: 'granted',
     },
   } as ApiResponse);
+});
+
+function isSafeInternalRedirect(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0) {
+    return false;
+  }
+  if (!value.startsWith('/')) {
+    return false;
+  }
+  if (value.startsWith('//')) {
+    return false;
+  }
+  // Reject protocol-relative or absolute URLs (anything containing a scheme).
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) {
+    return false;
+  }
+  return true;
+}
+
+router.get('/signin', (req: Request, res: Response) => {
+  const loginUrl = new URL('/login', resolvePublicBaseUrl(req));
+  const rd = req.query.rd;
+  if (isSafeInternalRedirect(rd)) {
+    loginUrl.searchParams.set('rd', rd);
+  }
+  return res.redirect(302, loginUrl.toString());
 });
 
 router.get(
