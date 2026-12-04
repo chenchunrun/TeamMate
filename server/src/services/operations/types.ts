@@ -155,8 +155,10 @@ export interface EnvironmentVersion {
 }
 
 /**
- * Where a delivery builds from. Workspace deliveries created before git sources
- * existed carry no `source` at all and keep their historical persisted shape.
+ * Where a delivery builds from. Every new run records one; runs created
+ * before sources existed carry none and keep their historical persisted shape.
+ * A `git` source names a credential in the runner's local store and never
+ * holds the credential itself.
  */
 export type DeliverySource =
   | { kind: 'workspace'; workspaceId: string; environmentId: string; revision?: string }
@@ -164,7 +166,7 @@ export type DeliverySource =
 
 export interface DeliveryBuildInfo {
   provider: 'agent-docker' | 'git-runner';
-  dockerfile?: string;
+  dockerfile: string;
   target?: string;
 }
 

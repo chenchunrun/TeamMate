@@ -1,6 +1,10 @@
-export type AgentClientType = 'codex' | 'zcode' | 'kimi-code' | 'generic';
+export type AgentClientType = 'codex' | 'zcode' | 'claude-code' | 'kimi-code' | 'generic';
 export const AGENT_PROTOCOL_VERSION: 'teamwork.agent.v1';
 export const BUILD_CONTEXT_MAX_BYTES: number;
 export const BUILD_LOG_MAX_BYTES: number;
 export const BUILD_TIMEOUT_MS: number;
+export const GIT_COMMIT_SHA_PATTERN: RegExp;
+export const GIT_CREDENTIAL_REF_PATTERN: RegExp;
 export function normalizeAgentClientType(value: unknown): AgentClientType;
+export function isGitDockerfilePath(value: unknown): boolean;
+export function isGitBuildTarget(value: unknown): boolean;

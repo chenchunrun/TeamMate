@@ -13,8 +13,8 @@ import type { AuthUser, ImagePushPrecheckReport, ImagePushTask } from '../../typ
 import type { WorkspaceForDelivery } from '../workspaces';
 import type { UatApplicationConfig } from '../applicationEnvironments/manifests';
 import { AgentDockerBuildProvider } from './agentDocker';
-import { GitBuildError, GitBuildProvider } from './gitRunner';
-import type { BuildProvider, CreateDeliveryInput, DeliveryResult, GitSourceInput } from './types';
+import { assertGitRunAllowed, GitBuildError, GitBuildProvider, normalizeGitBuild } from './gitRunner';
+import type { BuildProvider, CreateDeliveryInput, DeliveryResult } from './types';
 
 interface PushService {
   runPushPrecheck(input: {
@@ -79,35 +79,6 @@ function readWorkspace(store: ReliableOperationsStore, id: string): WorkspaceFor
   return ws as WorkspaceForDelivery;
 }
 
-/**
- * Normalizes the optional git source into its persisted shape. Malformed input is
- * rejected synchronously; policy rejections (unconfigured runner, non-allowlisted
- * repository, non-full SHA) happen in the GitBuildProvider and fail the run with
- * a structured non-retryable error.
- */
-function normalizeGitSource(raw?: GitSourceInput): { source: DeliverySource; build: DeliveryBuildInfo } | undefined {
-  if (!raw) return undefined;
-  if (
-    raw.kind !== 'git'
-    || typeof raw.repository !== 'string' || !raw.repository.trim()
-    || typeof raw.commitSha !== 'string' || !raw.commitSha.trim()
-  ) {
-    throw new DeliveryError('source must describe a git repository and commit', 400);
-  }
-  const source: DeliverySource = {
-    kind: 'git',
-    repository: raw.repository,
-    commitSha: raw.commitSha,
-    ...(raw.credentialRef ? { credentialRef: raw.credentialRef } : {}),
-  };
-  const build: DeliveryBuildInfo = {
-    provider: 'git-runner',
-    dockerfile: raw.dockerfile || 'Dockerfile',
-    ...(raw.target ? { target: raw.target } : {}),
-  };
-  return { source, build };
-}
-
 function requireProjectAccess(user: AuthUser, projectId: string, action: 'read' | 'write'): void {
   if (!assertApiTokenProject(user, projectId)) {
     throw new DeliveryError('Project access denied', 403);
@@ -141,13 +112,25 @@ export class DeliveryService {
   async createDelivery(input: CreateDeliveryInput): Promise<DeliveryResult> {
     const workspace = readWorkspace(this.operationsStore, input.workspaceId);
     requireProjectAccess(input.user, workspace.projectId, 'write');
-    const sourceInfo = normalizeGitSource(input.source);
-
+    // Shape and policy come first: a refused request never leaves a run behind.
+    const git = normalizeGitBuild(input.source);
+    const source: DeliverySource = git?.source || {
+      kind: 'workspace',
+      workspaceId: workspace.id,
+      environmentId: workspace.environmentId,
+    };
+    const build: DeliveryBuildInfo = git?.build || {
+      provider: 'agent-docker',
+      dockerfile: workspace.defaultDockerfile,
+    };
+    // A workspace request hashes exactly as it did before git sources existed,
+    // so an idempotency key recorded back then still replays. A git request
+    // also covers the build options, since they change the image.
     const request = {
       workspaceId: workspace.id,
       config: this.redactedConfig(input.config),
       tag: input.tag,
-      source: sourceInfo?.source,
+      ...(git ? { source: git.source, build: git.build } : {}),
     };
     const requestHash = hashRequest(request);
     const scope = `delivery:${workspace.projectId}`;
@@ -177,38 +160,16 @@ export class DeliveryService {
       updatedAt: nowIso(),
       tag: input.tag,
       config: this.redactedConfig(input.config) as unknown as Record<string, unknown>,
-      ...(sourceInfo ? { source: sourceInfo.source, build: sourceInfo.build } : {}),
+      source,
+      build,
     };
 
     this.operationsStore.update((state) => {
       state.deliveryRuns.push(run);
     });
 
-    try {
-      const buildOperation = await this.buildProviderFor(run).start(run, workspace, input.user);
-      run.buildOperationId = buildOperation.id;
-      this.operationsStore.update((state) => {
-        const index = state.deliveryRuns.findIndex((item) => item.id === run.id);
-        if (index !== -1) {
-          state.deliveryRuns[index] = { ...run, buildOperationId: buildOperation.id, updatedAt: nowIso() };
-        }
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Build provider failed to start';
-      const policyRejected = error instanceof GitBuildError;
-      const failed = this.updateRun(run.id, {
-        status: 'failed',
-        stage: 'complete',
-        completedAt: nowIso(),
-        error: {
-          code: policyRejected ? error.code : 'build_start_failed',
-          message,
-          retryable: !policyRejected,
-        },
-      });
-      this.emitNotification(failed, 'deliveries', '交付失败', message, 'error');
-      return this.toResult(failed);
-    }
+    const started = await this.startBuild(run, workspace, input.user);
+    if (started.status === 'failed') return started;
 
     if (input.idempotencyKey) {
       this.operationsStore.update((state) => {
@@ -222,7 +183,38 @@ export class DeliveryService {
       });
     }
 
-    return this.toResult(run);
+    return started;
+  }
+
+  /**
+   * Starts the build operation of a persisted run and records its id. A build
+   * that cannot be started fails the run with a structured error instead of
+   * throwing, so no run is left `building` with no operation behind it.
+   */
+  private async startBuild(
+    run: DeliveryRun,
+    workspace: WorkspaceForDelivery,
+    user: AuthUser
+  ): Promise<DeliveryResult> {
+    try {
+      const buildOperation = await this.buildProviderFor(run).start(run, workspace, user);
+      return this.toResult(this.updateRun(run.id, { buildOperationId: buildOperation.id }));
+    } catch (error) {
+      const policyRejected = error instanceof GitBuildError;
+      const message = error instanceof Error ? error.message : 'Build provider failed to start';
+      const failed = this.updateRun(run.id, {
+        status: 'failed',
+        stage: 'complete',
+        completedAt: nowIso(),
+        error: {
+          code: policyRejected ? error.code : 'build_start_failed',
+          message,
+          retryable: !policyRejected,
+        },
+      });
+      this.emitNotification(failed, 'deliveries', '交付失败', message, 'error');
+      return this.toResult(failed);
+    }
   }
 
   async syncDelivery(id: string, user?: AuthUser): Promise<DeliveryResult> {
@@ -297,19 +289,20 @@ export class DeliveryService {
     if (run.status !== 'failed' || !run.error?.retryable) {
       throw new DeliveryError('Delivery cannot be retried', 409);
     }
+    // The policy that allowed a git build may have changed since. It is checked
+    // before the run leaves its failed state, so a refusal leaves it as it was.
+    if (run.source?.kind === 'git') assertGitRunAllowed(run);
 
     const workspace = readWorkspace(this.operationsStore, run.workspaceId);
-    const updated = this.updateRun(run.id, {
+    // The previous build operation no longer speaks for this run.
+    const reset = this.updateRun(run.id, {
       status: 'building',
       stage: 'build',
       completedAt: undefined,
       error: undefined,
+      buildOperationId: undefined,
     });
-
-    const buildOperation = await this.buildProviderFor(updated).start(updated, workspace, user);
-    this.updateRun(run.id, { buildOperationId: buildOperation.id, updatedAt: nowIso() });
-
-    return this.toResult(this.updateRun(run.id, {}));
+    return this.startBuild(reset, workspace, user);
   }
 
   async rollbackDelivery(id: string, user: AuthUser): Promise<DeliveryResult> {
@@ -381,7 +374,9 @@ export class DeliveryService {
 
     if (op.status === 'succeeded') {
       const workspace = readWorkspace(this.operationsStore, run.workspaceId);
-      return await this.startPush(run, workspace, op.result || {});
+      // The image exists on the machine that built it: the workspace agent, or
+      // the git runner when the build came from a repository.
+      return await this.startPush(run, workspace, op.result || {}, op.environmentId);
     }
     if (op.status === 'failed' || op.status === 'cancelled') {
       const status = op.status === 'cancelled' ? 'cancelled' : 'failed';
@@ -400,7 +395,12 @@ export class DeliveryService {
     return this.toResult(run);
   }
 
-  private async startPush(run: DeliveryRun, workspace: WorkspaceForDelivery, buildResult: Record<string, unknown>): Promise<DeliveryResult> {
+  private async startPush(
+    run: DeliveryRun,
+    workspace: WorkspaceForDelivery,
+    buildResult: Record<string, unknown>,
+    buildEnvironmentId?: string
+  ): Promise<DeliveryResult> {
     const existingLock = this.pushLocks.get(run.id);
     if (existingLock) return existingLock;
 
@@ -451,7 +451,7 @@ export class DeliveryService {
           targetTag,
           requestedByUserId: fresh.createdBy,
           requestedByName: this.userName(fresh.createdBy),
-          environmentId: workspace.environmentId,
+          environmentId: buildEnvironmentId || workspace.environmentId,
         });
 
         const pushOperationId = task.operationId;

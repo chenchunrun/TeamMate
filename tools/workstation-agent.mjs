@@ -11,12 +11,17 @@ import {
   BUILD_CONTEXT_MAX_BYTES,
   BUILD_LOG_MAX_BYTES,
   BUILD_TIMEOUT_MS,
+  GIT_COMMIT_SHA_PATTERN,
+  GIT_CREDENTIAL_REF_PATTERN,
+  isGitBuildTarget,
+  isGitDockerfilePath,
   normalizeAgentClientType,
 } from './agent-protocol.mjs';
 
 const GIT_BUILD_CAPABILITY = 'image.build.git';
-const CREDENTIAL_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const GIT_COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
+// Local git steps (checkout, rev-parse) work on an already-cloned repository; only the
+// network clone needs the full build ceiling.
+const GIT_STEP_TIMEOUT_MS = 60 * 1000;
 const GIT_ISOLATED_ENV = {
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_SYSTEM: '/dev/null',
@@ -24,13 +29,22 @@ const GIT_ISOLATED_ENV = {
   GIT_TERMINAL_PROMPT: '0',
 };
 
-function parseArgs(argv) {
+// Flags that carry no value: the token after them is the next option, not their argument.
+const BARE_FLAGS = new Set(['enable-git-builds']);
+
+export function parseAgentArgs(argv) {
   const args = {};
   for (let i = 2; i < argv.length; i += 1) {
     const key = argv[i];
+    if (!key || !key.startsWith('--')) continue;
+    const name = key.slice(2);
+    if (BARE_FLAGS.has(name)) {
+      args[name] = 'true';
+      continue;
+    }
     const value = argv[i + 1];
-    if (!key || !key.startsWith('--') || typeof value === 'undefined') continue;
-    args[key.slice(2)] = value;
+    if (typeof value === 'undefined') continue;
+    args[name] = value;
     i += 1;
   }
   return args;
@@ -120,7 +134,7 @@ function truthyEnvValue(value) {
  * workstation agent never advertises or accepts it.
  */
 export function isGitBuildEnabled({ argv = process.argv, env = process.env } = {}) {
-  return argv.includes('--enable-git-builds') || truthyEnvValue(env.AGENT_ENABLE_GIT_BUILDS);
+  return parseAgentArgs(argv)['enable-git-builds'] === 'true' || truthyEnvValue(env.AGENT_ENABLE_GIT_BUILDS);
 }
 
 export function agentCapabilities(gitBuildsEnabled = isGitBuildEnabled()) {
@@ -342,7 +356,10 @@ export async function executeBuildOperation(operation, runCommandFn = runCommand
   const allowedRoots = options.allowedRoots || registeredAllowedRoots(options);
   const registeredRoot = allowedRoots.find((root) => root === rootReference);
   if (!registeredRoot) {
-    throw new Error(`workspace root is not registered on this agent: ${rootReference}`);
+    throw new Error(
+      `workspace root is not registered on this agent: ${rootReference} `
+      + '(register it with --allowed-root <path> or the AGENT_ALLOWED_ROOTS environment variable)'
+    );
   }
 
   const { rootReal, dockerfileReal } = await resolveBuildContext(registeredRoot, dockerfile);
@@ -355,23 +372,42 @@ export async function executeBuildOperation(operation, runCommandFn = runCommand
   }, runCommandFn);
 }
 
+// Validates the whole request before anything runs, so a malformed one never
+// starts git, docker or a credential lookup.
 function parseGitBuildRequest(request) {
   const repository = String(request.repository || '');
   const commitSha = String(request.commitSha || '');
-  const credentialRef = request.credentialRef ? String(request.credentialRef) : '';
-  const dockerfile = String(request.dockerfile || 'Dockerfile');
+  const credentialRef = request.credentialRef === undefined || request.credentialRef === null
+    ? ''
+    : request.credentialRef;
+  const dockerfile = request.dockerfile === undefined ? 'Dockerfile' : request.dockerfile;
   const tag = String(request.tag || '');
-  const target = request.target ? String(request.target) : undefined;
+  const target = request.target === undefined || request.target === null ? undefined : request.target;
 
   if (!repository) throw new Error('image.build.git requires repository');
   if (!GIT_COMMIT_SHA_PATTERN.test(commitSha)) {
     throw new Error('image.build.git requires a full 40-character commitSha');
   }
-  if (credentialRef && !CREDENTIAL_REF_PATTERN.test(credentialRef)) {
-    throw new Error(`credentialRef must be a simple store name: ${credentialRef}`);
+  if (credentialRef !== '' && (typeof credentialRef !== 'string' || !GIT_CREDENTIAL_REF_PATTERN.test(credentialRef))) {
+    // The rejected value is deliberately not repeated: a credential pasted into this
+    // field must not travel back to the server inside the operation error.
+    throw new Error('credentialRef must be a simple store name (letters, digits, ".", "_" or "-")');
+  }
+  if (!isGitDockerfilePath(dockerfile)) {
+    throw new Error('dockerfile must be a relative path inside the repository');
+  }
+  if (target !== undefined && !isGitBuildTarget(target)) {
+    throw new Error('target must be a single Docker build stage name');
   }
   if (!tag) throw new Error('image.build.git requires tag');
-  return { repository, commitSha, credentialRef, dockerfile, tag, target };
+  return {
+    repository,
+    commitSha,
+    credentialRef: credentialRef === '' ? '' : String(credentialRef),
+    dockerfile: String(dockerfile),
+    tag,
+    target: target === undefined ? undefined : String(target),
+  };
 }
 
 /**
@@ -421,18 +457,23 @@ export async function executeGitBuildOperation(operation, runCommandFn = runComm
 
     const gitEnv = { ...process.env, ...GIT_ISOLATED_ENV };
     const submoduleDisabled = ['-c', 'submodule.recurse=false'];
+    // Every git step is bounded: a hung clone must not hold the runner's single
+    // operation slot forever.
     await runCommandFn('git', [
       ...credentialTransport,
       ...submoduleDisabled,
       'clone', '--no-checkout', '--no-recurse-submodules', task.repository, cloneDir,
-    ], { env: gitEnv });
+    ], { env: gitEnv, timeoutMs: BUILD_TIMEOUT_MS });
     await runCommandFn('git', [
       '-C', cloneDir,
       ...submoduleDisabled,
       'checkout', '--detach', task.commitSha,
-    ], { env: gitEnv });
+    ], { env: gitEnv, timeoutMs: GIT_STEP_TIMEOUT_MS });
 
-    const head = String(await runCommandFn('git', ['-C', cloneDir, 'rev-parse', 'HEAD'], { env: gitEnv })).trim();
+    const head = String(await runCommandFn('git', ['-C', cloneDir, 'rev-parse', 'HEAD'], {
+      env: gitEnv,
+      timeoutMs: GIT_STEP_TIMEOUT_MS,
+    })).trim();
     if (head !== task.commitSha) {
       throw new Error(`checked-out commit ${head} does not match pinned ${task.commitSha}`);
     }
@@ -759,7 +800,7 @@ export async function runWebSocketLoop({
 }
 
 async function main() {
-  const args = parseArgs(process.argv);
+  const args = parseAgentArgs(process.argv);
   const endpoint = args.endpoint;
   const environmentId = args['environment-id'];
   const token = args.token;

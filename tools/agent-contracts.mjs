@@ -70,7 +70,10 @@ export async function callApi({ baseUrl, token, path, method = 'GET', body, idem
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload.success === false) {
     throw new AgentToolError(payload.error || `API ${response.status}`, {
-      code: 'upstream_error', status: response.status, details: payload.data,
+      // A stable code from the server says why the request was refused.
+      code: typeof payload.code === 'string' ? payload.code : 'upstream_error',
+      status: response.status,
+      details: payload.data,
     });
   }
   return sanitizeForTransport(payload.data);

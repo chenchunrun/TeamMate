@@ -38,6 +38,8 @@ export function executeGitBuildOperation(
   logs: string[];
 }>;
 
+export function parseAgentArgs(argv: string[]): Record<string, string>;
+
 export function agentCapabilities(gitBuildsEnabled?: boolean): string[];
 
 export function isGitBuildEnabled(options?: {
@@ -70,4 +72,5 @@ export function runWebSocketLoop(options: {
   maxFailures?: number;
   sleepFn?: (ms: number) => Promise<void>;
   WebSocketImpl?: new (url: string) => unknown;
+  gitBuildsEnabled?: boolean;
 }): Promise<void>;

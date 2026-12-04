@@ -1014,6 +1014,10 @@ export interface ApiResponse<T = any> {
   data?: T;
   error?: string;
   message?: string;
+  /** Stable machine-readable reason of a refusal, when the service gives one. */
+  code?: string;
+  /** Whether sending the same request again can succeed. */
+  retryable?: boolean;
 }
 
 export interface PaginatedResponse<T> {

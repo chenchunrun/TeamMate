@@ -64,6 +64,18 @@ describe('Delivery and environment adapters', () => {
       }
 
       if (req.url === '/api/deliveries' && req.method === 'POST') {
+        const source = body.source as { repository?: string } | undefined;
+        // The server refuses a repository with a stable code instead of a failed run.
+        if (source?.repository === 'https://git.evil.local/team/app.git') {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            success: false,
+            error: 'repository is not on the git runner allowlist',
+            code: 'git_repository_not_allowed',
+            retryable: false,
+          }));
+          return;
+        }
         deliveryStatus = 'building';
         return json(res, { id: 'delivery-1', status: deliveryStatus, token: 'hidden' }, 202);
       }
@@ -187,6 +199,24 @@ describe('Delivery and environment adapters', () => {
         credentialRef: 'team-app-readonly',
       },
     });
+  });
+
+  it('reports the stable code of a refused git delivery to every client', async () => {
+    for (const client of CLIENTS) {
+      await expect(runAgentTool('delivery_create', {
+        workspaceId: 'ws-1',
+        config: { image: 'demo' },
+        source: {
+          kind: 'git',
+          repository: 'https://git.evil.local/team/app.git',
+          commitSha: 'abcdef0123456789abcdef0123456789abcdef01',
+        },
+      }, options(client))).rejects.toMatchObject({
+        code: 'git_repository_not_allowed',
+        status: 403,
+        message: 'repository is not on the git runner allowlist',
+      });
+    }
   });
 
   it('exposes identical environment schemas and redaction for all clients', async () => {

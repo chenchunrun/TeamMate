@@ -6,6 +6,28 @@ import { ApiResponse } from '../types';
 
 const router = Router();
 
+function fieldOf(error: unknown, name: 'statusCode' | 'code' | 'retryable'): unknown {
+  return error && typeof error === 'object' && name in error ? (error as Record<string, unknown>)[name] : undefined;
+}
+
+/**
+ * Answers a failed request. A structured refusal also carries the stable code
+ * the service gave it and whether sending the request again can help, so an
+ * agent can tell a policy rejection from an outage.
+ */
+function sendError(res: Response, error: unknown, fallbackMessage: string): Response {
+  const statusCode = fieldOf(error, 'statusCode');
+  const code = fieldOf(error, 'code');
+  const retryable = fieldOf(error, 'retryable');
+  const body: ApiResponse = {
+    success: false,
+    error: error instanceof Error ? error.message : fallbackMessage,
+    ...(typeof code === 'string' ? { code } : {}),
+    ...(typeof retryable === 'boolean' ? { retryable } : {}),
+  };
+  return res.status(typeof statusCode === 'number' ? statusCode : 500).json(body);
+}
+
 router.post(
   '/',
   authMiddleware,
@@ -39,14 +61,7 @@ router.post(
         data: delivery,
       } as ApiResponse);
     } catch (error) {
-      const status = error && typeof error === 'object' && 'statusCode' in error
-        ? (error as { statusCode: number }).statusCode
-        : 500;
-      const message = error instanceof Error ? error.message : 'Failed to create delivery';
-      return res.status(status).json({
-        success: false,
-        error: message,
-      } as ApiResponse);
+      return sendError(res, error, 'Failed to create delivery');
     }
   }
 );
@@ -214,14 +229,7 @@ router.post(
         data: delivery,
       } as ApiResponse);
     } catch (error) {
-      const status = error && typeof error === 'object' && 'statusCode' in error
-        ? (error as { statusCode: number }).statusCode
-        : 500;
-      const message = error instanceof Error ? error.message : 'Failed to retry delivery';
-      return res.status(status).json({
-        success: false,
-        error: message,
-      } as ApiResponse);
+      return sendError(res, error, 'Failed to retry delivery');
     }
   }
 );
