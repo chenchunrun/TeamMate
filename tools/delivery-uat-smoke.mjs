@@ -44,6 +44,7 @@ import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { environmentTheRunCreated } from './delivery-uat-smoke-environment.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fixtureDir = join(repoRoot, 'tools', 'fixtures', 'uat-demo');
@@ -503,6 +504,12 @@ async function readEnvironment() {
   return must(`/application-environments/${created.environmentId}`, { as: config.developerEmail }, { label: 'environment' });
 }
 
+/** The project's UAT environments as the developer sees them; the route answers the list under an `environments` key. */
+async function environmentsOfTheProject() {
+  const { environments } = await must('/access/environments', { as: config.developerEmail }, { label: 'environments' });
+  return environments.filter((item) => item.projectId === facts.project.id);
+}
+
 /**
  * Sends the same request an ingress sends to the platform's authorize endpoint:
  * the office one decides by session or grant, the public one by the share cookie.
@@ -569,9 +576,7 @@ async function main() {
     await registerWorkspace(facts.project.id);
 
     await check('the UAT environment as it is before the run', async () => {
-      // The route answers the list under an `environments` key.
-      const { environments } = await must('/access/environments', { as: config.developerEmail }, { label: 'environments' });
-      const existing = environments.find((item) => item.projectId === facts.project.id);
+      const [existing] = await environmentsOfTheProject();
       if (!existing) return 'none yet: the run will create it and stop it at the end';
       const detail = await must(`/application-environments/${existing.id}`, { as: config.developerEmail }, { label: 'environment' });
       created.environmentId = existing.id;
@@ -603,8 +608,7 @@ async function main() {
     await check('fixed UAT environment and its stable address', async () => {
       // A delivery's own environmentId names the dev machine that built it; the
       // UAT environment is the project's, and the run says so through its address.
-      const { environments } = await must('/access/environments', { as: config.developerEmail }, { label: 'environments' });
-      const existing = environments.find((item) => item.projectId === facts.project.id);
+      const [existing] = await environmentsOfTheProject();
       requireThat(existing, 'no UAT environment for the project after a successful delivery');
       if (!created.environmentId) created.environmentId = existing.id;
       requireThat(created.environmentId === existing.id, 'the delivery created a second environment for the project');
@@ -767,10 +771,13 @@ async function main() {
     } else if (created.previous && created.environmentId && !created.previous.verified) {
       step('previous version restored', 'warning', `the environment had no verified version to return to; the run's version stays (status ${created.previous.status} before the run)`);
       created.restored = true;
-    } else if (created.previous === null && created.environmentId) {
+    } else if (created.previous === null) {
       // The run created this environment: leave it stopped rather than serving a demo build.
-      const stopped = await call(`/application-environments/${created.environmentId}/stop`, { method: 'POST', as: config.developerEmail, body: {} });
-      step('environment the run created is stopped', stopped.status === 200 ? 'passed' : 'warning', `HTTP ${stopped.status}`);
+      const own = await environmentTheRunCreated(created, { projectId: facts.project?.id, listed: environmentsOfTheProject });
+      if (own) {
+        const stopped = await call(`/application-environments/${own}/stop`, { method: 'POST', as: config.developerEmail, body: {} });
+        step('environment the run created is stopped', stopped.status === 200 ? 'passed' : 'warning', `HTTP ${stopped.status}`);
+      }
       created.restored = true;
     }
     const notes = await cleanup({ keep, mockRun }).catch((error) => [`cleanup failed: ${describe(error)}`]);
