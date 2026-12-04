@@ -2,6 +2,10 @@ import {
   createOperationProcessor,
   executeDockerInventory,
   executeBuildOperation,
+  executeGitBuildOperation,
+  agentCapabilities,
+  isGitBuildEnabled,
+  registeredAllowedRoots,
   runWebSocketLoop,
 } from '../../../tools/workstation-agent.mjs';
 import {
@@ -17,8 +21,44 @@ import {
   rmSync,
   truncateSync,
   realpathSync,
+  mkdtempSync,
+  readdirSync,
+  existsSync,
 } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
+
+const GIT_REPOSITORY = 'https://git.company.local/team/app.git';
+const GIT_COMMIT_SHA = 'abcdef0123456789abcdef0123456789abcdef01';
+
+interface CommandCall {
+  command: string;
+  args: string[];
+  env: Record<string, string | undefined> | undefined;
+}
+
+function scriptedGitRunCommand(calls: CommandCall[], options: { revParseSha?: string; dockerOutput?: string; dockerError?: string } = {}) {
+  return jest.fn(async (
+    command: string,
+    args: string[],
+    runOptions: { timeoutMs?: number; env?: Record<string, string | undefined> } = {}
+  ) => {
+    calls.push({ command, args, env: runOptions.env });
+    if (command === 'git' && args.includes('clone')) {
+      const cloneDir = args[args.length - 1];
+      mkdirSync(join(cloneDir, '.git'), { recursive: true });
+      writeFileSync(join(cloneDir, 'Dockerfile'), 'FROM alpine:3.20\n');
+      writeFileSync(join(cloneDir, 'app.txt'), 'hello');
+      return 'Cloning into progress';
+    }
+    if (command === 'git' && args.includes('checkout')) return '';
+    if (command === 'git' && args.includes('rev-parse')) return `${options.revParseSha || GIT_COMMIT_SHA}\n`;
+    if (command === 'docker') {
+      if (options.dockerError) throw new Error(options.dockerError);
+      return options.dockerOutput || 'Successfully built app:pinned';
+    }
+    throw new Error(`unexpected command: ${command} ${args.join(' ')}`);
+  });
+}
 
 function operation(overrides: Record<string, unknown> = {}) {
   return {
@@ -169,7 +209,7 @@ describe('workstation Agent v1', () => {
     expect(sleep).toHaveBeenCalledTimes(1);
   });
 
-  it('builds a controlled image and returns context metadata', async () => {
+  it('builds the exact request shape the agent-docker provider sends', async () => {
     const workspaceRoot = resolve(tmpdir(), `agent-build-${Date.now()}`);
     mkdirSync(workspaceRoot, { recursive: true });
     const dockerfilePath = resolve(workspaceRoot, 'Dockerfile');
@@ -187,12 +227,14 @@ describe('workstation Agent v1', () => {
 
       const result = await executeBuildOperation({
         request: {
-          workspaceRoot,
+          workspaceId: 'ws-1',
+          rootReference: workspaceRoot,
           dockerfile: 'Dockerfile',
           tag: 'app:v2',
-          sourceRevision: 'abc123',
+          sourceImage: 'delivery-workspace:v2',
+          contextDigestSeed: 'deadbeef',
         },
-      }, runCommand);
+      }, runCommand, { allowedRoots: [workspaceRoot] });
 
       expect(capturedArgs[0]).toBe('build');
       expect(capturedArgs).toContain('--file');
@@ -202,7 +244,6 @@ describe('workstation Agent v1', () => {
       expect(capturedArgs).toContain(resolvedRoot);
       expect(capturedArgs).not.toContain('--target');
       expect(result.sourceImage).toBe('app:v2');
-      expect(result.sourceRevision).toBe('abc123');
       expect(result.contextDigest).toMatch(/^[a-f0-9]{64}$/);
       expect(result.dockerfile).toBe(resolvedDockerfile);
       expect(result.builtAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
@@ -210,6 +251,42 @@ describe('workstation Agent v1', () => {
       expect(runCommand).toHaveBeenCalledTimes(1);
     } finally {
       rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('builds only from roots the agent registered locally and never trusts raw server paths', async () => {
+    const workspaceRoot = resolve(tmpdir(), `agent-build-reg-${Date.now()}`);
+    const outsideRoot = resolve(tmpdir(), `agent-build-unreg-${Date.now()}`);
+    mkdirSync(workspaceRoot, { recursive: true });
+    mkdirSync(outsideRoot, { recursive: true });
+    writeFileSync(resolve(workspaceRoot, 'Dockerfile'), 'FROM alpine:3.20\n');
+    writeFileSync(resolve(outsideRoot, 'Dockerfile'), 'FROM alpine:3.20\n');
+
+    try {
+      // An existing path is still rejected when the agent did not register it.
+      await expect(executeBuildOperation({
+        request: { rootReference: outsideRoot, dockerfile: 'Dockerfile', tag: 'x' },
+      }, jest.fn(), { allowedRoots: [workspaceRoot] })).rejects.toThrow('not registered');
+
+      // Requests without a rootReference never fall back to a raw path.
+      await expect(executeBuildOperation({
+        request: { workspaceRoot: outsideRoot, dockerfile: 'Dockerfile', tag: 'x' },
+      }, jest.fn(), { allowedRoots: [workspaceRoot] })).rejects.toThrow('rootReference');
+
+      // Registered roots are matched exactly: only the identical entry matches,
+      // a similar trailing-slash entry does not.
+      const runCommand = jest.fn(async () => 'ok');
+      await executeBuildOperation({
+        request: { rootReference: workspaceRoot, dockerfile: 'Dockerfile', tag: 'x' },
+      }, runCommand, { allowedRoots: [workspaceRoot, `${workspaceRoot}/`] });
+      expect(runCommand).toHaveBeenCalledTimes(1);
+
+      await expect(executeBuildOperation({
+        request: { rootReference: `${workspaceRoot}/`, dockerfile: 'Dockerfile', tag: 'x' },
+      }, jest.fn(), { allowedRoots: [workspaceRoot] })).rejects.toThrow('not registered');
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+      rmSync(outsideRoot, { recursive: true, force: true });
     }
   });
 
@@ -223,16 +300,16 @@ describe('workstation Agent v1', () => {
 
     try {
       await expect(executeBuildOperation({
-        request: { workspaceRoot, dockerfile: '/etc/passwd', tag: 'x' },
-      }, jest.fn())).rejects.toThrow('dockerfile');
+        request: { rootReference: workspaceRoot, dockerfile: '/etc/passwd', tag: 'x' },
+      }, jest.fn(), { allowedRoots: [workspaceRoot] })).rejects.toThrow('dockerfile');
 
       await expect(executeBuildOperation({
-        request: { workspaceRoot, dockerfile: '../outside.txt', tag: 'x' },
-      }, jest.fn())).rejects.toThrow();
+        request: { rootReference: workspaceRoot, dockerfile: '../outside.txt', tag: 'x' },
+      }, jest.fn(), { allowedRoots: [workspaceRoot] })).rejects.toThrow();
 
       await expect(executeBuildOperation({
-        request: { workspaceRoot, dockerfile: 'escape-link', tag: 'x' },
-      }, jest.fn())).rejects.toThrow();
+        request: { rootReference: workspaceRoot, dockerfile: 'escape-link', tag: 'x' },
+      }, jest.fn(), { allowedRoots: [workspaceRoot] })).rejects.toThrow();
     } finally {
       rmSync(workspaceRoot, { recursive: true, force: true });
       rmSync(outsideRoot, { recursive: true, force: true });
@@ -249,8 +326,8 @@ describe('workstation Agent v1', () => {
 
     try {
       await expect(executeBuildOperation({
-        request: { workspaceRoot, dockerfile: 'Dockerfile', tag: 'x' },
-      }, jest.fn())).rejects.toThrow('200 MiB');
+        request: { rootReference: workspaceRoot, dockerfile: 'Dockerfile', tag: 'x' },
+      }, jest.fn(), { allowedRoots: [workspaceRoot] })).rejects.toThrow('200 MiB');
     } finally {
       rmSync(workspaceRoot, { recursive: true, force: true });
     }
@@ -262,8 +339,8 @@ describe('workstation Agent v1', () => {
     try {
       const runCommand = jest.fn(async () => 'password=super-secret token=abc123 api_key=xyz');
       const result = await executeBuildOperation({
-        request: { workspaceRoot: smallRoot, dockerfile: 'Dockerfile', tag: 'x' },
-      }, runCommand);
+        request: { rootReference: smallRoot, dockerfile: 'Dockerfile', tag: 'x' },
+      }, runCommand, { allowedRoots: [smallRoot] });
       const logText = Array.isArray(result.logs) ? result.logs.join('\n') : String(result.logs);
       expect(logText).not.toContain('super-secret');
       expect(logText).not.toContain('abc123');
@@ -310,8 +387,8 @@ describe('workstation Agent v1', () => {
       const repeatCount = Math.ceil((BUILD_LOG_MAX_BYTES + 1024) / Buffer.byteLength(multibyteChar));
       const runCommand = jest.fn(async () => `${multibyteChar.repeat(repeatCount)}END_MARKER`);
       const result = await executeBuildOperation({
-        request: { workspaceRoot, dockerfile: 'Dockerfile', tag: 'x' },
-      }, runCommand);
+        request: { rootReference: workspaceRoot, dockerfile: 'Dockerfile', tag: 'x' },
+      }, runCommand, { allowedRoots: [workspaceRoot] });
 
       const logText = Array.isArray(result.logs) ? result.logs.join('\n') : String(result.logs);
       expect(Buffer.byteLength(logText)).toBeLessThanOrEqual(BUILD_LOG_MAX_BYTES);
@@ -335,8 +412,8 @@ describe('workstation Agent v1', () => {
         'api_key=xyz',
       ].join(' '));
       const result = await executeBuildOperation({
-        request: { workspaceRoot, dockerfile: 'Dockerfile', tag: 'x' },
-      }, runCommand);
+        request: { rootReference: workspaceRoot, dockerfile: 'Dockerfile', tag: 'x' },
+      }, runCommand, { allowedRoots: [workspaceRoot] });
 
       const logText = Array.isArray(result.logs) ? result.logs.join('\n') : String(result.logs);
       expect(logText).not.toContain('secret');
@@ -351,8 +428,8 @@ describe('workstation Agent v1', () => {
 
   it('rejects filesystem-root workspace', async () => {
     await expect(executeBuildOperation({
-      request: { workspaceRoot: '/', dockerfile: 'Dockerfile', tag: 'x' },
-    }, jest.fn())).rejects.toThrow('filesystem root');
+      request: { rootReference: '/', dockerfile: 'Dockerfile', tag: 'x' },
+    }, jest.fn(), { allowedRoots: ['/'] })).rejects.toThrow('filesystem root');
   });
 
   it('redacts unquoted secrets containing apostrophes', async () => {
@@ -363,8 +440,8 @@ describe('workstation Agent v1', () => {
     try {
       const runCommand = jest.fn(async () => 'DB_PASSWORD=O\'Brien other=data');
       const result = await executeBuildOperation({
-        request: { workspaceRoot, dockerfile: 'Dockerfile', tag: 'x' },
-      }, runCommand);
+        request: { rootReference: workspaceRoot, dockerfile: 'Dockerfile', tag: 'x' },
+      }, runCommand, { allowedRoots: [workspaceRoot] });
 
       const logText = Array.isArray(result.logs) ? result.logs.join('\n') : String(result.logs);
       expect(logText).not.toContain("O'Brien");
@@ -374,5 +451,186 @@ describe('workstation Agent v1', () => {
     } finally {
       rmSync(workspaceRoot, { recursive: true, force: true });
     }
+  });
+
+  it('does not pass git credentials to logs subprocess environments or operation results', async () => {
+    const credentialDir = mkdtempSync(join(tmpdir(), 'git-runner-creds-'));
+    writeFileSync(join(credentialDir, 'team-app'), 'https://builder:token123@git.company.local\n', { mode: 0o600 });
+    const tmpBefore = readdirSync(tmpdir()).filter((entry) => entry.startsWith('git-build-'));
+    const calls: CommandCall[] = [];
+    const runCommand = scriptedGitRunCommand(calls, {
+      dockerOutput: 'clone context https://builder:token123@git.company.local leaked into build output',
+    });
+
+    try {
+      const result = await executeGitBuildOperation({
+        operationType: 'image.build.git',
+        request: {
+          repository: GIT_REPOSITORY,
+          commitSha: GIT_COMMIT_SHA,
+          credentialRef: 'team-app',
+          dockerfile: 'Dockerfile',
+          tag: 'app:pinned',
+        },
+      }, runCommand, { gitBuildsEnabled: true, credentialDir });
+
+      // The resolved credential never appears in process arguments; git receives a file transport.
+      const argvText = JSON.stringify(calls.map((call) => call.args));
+      expect(argvText).not.toContain('token123');
+      expect(argvText).toContain('credential.helper=store --file=');
+
+      // The resolved credential never appears in any subprocess environment.
+      for (const call of calls) {
+        const envText = JSON.stringify([Object.keys(call.env || {}), Object.values(call.env || {})]);
+        expect(envText).not.toContain('token123');
+      }
+
+      // Git runs without the runner user's own config and without interactive prompts.
+      for (const call of calls.filter((item) => item.command === 'git')) {
+        expect(call.env?.GIT_TERMINAL_PROMPT).toBe('0');
+        expect(call.env?.GIT_CONFIG_GLOBAL).toBe('/dev/null');
+        expect(call.env?.GIT_CONFIG_SYSTEM).toBe('/dev/null');
+      }
+
+      // The resolved credential never appears in the operation result or its logs.
+      const resultText = JSON.stringify(result);
+      expect(resultText).not.toContain('token123');
+      expect(result.logs.join('\n')).toContain('[REDACTED]');
+      expect(result.sourceRevision).toBe(GIT_COMMIT_SHA);
+      expect(Object.keys(result).sort()).toEqual([
+        'builtAt', 'contextDigest', 'dockerfile', 'logs', 'sourceImage', 'sourceRevision',
+      ]);
+
+      // No git-build scratch directory survives the operation.
+      const tmpAfter = readdirSync(tmpdir()).filter((entry) => entry.startsWith('git-build-'));
+      expect(tmpAfter.filter((entry) => !tmpBefore.includes(entry))).toEqual([]);
+    } finally {
+      rmSync(credentialDir, { recursive: true, force: true });
+    }
+  });
+
+  it('submodules remain disabled and build contexts are cleaned after completion', async () => {
+    const calls: CommandCall[] = [];
+    const runCommand = scriptedGitRunCommand(calls);
+    let cloneDir = '';
+
+    const result = await executeGitBuildOperation({
+      operationType: 'image.build.git',
+      request: {
+        repository: GIT_REPOSITORY,
+        commitSha: GIT_COMMIT_SHA,
+        dockerfile: 'Dockerfile',
+        tag: 'app:pinned',
+      },
+    }, runCommand, { gitBuildsEnabled: true });
+
+    const cloneCall = calls.find((call) => call.args.includes('clone'))!;
+    cloneDir = cloneCall.args[cloneCall.args.length - 1];
+    const cloneCalls = calls.filter((call) => call.command === 'git');
+    expect(cloneCalls.length).toBeGreaterThan(0);
+    for (const call of cloneCalls) {
+      expect(call.args).not.toContain('submodule');
+      expect(call.args).not.toContain('submodule update');
+    }
+    expect(cloneCalls[0].args).toContain('submodule.recurse=false');
+    expect(cloneCalls[0].args).toContain('--no-checkout');
+    expect(cloneCalls[0].args).toContain('--no-recurse-submodules');
+
+    expect(result.contextDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(existsSync(cloneDir)).toBe(false);
+
+    // The scratch context is cleaned up even when the docker build fails.
+    const failingCalls: CommandCall[] = [];
+    const failingCommand = scriptedGitRunCommand(failingCalls, { dockerError: 'docker build failed' });
+    await expect(executeGitBuildOperation({
+      operationType: 'image.build.git',
+      request: {
+        repository: GIT_REPOSITORY,
+        commitSha: GIT_COMMIT_SHA,
+        dockerfile: 'Dockerfile',
+        tag: 'app:pinned',
+      },
+    }, failingCommand, { gitBuildsEnabled: true })).rejects.toThrow('docker build failed');
+    const failedCloneDir = failingCalls.find((call) => call.args.includes('clone'))!.args.slice(-1)[0];
+    expect(existsSync(failedCloneDir)).toBe(false);
+  });
+
+  it('verifies the pinned commit before building and refuses unknown credentials', async () => {
+    const calls: CommandCall[] = [];
+    const wrongHead = scriptedGitRunCommand(calls, { revParseSha: '0123456789abcdef0123456789abcdef01234567' });
+    await expect(executeGitBuildOperation({
+      operationType: 'image.build.git',
+      request: {
+        repository: GIT_REPOSITORY,
+        commitSha: GIT_COMMIT_SHA,
+        dockerfile: 'Dockerfile',
+        tag: 'app:pinned',
+      },
+    }, wrongHead, { gitBuildsEnabled: true })).rejects.toThrow('does not match');
+    expect(calls.filter((call) => call.command === 'docker')).toHaveLength(0);
+
+    const credentialDir = mkdtempSync(join(tmpdir(), 'git-runner-creds-'));
+    try {
+      const emptyDir = credentialDir;
+      await expect(executeGitBuildOperation({
+        operationType: 'image.build.git',
+        request: {
+          repository: GIT_REPOSITORY,
+          commitSha: GIT_COMMIT_SHA,
+          credentialRef: 'missing-credential',
+          dockerfile: 'Dockerfile',
+          tag: 'app:pinned',
+        },
+      }, jest.fn(), { gitBuildsEnabled: true, credentialDir: emptyDir })).rejects.toThrow('credentialRef');
+
+      await expect(executeGitBuildOperation({
+        operationType: 'image.build.git',
+        request: {
+          repository: GIT_REPOSITORY,
+          commitSha: GIT_COMMIT_SHA,
+          credentialRef: '../team-app',
+          dockerfile: 'Dockerfile',
+          tag: 'app:pinned',
+        },
+      }, jest.fn(), { gitBuildsEnabled: true, credentialDir })).rejects.toThrow('credentialRef');
+
+      await expect(executeGitBuildOperation({
+        operationType: 'image.build.git',
+        request: {
+          repository: GIT_REPOSITORY,
+          commitSha: GIT_COMMIT_SHA,
+          credentialRef: 'team-app',
+          dockerfile: 'Dockerfile',
+          tag: 'app:pinned',
+        },
+      }, jest.fn(), { gitBuildsEnabled: true })).rejects.toThrow('AGENT_GIT_CREDENTIAL_DIR');
+    } finally {
+      rmSync(credentialDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not advertise or accept the git build capability unless enabled on the agent process', async () => {
+    expect(agentCapabilities(false)).toEqual(['image.push', 'image.build', 'docker.inventory']);
+    expect(agentCapabilities(true)).toContain('image.build.git');
+    expect(agentCapabilities(isGitBuildEnabled())).toEqual(agentCapabilities(false));
+
+    const rejected = await executeGitBuildOperation({
+      operationType: 'image.build.git',
+      request: {
+        repository: GIT_REPOSITORY,
+        commitSha: GIT_COMMIT_SHA,
+        dockerfile: 'Dockerfile',
+        tag: 'app:pinned',
+      },
+    }, jest.fn(), { gitBuildsEnabled: false }).catch((error: Error) => error.message);
+    expect(rejected).toContain('git build capability is not enabled');
+  });
+
+  it('registers allowed roots from repeatable options and the environment list', () => {
+    const argv = ['node', 'workstation-agent.mjs', '--allowed-root', ' /srv/work-a ', '--endpoint', 'http://x', '--allowed-root', '/srv/work-b'];
+    const env = { AGENT_ALLOWED_ROOTS: '/srv/work-b, /srv/work-c ,' };
+    expect(registeredAllowedRoots({ argv, env })).toEqual(['/srv/work-a', '/srv/work-b', '/srv/work-c']);
+    expect(registeredAllowedRoots({ argv: [], env: {} })).toEqual([]);
+    expect(() => registeredAllowedRoots({ argv: [], env: { AGENT_ALLOWED_ROOTS: 'relative/path' } })).toThrow('absolute');
   });
 });

@@ -1,20 +1,20 @@
-import { createHash, randomBytes } from 'crypto';
+import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { ReliableOperationsStore, reliableOperationsStore } from '../operations/store';
 import { OperationOrchestrator, operationOrchestrator } from '../operations/orchestrator';
 import { applicationEnvironmentService } from '../applicationEnvironments/service';
 import { imagePushService } from '../imagePush';
-import { workspaceService } from '../workspaces';
 import { store } from '../store';
 import { assertApiTokenProject } from '../../middleware/auth';
 import { canAccessProject } from '../accessControl';
 import { runtimeConfig } from '../../config/platform';
-import type { DeliveryRun, Operation } from '../operations/types';
+import type { DeliveryBuildInfo, DeliveryRun, DeliverySource } from '../operations/types';
 import type { AuthUser, ImagePushPrecheckReport, ImagePushTask } from '../../types';
 import type { WorkspaceForDelivery } from '../workspaces';
 import type { UatApplicationConfig } from '../applicationEnvironments/manifests';
 import { AgentDockerBuildProvider } from './agentDocker';
-import type { BuildProvider, CreateDeliveryInput, DeliveryResult } from './types';
+import { GitBuildError, GitBuildProvider } from './gitRunner';
+import type { BuildProvider, CreateDeliveryInput, DeliveryResult, GitSourceInput } from './types';
 
 interface PushService {
   runPushPrecheck(input: {
@@ -79,6 +79,35 @@ function readWorkspace(store: ReliableOperationsStore, id: string): WorkspaceFor
   return ws as WorkspaceForDelivery;
 }
 
+/**
+ * Normalizes the optional git source into its persisted shape. Malformed input is
+ * rejected synchronously; policy rejections (unconfigured runner, non-allowlisted
+ * repository, non-full SHA) happen in the GitBuildProvider and fail the run with
+ * a structured non-retryable error.
+ */
+function normalizeGitSource(raw?: GitSourceInput): { source: DeliverySource; build: DeliveryBuildInfo } | undefined {
+  if (!raw) return undefined;
+  if (
+    raw.kind !== 'git'
+    || typeof raw.repository !== 'string' || !raw.repository.trim()
+    || typeof raw.commitSha !== 'string' || !raw.commitSha.trim()
+  ) {
+    throw new DeliveryError('source must describe a git repository and commit', 400);
+  }
+  const source: DeliverySource = {
+    kind: 'git',
+    repository: raw.repository,
+    commitSha: raw.commitSha,
+    ...(raw.credentialRef ? { credentialRef: raw.credentialRef } : {}),
+  };
+  const build: DeliveryBuildInfo = {
+    provider: 'git-runner',
+    dockerfile: raw.dockerfile || 'Dockerfile',
+    ...(raw.target ? { target: raw.target } : {}),
+  };
+  return { source, build };
+}
+
 function requireProjectAccess(user: AuthUser, projectId: string, action: 'read' | 'write'): void {
   if (!assertApiTokenProject(user, projectId)) {
     throw new DeliveryError('Project access denied', 403);
@@ -90,6 +119,7 @@ function requireProjectAccess(user: AuthUser, projectId: string, action: 'read' 
 
 export class DeliveryService {
   private readonly buildProvider: BuildProvider;
+  private readonly gitBuildProvider: BuildProvider;
   private readonly pushLocks = new Map<string, Promise<DeliveryResult>>();
 
   constructor(
@@ -97,19 +127,27 @@ export class DeliveryService {
     private readonly orchestrator: OperationOrchestrator = operationOrchestrator,
     buildProvider?: BuildProvider,
     private readonly envService = applicationEnvironmentService,
-    private readonly pushService: PushService = imagePushService
+    private readonly pushService: PushService = imagePushService,
+    gitBuildProvider?: BuildProvider
   ) {
     this.buildProvider = buildProvider || new AgentDockerBuildProvider(this.orchestrator);
+    this.gitBuildProvider = gitBuildProvider || new GitBuildProvider(this.orchestrator);
+  }
+
+  private buildProviderFor(run: Pick<DeliveryRun, 'source'>): BuildProvider {
+    return run.source?.kind === 'git' ? this.gitBuildProvider : this.buildProvider;
   }
 
   async createDelivery(input: CreateDeliveryInput): Promise<DeliveryResult> {
     const workspace = readWorkspace(this.operationsStore, input.workspaceId);
     requireProjectAccess(input.user, workspace.projectId, 'write');
+    const sourceInfo = normalizeGitSource(input.source);
 
     const request = {
       workspaceId: workspace.id,
       config: this.redactedConfig(input.config),
       tag: input.tag,
+      source: sourceInfo?.source,
     };
     const requestHash = hashRequest(request);
     const scope = `delivery:${workspace.projectId}`;
@@ -139,6 +177,7 @@ export class DeliveryService {
       updatedAt: nowIso(),
       tag: input.tag,
       config: this.redactedConfig(input.config) as unknown as Record<string, unknown>,
+      ...(sourceInfo ? { source: sourceInfo.source, build: sourceInfo.build } : {}),
     };
 
     this.operationsStore.update((state) => {
@@ -146,7 +185,7 @@ export class DeliveryService {
     });
 
     try {
-      const buildOperation = await this.buildProvider.start(run, workspace, input.user);
+      const buildOperation = await this.buildProviderFor(run).start(run, workspace, input.user);
       run.buildOperationId = buildOperation.id;
       this.operationsStore.update((state) => {
         const index = state.deliveryRuns.findIndex((item) => item.id === run.id);
@@ -156,11 +195,16 @@ export class DeliveryService {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Build provider failed to start';
+      const policyRejected = error instanceof GitBuildError;
       const failed = this.updateRun(run.id, {
         status: 'failed',
         stage: 'complete',
         completedAt: nowIso(),
-        error: { code: 'build_start_failed', message, retryable: true },
+        error: {
+          code: policyRejected ? error.code : 'build_start_failed',
+          message,
+          retryable: !policyRejected,
+        },
       });
       this.emitNotification(failed, 'deliveries', '交付失败', message, 'error');
       return this.toResult(failed);
@@ -262,7 +306,7 @@ export class DeliveryService {
       error: undefined,
     });
 
-    const buildOperation = await this.buildProvider.start(updated, workspace, user);
+    const buildOperation = await this.buildProviderFor(updated).start(updated, workspace, user);
     this.updateRun(run.id, { buildOperationId: buildOperation.id, updatedAt: nowIso() });
 
     return this.toResult(this.updateRun(run.id, {}));
@@ -471,8 +515,8 @@ export class DeliveryService {
     const imageRecord = task?.imageId ? store.getImageById(task.imageId) : undefined;
     const image = imageRecord?.fullName || `${runtimeConfig.harborEndpoint}/${project.harborProjectId || workspace.projectId}/${sanitizeName(workspace.name)}:${run.tag || 'latest'}`;
     const imageDigest = imageRecord?.digest;
-    const sourceRevision = run.tag || 'latest';
-    const tag = sourceRevision;
+    const sourceRevision = run.source?.kind === 'git' ? run.source.commitSha : (run.tag || 'latest');
+    const tag = run.tag || sourceRevision;
 
     const env = await this.envService.getOrCreateUat({ projectId: workspace.projectId, user: this.systemUser(run.createdBy) });
 
@@ -493,7 +537,7 @@ export class DeliveryService {
       updatedAt: nowIso(),
     });
 
-    return this.applyAndVerify(updated, env.id, version.id, workspace.projectId);
+    return this.applyAndVerify(updated, env.id, version.id);
   }
 
   private async handleVerifyStage(run: DeliveryRun): Promise<DeliveryResult> {
@@ -511,10 +555,10 @@ export class DeliveryService {
     }
 
     // Verification was interrupted before completion; resume apply and verify.
-    return this.applyAndVerify(run, run.environmentId, run.versionId, run.projectId);
+    return this.applyAndVerify(run, run.environmentId, run.versionId);
   }
 
-  private async applyAndVerify(run: DeliveryRun, environmentId: string, versionId: string, projectId?: string): Promise<DeliveryResult> {
+  private async applyAndVerify(run: DeliveryRun, environmentId: string, versionId: string): Promise<DeliveryResult> {
     const config = (run.config as UatApplicationConfig | undefined)
       || { appName: 'app', port: 8080, replicas: 1, healthPath: '/health', protocol: 'http' as const };
 

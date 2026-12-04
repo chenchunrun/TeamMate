@@ -13,6 +13,7 @@ router.post(
   [
     body('workspaceId').notEmpty().withMessage('workspaceId is required'),
     body('config').isObject().withMessage('config is required'),
+    body('source').optional().isObject().withMessage('source must be an object'),
   ],
   async (req: AuthRequest, res: Response) => {
     const errors = validationResult(req);
@@ -30,6 +31,7 @@ router.post(
         user: req.user!,
         idempotencyKey: req.header('Idempotency-Key'),
         tag: req.body.tag,
+        source: req.body.source,
       });
 
       return res.status(202).json({

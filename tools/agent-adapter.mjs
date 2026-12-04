@@ -89,6 +89,8 @@ export async function runAgentTool(toolName, input = {}, rawOptions = {}) {
           workspaceId: input.workspaceId,
           config: input.config,
           tag: input.tag,
+          // Optional pinned-git source; workspace deliveries stay unchanged.
+          ...(input.source !== undefined ? { source: input.source } : {}),
         },
       });
     case 'delivery_status':

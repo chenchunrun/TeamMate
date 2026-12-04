@@ -35,7 +35,7 @@ export type OperationStatus =
   | 'failed'
   | 'cancelled';
 
-export type OperationType = 'docker.inventory' | 'image.build' | 'image.push' | 'migration.apply' | 'migration.verify';
+export type OperationType = 'docker.inventory' | 'image.build' | 'image.build.git' | 'image.push' | 'migration.apply' | 'migration.verify';
 
 export interface Operation {
   id: string;
@@ -154,6 +154,20 @@ export interface EnvironmentVersion {
   verifiedAt?: string;
 }
 
+/**
+ * Where a delivery builds from. Workspace deliveries created before git sources
+ * existed carry no `source` at all and keep their historical persisted shape.
+ */
+export type DeliverySource =
+  | { kind: 'workspace'; workspaceId: string; environmentId: string; revision?: string }
+  | { kind: 'git'; repository: string; commitSha: string; credentialRef?: string };
+
+export interface DeliveryBuildInfo {
+  provider: 'agent-docker' | 'git-runner';
+  dockerfile?: string;
+  target?: string;
+}
+
 export interface DeliveryRun {
   id: string;
   workspaceId: string;
@@ -172,6 +186,8 @@ export interface DeliveryRun {
   pushTaskId?: string;
   tag?: string;
   config?: Record<string, unknown>;
+  source?: DeliverySource;
+  build?: DeliveryBuildInfo;
   error?: { code: string; message: string; retryable: boolean };
 }
 

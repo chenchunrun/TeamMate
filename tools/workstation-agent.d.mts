@@ -14,7 +14,8 @@ export function createOperationProcessor(options: {
 
 export function executeBuildOperation(
   operation: { request: Record<string, unknown> },
-  runCommand?: (command: string, args: string[], options?: { timeoutMs?: number }) => Promise<string>
+  runCommand?: (command: string, args: string[], options?: { timeoutMs?: number; env?: Record<string, string | undefined> }) => Promise<string>,
+  options?: { allowedRoots?: string[] }
 ): Promise<{
   sourceImage: string;
   contextDigest: string;
@@ -23,6 +24,31 @@ export function executeBuildOperation(
   builtAt: string;
   logs: string[];
 }>;
+
+export function executeGitBuildOperation(
+  operation: { operationType?: string; request: Record<string, unknown> },
+  runCommand?: (command: string, args: string[], options?: { timeoutMs?: number; env?: Record<string, string | undefined> }) => Promise<string>,
+  options?: { gitBuildsEnabled?: boolean; credentialDir?: string }
+): Promise<{
+  sourceImage: string;
+  contextDigest: string;
+  sourceRevision: string;
+  dockerfile: string;
+  builtAt: string;
+  logs: string[];
+}>;
+
+export function agentCapabilities(gitBuildsEnabled?: boolean): string[];
+
+export function isGitBuildEnabled(options?: {
+  argv?: string[];
+  env?: Record<string, string | undefined>;
+}): boolean;
+
+export function registeredAllowedRoots(options?: {
+  argv?: string[];
+  env?: Record<string, string | undefined>;
+}): string[];
 
 export function executeDockerInventory(
   runCommand: (command: string, args: string[]) => Promise<string>,

@@ -39,6 +39,15 @@ const inputShapes = {
     workspaceId: z.string().min(1),
     config: z.record(z.any()),
     tag: z.string().optional(),
+    source: z.object({
+      kind: z.literal('git'),
+      repository: z.string().min(1),
+      commitSha: z.string().regex(/^[0-9a-f]{40}$/, 'commitSha must be a full 40-character git commit SHA'),
+      // A store name the runner resolves locally; never a credential value.
+      credentialRef: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/).optional(),
+      dockerfile: z.string().min(1).optional(),
+      target: z.string().min(1).optional(),
+    }).optional(),
   },
   delivery_status: idOnly,
   delivery_cancel: idOnly,

@@ -2,9 +2,10 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, readdir, readFile, readlink, realpath } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { isAbsolute, normalize, relative, resolve, sep } from 'node:path';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import {
   AGENT_PROTOCOL_VERSION,
   BUILD_CONTEXT_MAX_BYTES,
@@ -12,6 +13,16 @@ import {
   BUILD_TIMEOUT_MS,
   normalizeAgentClientType,
 } from './agent-protocol.mjs';
+
+const GIT_BUILD_CAPABILITY = 'image.build.git';
+const CREDENTIAL_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const GIT_COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
+const GIT_ISOLATED_ENV = {
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_SYSTEM: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_TERMINAL_PROMPT: '0',
+};
 
 function parseArgs(argv) {
   const args = {};
@@ -36,7 +47,7 @@ async function sendHeartbeat(endpoint, environmentId, token, meta = {}) {
       ...(meta.clientType ? { clientType: meta.clientType } : {}),
       ...(meta.userAgent ? { userAgent: meta.userAgent } : {}),
       protocolVersion: AGENT_PROTOCOL_VERSION,
-      capabilities: ['image.push', 'image.build', 'docker.inventory'],
+      capabilities: agentCapabilities(meta.gitBuildsEnabled),
     }),
   });
   const payload = await response.json().catch(() => ({}));
@@ -61,9 +72,9 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function runCommand(command, args, { stdin, timeoutMs } = {}) {
+function runCommand(command, args, { stdin, timeoutMs, env } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { env: process.env });
+    const child = spawn(command, args, { env: env || process.env });
     let output = '';
     let killed = false;
     const timer = timeoutMs ? setTimeout(() => {
@@ -98,6 +109,58 @@ function isRetryablePushError(message) {
   return lower.includes('timeout') || lower.includes('timed out') || lower.includes('connection reset')
     || lower.includes('temporarily unavailable') || lower.includes('tls handshake timeout')
     || lower.includes('eof') || lower.includes('network');
+}
+
+function truthyEnvValue(value) {
+  return ['1', 'true', 'yes', 'on'].includes(String(value || '').toLowerCase());
+}
+
+/**
+ * The git build capability is opt-in per agent process. A normal developer
+ * workstation agent never advertises or accepts it.
+ */
+export function isGitBuildEnabled({ argv = process.argv, env = process.env } = {}) {
+  return argv.includes('--enable-git-builds') || truthyEnvValue(env.AGENT_ENABLE_GIT_BUILDS);
+}
+
+export function agentCapabilities(gitBuildsEnabled = isGitBuildEnabled()) {
+  const capabilities = ['image.push', 'image.build', 'docker.inventory'];
+  if (gitBuildsEnabled) capabilities.push(GIT_BUILD_CAPABILITY);
+  return capabilities;
+}
+
+function collectRepeatedArg(argv, flag) {
+  const values = [];
+  for (let i = 2; i < argv.length; i += 1) {
+    if (argv[i] === flag) {
+      const value = argv[i + 1];
+      if (typeof value === 'string' && value) values.push(value);
+      i += 1;
+    }
+  }
+  return values;
+}
+
+/**
+ * Workspace roots registered locally on this agent (repeatable `--allowed-root`
+ * options plus the comma-separated AGENT_ALLOWED_ROOTS environment variable).
+ * The server only ever names one of these; it never supplies a raw path the
+ * agent has to trust.
+ */
+export function registeredAllowedRoots({ argv = process.argv, env = process.env } = {}) {
+  const entries = [...collectRepeatedArg(argv, '--allowed-root')];
+  for (const value of String(env.AGENT_ALLOWED_ROOTS || '').split(',')) {
+    const entry = value.trim();
+    if (entry) entries.push(entry);
+  }
+  const roots = [];
+  for (const entry of entries.map((item) => item.trim()).filter(Boolean)) {
+    if (!isAbsolute(entry)) {
+      throw new Error(`allowed roots must be absolute paths: ${entry}`);
+    }
+    roots.push(entry);
+  }
+  return Array.from(new Set(roots));
 }
 
 async function executePushTask(operation, runCommandFn) {
@@ -239,36 +302,156 @@ async function measureAndDigestContext(rootReal) {
   return { size, digest: hash.digest('hex') };
 }
 
-export async function executeBuildOperation(operation, runCommandFn = runCommand) {
-  const task = operation.request || {};
-  const workspaceRoot = String(task.workspaceRoot || '');
-  const dockerfile = String(task.dockerfile || '');
-  const tag = String(task.tag || '');
-  const target = task.target ? String(task.target) : undefined;
-  const sourceRevision = task.sourceRevision ? String(task.sourceRevision) : '';
+/**
+ * The single place that runs `docker build` and produces the BuildResult, so
+ * workspace builds and git builds yield the same shape and downstream state.
+ */
+async function buildContextImage(context, runCommandFn) {
+  const { digest: contextDigest } = await measureAndDigestContext(context.rootReal);
 
-  if (!workspaceRoot) throw new Error('image.build requires workspaceRoot');
-  if (!dockerfile) throw new Error('image.build requires dockerfile');
-  if (!tag) throw new Error('image.build requires tag');
-
-  const { rootReal, dockerfileReal } = await resolveBuildContext(workspaceRoot, dockerfile);
-  const { digest: contextDigest } = await measureAndDigestContext(rootReal);
-
-  const args = ['build', '--file', dockerfileReal, '--tag', tag];
-  if (target) args.push('--target', target);
-  args.push(rootReal);
+  const args = ['build', '--file', context.dockerfileReal, '--tag', context.tag];
+  if (context.target) args.push('--target', context.target);
+  args.push(context.rootReal);
 
   const output = await runCommandFn('docker', args, { timeoutMs: BUILD_TIMEOUT_MS });
   const logs = truncateLogs(redactBuildLogs(output));
 
   return {
-    sourceImage: tag,
+    sourceImage: context.tag,
     contextDigest,
-    sourceRevision,
-    dockerfile: dockerfileReal,
+    sourceRevision: context.sourceRevision || '',
+    dockerfile: context.dockerfileReal,
     builtAt: new Date().toISOString(),
     logs: logs ? logs.split('\n') : [],
   };
+}
+
+export async function executeBuildOperation(operation, runCommandFn = runCommand, options = {}) {
+  const task = operation.request || {};
+  const rootReference = String(task.rootReference || '');
+  const dockerfile = String(task.dockerfile || '');
+  const tag = String(task.tag || '');
+
+  if (!rootReference) throw new Error('image.build requires rootReference');
+  if (!dockerfile) throw new Error('image.build requires dockerfile');
+  if (!tag) throw new Error('image.build requires tag');
+
+  // The agent only builds workspace roots it registered locally. Match the
+  // reference exactly against those registrations before any realpath or
+  // containment check; the server never supplies a trusted raw path.
+  const allowedRoots = options.allowedRoots || registeredAllowedRoots(options);
+  const registeredRoot = allowedRoots.find((root) => root === rootReference);
+  if (!registeredRoot) {
+    throw new Error(`workspace root is not registered on this agent: ${rootReference}`);
+  }
+
+  const { rootReal, dockerfileReal } = await resolveBuildContext(registeredRoot, dockerfile);
+  return buildContextImage({
+    rootReal,
+    dockerfileReal,
+    tag,
+    target: task.target ? String(task.target) : undefined,
+    sourceRevision: task.sourceRevision ? String(task.sourceRevision) : '',
+  }, runCommandFn);
+}
+
+function parseGitBuildRequest(request) {
+  const repository = String(request.repository || '');
+  const commitSha = String(request.commitSha || '');
+  const credentialRef = request.credentialRef ? String(request.credentialRef) : '';
+  const dockerfile = String(request.dockerfile || 'Dockerfile');
+  const tag = String(request.tag || '');
+  const target = request.target ? String(request.target) : undefined;
+
+  if (!repository) throw new Error('image.build.git requires repository');
+  if (!GIT_COMMIT_SHA_PATTERN.test(commitSha)) {
+    throw new Error('image.build.git requires a full 40-character commitSha');
+  }
+  if (credentialRef && !CREDENTIAL_REF_PATTERN.test(credentialRef)) {
+    throw new Error(`credentialRef must be a simple store name: ${credentialRef}`);
+  }
+  if (!tag) throw new Error('image.build.git requires tag');
+  return { repository, commitSha, credentialRef, dockerfile, tag, target };
+}
+
+/**
+ * Resolves a credentialRef name against the runner-local credential store
+ * (AGENT_GIT_CREDENTIAL_DIR). The credential content itself never leaves this
+ * function; callers hand it to git through a transient 0600 file.
+ */
+async function readRunnerCredential(credentialRef, credentialDir) {
+  if (!credentialDir) {
+    throw new Error(`credentialRef '${credentialRef}' cannot be resolved: AGENT_GIT_CREDENTIAL_DIR is not configured`);
+  }
+  const credentialPath = join(credentialDir, credentialRef);
+  try {
+    return await readFile(credentialPath, 'utf8');
+  } catch {
+    throw new Error(`credentialRef '${credentialRef}' is not registered in the runner credential store`);
+  }
+}
+
+export async function executeGitBuildOperation(operation, runCommandFn = runCommand, options = {}) {
+  const gitBuildsEnabled = options.gitBuildsEnabled !== undefined
+    ? options.gitBuildsEnabled
+    : isGitBuildEnabled();
+  if (!gitBuildsEnabled) {
+    throw new Error('git build capability is not enabled on this agent');
+  }
+
+  const task = parseGitBuildRequest(operation.request || {});
+  const scratchDir = await mkdtemp(join(tmpdir(), 'git-build-'));
+  const cloneDir = join(scratchDir, 'checkout');
+  const credentialFile = join(scratchDir, 'credential');
+  let credentialTransport = [];
+
+  try {
+    await mkdir(cloneDir, { recursive: true });
+
+    if (task.credentialRef) {
+      const credentialDir = options.credentialDir || process.env.AGENT_GIT_CREDENTIAL_DIR || '';
+      const content = await readRunnerCredential(task.credentialRef, credentialDir);
+      await writeFile(credentialFile, content, { mode: 0o600 });
+      await chmod(credentialFile, 0o600);
+      // An empty helper resets any inherited configuration before ours is added,
+      // so git reads credentials only from this transient 0600 file — never from
+      // argv, environment variables or the runner user's own git config.
+      credentialTransport = ['-c', 'credential.helper=', '-c', `credential.helper=store --file=${credentialFile}`];
+    }
+
+    const gitEnv = { ...process.env, ...GIT_ISOLATED_ENV };
+    const submoduleDisabled = ['-c', 'submodule.recurse=false'];
+    await runCommandFn('git', [
+      ...credentialTransport,
+      ...submoduleDisabled,
+      'clone', '--no-checkout', '--no-recurse-submodules', task.repository, cloneDir,
+    ], { env: gitEnv });
+    await runCommandFn('git', [
+      '-C', cloneDir,
+      ...submoduleDisabled,
+      'checkout', '--detach', task.commitSha,
+    ], { env: gitEnv });
+
+    const head = String(await runCommandFn('git', ['-C', cloneDir, 'rev-parse', 'HEAD'], { env: gitEnv })).trim();
+    if (head !== task.commitSha) {
+      throw new Error(`checked-out commit ${head} does not match pinned ${task.commitSha}`);
+    }
+
+    // The build context is the exported working tree only: no object database,
+    // and therefore no submodule metadata that could fetch or execute anything.
+    await rm(join(cloneDir, '.git'), { recursive: true, force: true });
+
+    const { rootReal, dockerfileReal } = await resolveBuildContext(cloneDir, task.dockerfile);
+    return await buildContextImage({
+      rootReal,
+      dockerfileReal,
+      tag: task.tag,
+      target: task.target,
+      sourceRevision: task.commitSha,
+    }, runCommandFn);
+  } finally {
+    await rm(scratchDir, { recursive: true, force: true });
+  }
 }
 
 function environmentKeys(value) {
@@ -367,6 +550,9 @@ async function executeAssignedOperation(operation, runCommandFn = runCommand) {
   if (operation.operationType === 'image.build') {
     return executeBuildOperation(operation, runCommandFn);
   }
+  if (operation.operationType === GIT_BUILD_CAPABILITY) {
+    return executeGitBuildOperation(operation, runCommandFn);
+  }
   if (operation.operationType === 'docker.inventory') {
     return { inventory: await executeDockerInventory(runCommandFn, String(operation.request.reference || '')) };
   }
@@ -452,12 +638,12 @@ export function createOperationProcessor({ execute = executeAssignedOperation, s
   return { handle };
 }
 
-async function runHttpLoop({ endpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress }) {
+async function runHttpLoop({ endpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress, gitBuildsEnabled }) {
   const userAgent = `workstation-agent/${agentType || 'unknown'}`;
   const tick = async () => {
     if (stoppedRef.value) return;
     try {
-      await sendHeartbeat(endpoint, environmentId, token, { ipAddress, clientType: agentType, userAgent });
+      await sendHeartbeat(endpoint, environmentId, token, { ipAddress, clientType: agentType, userAgent, gitBuildsEnabled });
       console.log(`[agent][http] heartbeat sent at ${new Date().toISOString()} env=${environmentId}`);
     } catch (error) {
       console.error(`[agent][http] heartbeat failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -485,6 +671,7 @@ export async function runWebSocketLoop({
   maxFailures = 0,
   sleepFn = sleep,
   WebSocketImpl,
+  gitBuildsEnabled = isGitBuildEnabled(),
 }) {
   const WebSocketClass = WebSocketImpl || loadWebSocketClass();
   let backoffMs = 1000;
@@ -518,7 +705,7 @@ export async function runWebSocketLoop({
         token,
         protocolVersion: AGENT_PROTOCOL_VERSION,
         clientType: normalizeAgentClientType(agentType),
-        capabilities: ['image.push', 'image.build', 'docker.inventory'],
+        capabilities: agentCapabilities(gitBuildsEnabled),
         ipAddress,
         userAgent: `workstation-agent/${agentType || 'unknown'}`,
       }));
@@ -601,6 +788,13 @@ async function main() {
 
   const intervalMs = Math.floor(interval * 1000);
   const stoppedRef = { value: false };
+  const gitBuildsEnabled = isGitBuildEnabled();
+  // Fail fast on misconfigured --allowed-root entries instead of mid-build.
+  const allowedRoots = registeredAllowedRoots();
+  if (gitBuildsEnabled && !process.env.AGENT_GIT_CREDENTIAL_DIR) {
+    console.error('[agent] warning: git builds enabled without AGENT_GIT_CREDENTIAL_DIR; private repositories will fail');
+  }
+  console.log(`[agent] capabilities: ${agentCapabilities(gitBuildsEnabled).join(', ')}; allowed roots: ${allowedRoots.length}`);
   let stopHttpLoop = null;
   const shutdown = () => {
     stoppedRef.value = true;
@@ -612,19 +806,19 @@ async function main() {
   process.on('SIGTERM', shutdown);
 
   if (transport === 'http') {
-    stopHttpLoop = await runHttpLoop({ endpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress });
+    stopHttpLoop = await runHttpLoop({ endpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress, gitBuildsEnabled });
     return;
   }
   if (transport === 'ws') {
-    await runWebSocketLoop({ wsEndpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress });
+    await runWebSocketLoop({ wsEndpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress, gitBuildsEnabled });
     return;
   }
 
   await runWebSocketLoop({
-    wsEndpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress, maxFailures: 5,
+    wsEndpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress, maxFailures: 5, gitBuildsEnabled,
   });
   if (!stoppedRef.value) {
-    stopHttpLoop = await runHttpLoop({ endpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress });
+    stopHttpLoop = await runHttpLoop({ endpoint, environmentId, token, intervalMs, stoppedRef, agentType, ipAddress, gitBuildsEnabled });
   }
 }
 

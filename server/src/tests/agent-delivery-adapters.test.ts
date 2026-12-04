@@ -161,6 +161,34 @@ describe('Delivery and environment adapters', () => {
     expect(deliveryRequests.every((request) => request.idempotencyKey)).toBe(true);
   });
 
+  it('passes an optional pinned git source through delivery_create', async () => {
+    const commitSha = 'abcdef0123456789abcdef0123456789abcdef01';
+    const created = await runAgentTool('delivery_create', {
+      workspaceId: 'ws-1',
+      config: { image: 'demo' },
+      source: {
+        kind: 'git',
+        repository: 'https://git.company.local/team/app.git',
+        commitSha,
+        credentialRef: 'team-app-readonly',
+      },
+    }, options('codex'));
+    expect(created.id).toBe('delivery-1');
+
+    const gitRequest = requests
+      .filter((request) => request.url === '/api/deliveries' && request.method === 'POST')
+      .at(-1) as RequestCapture;
+    expect(gitRequest.body).toMatchObject({
+      workspaceId: 'ws-1',
+      source: {
+        kind: 'git',
+        repository: 'https://git.company.local/team/app.git',
+        commitSha,
+        credentialRef: 'team-app-readonly',
+      },
+    });
+  });
+
   it('exposes identical environment schemas and redaction for all clients', async () => {
     for (const client of CLIENTS) {
       const status = await runAgentTool('environment_status', { id: 'env-1' }, options(client));

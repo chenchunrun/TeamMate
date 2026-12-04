@@ -12,7 +12,7 @@ export const toolDefinitions = [
   { name: 'migration_retry', description: '在策略允许时恢复失败的迁移', inputSchema: { type: 'object', required: ['id'] } },
   { name: 'migration_rollback', description: '提交管理员迁移回滚操作', inputSchema: { type: 'object', required: ['id'] } },
   { name: 'workspace_register', description: '注册工作区以用于交付流水线', inputSchema: { type: 'object', required: ['projectId', 'environmentId', 'name', 'rootReference'] } },
-  { name: 'delivery_create', description: '为工作区创建新的交付运行', inputSchema: { type: 'object', required: ['workspaceId', 'config'] } },
+  { name: 'delivery_create', description: '为工作区创建新的交付运行；可选 source.kind=git 从白名单仓库的完整提交 SHA 构建', inputSchema: { type: 'object', required: ['workspaceId', 'config'] } },
   { name: 'delivery_status', description: '查询交付运行当前状态', inputSchema: { type: 'object', required: ['id'] } },
   { name: 'delivery_cancel', description: '取消进行中的交付运行', inputSchema: { type: 'object', required: ['id'] } },
   { name: 'delivery_retry', description: '在策略允许时重试失败的交付运行', inputSchema: { type: 'object', required: ['id'] } },
