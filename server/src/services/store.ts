@@ -76,6 +76,8 @@ interface DevEnvironment {
   lastHeartbeatTransport?: 'http' | 'ws';
   lastHeartbeatClientType?: string;
   lastHeartbeatUserAgent?: string;
+  agentProtocolVersion?: string;
+  agentCapabilities?: string[];
   status: 'online' | 'offline';
   createdAt: string;
 }

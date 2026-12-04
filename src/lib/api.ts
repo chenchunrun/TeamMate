@@ -63,6 +63,7 @@ import type {
   ReleaseRollbackAlert,
   ProviderSelfCheckReport,
   TeamProject,
+  MigrationRun,
   User,
 } from '@/types';
 
@@ -755,6 +756,10 @@ export const api = {
     return request<DevEnvironmentHeartbeatGuide>(`/environments/${id}/heartbeat-guide`);
   },
 
+  rotateEnvironmentAgentToken(id: string) {
+    return request<DevEnvironmentHeartbeatGuide>(`/environments/${id}/agent-token/rotate`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
   runEnvironmentHeartbeatDiagnostics(id: string) {
     return request<DevEnvironmentHeartbeatDiagnosticReport>(`/environments/${id}/heartbeat-diagnostics`, {
       method: 'POST',
@@ -1215,6 +1220,48 @@ export const api = {
       throw new Error(message);
     }
     return response.text();
+  },
+
+  getMigrations() {
+    return request<MigrationRun[]>('/migrations');
+  },
+
+  createMigration(payload: {
+    name: string;
+    projectId: string;
+    environmentId: string;
+    namespace: string;
+    sourceReference: string;
+  }) {
+    return request<MigrationRun>('/migrations', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getMigration(id: string) {
+    return request<MigrationRun>(`/migrations/${id}`);
+  },
+
+  confirmMigrationPlan(id: string) {
+    return request<MigrationRun>(`/migrations/${id}/plan/confirm`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  startMigration(id: string) {
+    return request<MigrationRun>(`/migrations/${id}/start`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  retryMigration(id: string) {
+    return request<MigrationRun>(`/migrations/${id}/retry`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  cancelMigration(id: string) {
+    return request<MigrationRun>(`/migrations/${id}/cancel`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  rollbackMigration(id: string) {
+    return request<MigrationRun>(`/migrations/${id}/rollback`, { method: 'POST', body: JSON.stringify({}) });
   },
 
   getMetrics(deploymentId: string) {

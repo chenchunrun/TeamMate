@@ -1,4 +1,5 @@
 import { useStore } from '@/hooks/useStore';
+import { MigrationCenter } from './MigrationCenter';
 import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
 import { api } from '@/lib/api';
 import { canManagePlatform, WRITE_PERMISSION_HINT } from '@/lib/permissions';
@@ -766,6 +767,7 @@ export function DeploymentManager() {
   const [selectedStatus, setSelectedStatus] = useState('all');
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [showImportDialog, setShowImportDialog] = useState(false);
+  const [showMigrationCenter, setShowMigrationCenter] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [selectedDeployment, setSelectedDeployment] = useState<typeof deployments[0] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -2441,6 +2443,8 @@ export function DeploymentManager() {
         </CardContent>
       </Card>
 
+      {showMigrationCenter ? <MigrationCenter onClose={() => setShowMigrationCenter(false)} /> : null}
+
       {/* Page Title */}
       <div className="animate-section flex items-start justify-between">
         <div>
@@ -2468,6 +2472,9 @@ export function DeploymentManager() {
           {!canManage ? <p className="mt-2 text-xs text-amber-300">{WRITE_PERMISSION_HINT}</p> : null}
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="outline" className="border-[#474951] text-[#d5d5d5] hover:text-white" onClick={() => setShowMigrationCenter(true)}>
+            迁移中心
+          </Button>
           <Dialog open={showImportDialog} onOpenChange={setShowImportDialog}>
             <DialogTrigger asChild>
               <Button
@@ -2483,7 +2490,7 @@ export function DeploymentManager() {
                 <DialogHeader>
                 <DialogTitle>导入编排 YAML</DialogTitle>
                 <DialogDescription className="text-[#d5d5d5]">
-                  支持 Deployment / Service / Ingress / PersistentVolumeClaim / ConfigMap / Job。用于多组件批量发布（含数据库初始化）。
+                  支持 Deployment / Service / Ingress / PersistentVolumeClaim / ConfigMap / Secret / Job。用于多组件批量发布（含数据库初始化）。
                 </DialogDescription>
               </DialogHeader>
               <div className="mt-4 space-y-3">

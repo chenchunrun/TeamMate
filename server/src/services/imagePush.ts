@@ -4,23 +4,10 @@ import { runtimeConfig } from '../config/platform';
 import { store } from './store';
 import { harborService } from './harbor';
 import type { ImagePushPrecheckReport, ImagePushTask } from '../types';
+import { operationOrchestrator } from './operations/orchestrator';
+
 
 type ImagePushProvider = 'mock' | 'docker-cli' | 'workstation-agent';
-
-interface AgentPushExecutionRequest {
-  taskId: string;
-  sourceImage: string;
-  targetImage: string;
-  requestedByUserId: string;
-  requestedByName: string;
-  maxAttempts: number;
-}
-
-interface AgentPushExecutionResult {
-  logs: string[];
-}
-
-type AgentPushExecutor = (request: AgentPushExecutionRequest) => Promise<AgentPushExecutionResult>;
 
 interface CreatePushTaskInput {
   sourceImage: string;
@@ -30,6 +17,7 @@ interface CreatePushTaskInput {
   targetTag: string;
   requestedByUserId: string;
   requestedByName: string;
+  environmentId?: string;
 }
 
 type ImagePushTaskListener = (task: ImagePushTask) => void;
@@ -39,7 +27,6 @@ class ImagePushService {
   private readonly tasks = new Map<string, ImagePushTask>();
   private readonly maxPushAttempts: number;
   private readonly kindImageLoadEnabled: boolean;
-  private agentPushExecutor?: AgentPushExecutor;
   private taskListener?: ImagePushTaskListener;
 
   private appendTaskLog(task: ImagePushTask, message: string) {
@@ -69,6 +56,25 @@ class ImagePushService {
       ? Math.floor(configuredAttempts)
       : 3;
     this.kindImageLoadEnabled = String(process.env.IMAGE_PUSH_KIND_LOAD || 'true').toLowerCase() !== 'false';
+    operationOrchestrator.setReconciler('image.push', async (operation) => {
+      const targetImage = String(operation.request.targetImage || '');
+      try {
+        const artifact = await harborService.verifyPushedImage(targetImage);
+        return {
+          outcome: 'succeeded' as const,
+          result: { digest: artifact.digest, size: artifact.size, verifiedBy: 'harbor' },
+        };
+      } catch (error) {
+        return {
+          outcome: 'blocked' as const,
+          error: {
+            code: 'harbor_reconciliation_failed',
+            message: error instanceof Error ? error.message : 'Harbor reconciliation failed',
+            retryable: true as const,
+          },
+        };
+      }
+    });
   }
 
   getRuntimeStatus() {
@@ -94,7 +100,7 @@ class ImagePushService {
     }
 
     if (this.provider === 'workstation-agent') {
-      if (!this.agentPushExecutor) {
+      if (!operationOrchestrator.hasDispatcher()) {
         return {
           status: 'failed' as const,
           details: '未注册开发机推送执行器，无法派发镜像推送任务。',
@@ -134,16 +140,86 @@ class ImagePushService {
     return this.provider;
   }
 
+  async restoreOperations(): Promise<void> {
+    const operations = operationOrchestrator.listOperations().filter((operation) => operation.type === 'image.push');
+    for (const operation of operations) {
+      const taskId = String(operation.request.taskId || '');
+      if (!taskId) continue;
+      let task = this.tasks.get(taskId);
+      if (!task) {
+        task = {
+          id: taskId,
+          provider: operation.executionTarget === 'agent' ? 'workstation-agent' : 'docker-cli',
+          status: 'queued',
+          sourceImage: String(operation.request.sourceImage || ''),
+          targetProject: String(operation.request.targetProject || operation.projectId),
+          targetName: String(operation.request.targetName || ''),
+          targetTag: String(operation.request.targetTag || ''),
+          targetImage: String(operation.request.targetImage || ''),
+          logs: [],
+          createdBy: String(operation.request.requestedByName || operation.createdBy),
+          createdAt: String(operation.request.taskCreatedAt || operation.createdAt),
+          environmentId: operation.environmentId,
+          operationId: operation.id,
+        };
+        this.tasks.set(taskId, task);
+      }
+      task.operationId = operation.id;
+      task.attemptCount = operation.attempt;
+
+      if (operation.status === 'failed' || operation.status === 'cancelled') {
+        task.status = 'failed';
+        task.error = operation.error?.message || '推送任务已终止';
+        task.completedAt = operation.completedAt;
+      } else if (operation.status === 'succeeded') {
+        const logs = operation.result?.logs;
+        if (Array.isArray(logs)) logs.map(String).forEach((line) => this.appendTaskLog(task, line));
+        if (!task.imageId) {
+          try {
+            const artifact = await harborService.verifyPushedImage(task.targetImage);
+            const image = store.createImage({
+              name: task.targetName,
+              tag: task.targetTag,
+              fullName: task.targetImage,
+              size: artifact.size,
+              digest: artifact.digest,
+              pushedBy: task.createdBy,
+              projectId: task.targetProject,
+              vulnerabilities: { critical: 0, high: 0, medium: 0, low: 0 },
+            });
+            task.imageId = image.id;
+            store.addActivityLog({
+              userId: operation.createdBy,
+              userName: task.createdBy,
+              action: '恢复镜像推送结果',
+              resource: '镜像',
+              resourceId: image.id,
+              details: `恢复镜像推送结果 ${image.fullName}`,
+              type: 'success',
+            });
+          } catch (error) {
+            task.status = 'running';
+            task.error = error instanceof Error ? error.message : '镜像推送结果恢复失败';
+            this.notifyTaskUpdated(task);
+            continue;
+          }
+        }
+        task.status = 'succeeded';
+        task.completedAt = operation.completedAt || new Date().toISOString();
+        task.error = undefined;
+      } else if (task.status !== 'queued') {
+        task.status = 'running';
+      }
+      this.notifyTaskUpdated(task);
+    }
+  }
+
   setTaskListener(listener: ImagePushTaskListener) {
     this.taskListener = listener;
   }
 
   private notifyTaskUpdated(task: ImagePushTask) {
     this.taskListener?.(task);
-  }
-
-  setAgentPushExecutor(executor: AgentPushExecutor) {
-    this.agentPushExecutor = executor;
   }
 
   async runPushPrecheck(input: {
@@ -242,8 +318,8 @@ class ImagePushService {
       checks.push({
         id: 'agent-executor',
         name: '开发机执行器可用性',
-        status: this.agentPushExecutor ? 'passed' : 'failed',
-        detail: this.agentPushExecutor
+        status: operationOrchestrator.hasDispatcher() ? 'passed' : 'failed',
+        detail: operationOrchestrator.hasDispatcher()
           ? '已注册开发机执行器'
           : '未注册开发机执行器，无法执行镜像推送',
       });
@@ -272,6 +348,7 @@ class ImagePushService {
     const task: ImagePushTask = {
       id: uuidv4(),
       provider: this.provider,
+      environmentId: input.environmentId,
       status: 'queued',
       sourceImage: input.sourceImage,
       targetProject: input.targetProject,
@@ -397,24 +474,58 @@ class ImagePushService {
   }
 
   private async runAgentPush(task: ImagePushTask, input: CreatePushTaskInput) {
-    if (!this.agentPushExecutor) {
+    if (!operationOrchestrator.hasDispatcher()) {
       throw new Error('开发机推送执行器未就绪');
     }
     if (!task.sourceImage.trim()) {
       throw new Error('源镜像不能为空');
     }
+    if (!input.environmentId) {
+      throw new Error('workstation-agent 推送必须指定 environmentId');
+    }
 
     const pushTargetImage = this.resolvePushTargetImage(task.targetImage);
     this.appendTaskLog(task, `派发开发机推送任务: ${task.sourceImage} -> ${pushTargetImage}`);
-    const result = await this.agentPushExecutor({
-      taskId: task.id,
-      sourceImage: task.sourceImage,
-      targetImage: pushTargetImage,
-      requestedByUserId: input.requestedByUserId,
-      requestedByName: input.requestedByName,
+    const operation = operationOrchestrator.createOperation({
+      type: 'image.push',
+      projectId: input.targetProject,
+      environmentId: input.environmentId,
+      executionTarget: 'agent',
+      request: {
+        taskId: task.id,
+        sourceImage: task.sourceImage,
+        targetImage: pushTargetImage,
+        targetProject: input.targetProject,
+        targetName: input.targetName,
+        targetTag: input.targetTag,
+        requestedByName: input.requestedByName,
+        taskCreatedAt: task.createdAt,
+      },
+      createdBy: input.requestedByUserId,
+      idempotencyKey: task.id,
       maxAttempts: this.maxPushAttempts,
     });
-    result.logs.forEach((line) => this.appendTaskLog(task, line));
+    task.operationId = operation.id;
+    const dispatched = await operationOrchestrator.dispatchOperation(operation.id);
+    task.attemptCount = dispatched.attempt;
+    if (dispatched.status === 'waiting_for_agent') {
+      throw new Error(dispatched.error?.message || '目标开发机不可用');
+    }
+
+    const deadline = Date.now() + 15 * 60 * 1000;
+    while (Date.now() < deadline) {
+      const current = operationOrchestrator.getOperation(operation.id);
+      if (current?.status === 'succeeded') {
+        const logs = current.result?.logs;
+        if (Array.isArray(logs)) logs.map(String).forEach((line) => this.appendTaskLog(task, line));
+        return;
+      }
+      if (current?.status === 'failed') {
+        throw new Error(current.error?.message || '开发机推送失败');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('开发机推送任务超时，平台将在恢复后执行结果对账');
   }
 
   private async runDockerPushWithRetry(task: ImagePushTask, pushTargetImage: string) {

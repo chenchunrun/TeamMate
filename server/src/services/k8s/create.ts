@@ -405,6 +405,30 @@ export async function createOrPatchConfigMap(ctx: K8sContext,
     }
   }
 
+export async function createOrPatchSecret(ctx: K8sContext,
+    namespace: string,
+    name: string,
+    doc: k8s.V1Secret
+  ): Promise<'created' | 'updated' | 'skipped'> {
+    if (!ctx.coreApi) {
+      return 'skipped';
+    }
+    try {
+      await ctx.coreApi.readNamespacedSecret({ name, namespace });
+      await ctx.coreApi.patchNamespacedSecret(
+        { name, namespace, body: doc },
+        k8sPatchOptions('application/strategic-merge-patch+json')
+      );
+      return 'updated';
+    } catch (error) {
+      if (isNotFoundError(ctx, error)) {
+        await ctx.coreApi.createNamespacedSecret({ namespace, body: doc });
+        return 'created';
+      }
+      throw error;
+    }
+  }
+
 export async function createOrReplaceJob(ctx: K8sContext, 
     namespace: string,
     name: string,

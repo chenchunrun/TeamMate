@@ -1,6 +1,6 @@
-import { v4 as uuidv4 } from 'uuid';
 import { platformConfig, runtimeConfig } from '../config/platform';
 import { store } from './store';
+import { agentRegistry } from './agentRegistry';
 import type {
   DevEnvironment,
   DevEnvironmentBindingPackage,
@@ -9,20 +9,7 @@ import type {
   DevEnvironmentHeartbeatGuide,
 } from '../types';
 
-interface BindingSession {
-  id: string;
-  token: string;
-  userId: string;
-  userName: string;
-  deviceName: string;
-  createdAt: string;
-  expiresAt: string;
-  consumedAt?: string;
-}
-
 class EnvironmentBindingService {
-  private readonly sessions = new Map<string, BindingSession>();
-  private readonly heartbeatTokens = new Map<string, string>();
 
   private deriveWsEndpoint(apiBaseUrl: string) {
     try {
@@ -32,17 +19,6 @@ class EnvironmentBindingService {
     } catch {
       return '';
     }
-  }
-
-  private getOrCreateHeartbeatToken(environmentId: string) {
-    const existingToken = this.heartbeatTokens.get(environmentId);
-    if (existingToken) {
-      return existingToken;
-    }
-
-    const token = uuidv4();
-    this.heartbeatTokens.set(environmentId, token);
-    return token;
   }
 
   private buildHeartbeatCommandProfiles(input: {
@@ -113,19 +89,8 @@ class EnvironmentBindingService {
     deviceName: string;
     apiBaseUrl: string;
   }): DevEnvironmentBindingPackage {
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + 1000 * 60 * 30).toISOString();
-    const session: BindingSession = {
-      id: uuidv4(),
-      token: uuidv4(),
-      userId: input.userId,
-      userName: input.userName,
-      deviceName: input.deviceName,
-      createdAt: now.toISOString(),
-      expiresAt,
-    };
-
-    this.sessions.set(session.token, session);
+    const session = agentRegistry.createBindingSession(input);
+    const expiresAt = session.expiresAt;
 
     const dockerTrustProfiles = this.buildDockerTrustProfiles(runtimeConfig.harborEndpoint);
     const dockerDaemonConfig = dockerTrustProfiles.dockerDaemonConfig;
@@ -206,18 +171,7 @@ class EnvironmentBindingService {
     apiBaseUrl: string;
     associatedTools?: DevEnvironment['associatedTools'];
   }): DevEnvironmentBindingResult {
-    const session = this.sessions.get(input.token);
-    if (!session) {
-      throw new Error('Binding token not found');
-    }
-
-    if (session.consumedAt) {
-      throw new Error('Binding token already used');
-    }
-
-    if (new Date(session.expiresAt).getTime() < Date.now()) {
-      throw new Error('Binding token expired');
-    }
+    const session = agentRegistry.consumeBindingSession(input.token);
 
     const environment = store.createDevEnvironment({
       userId: session.userId,
@@ -227,7 +181,7 @@ class EnvironmentBindingService {
       harborTrusted: true,
       associatedTools: input.associatedTools || [],
     });
-    const heartbeatToken = this.getOrCreateHeartbeatToken(environment.id);
+    const heartbeatToken = agentRegistry.issueCredential(environment.id).token;
     const heartbeatEndpoint = `${input.apiBaseUrl}/environments/heartbeat`;
     const heartbeatWsEndpoint = this.deriveWsEndpoint(input.apiBaseUrl);
     const commandProfiles = this.buildHeartbeatCommandProfiles({
@@ -237,8 +191,6 @@ class EnvironmentBindingService {
       token: heartbeatToken,
       intervalSeconds: 60,
     });
-
-    session.consumedAt = new Date().toISOString();
 
     store.addActivityLog({
       userId: session.userId,
@@ -269,7 +221,7 @@ class EnvironmentBindingService {
       return undefined;
     }
 
-    this.heartbeatTokens.delete(environmentId);
+    agentRegistry.revoke(environmentId);
     return removed;
   }
 
@@ -280,19 +232,26 @@ class EnvironmentBindingService {
     transport?: 'http' | 'ws';
     clientType?: string;
     userAgent?: string;
+    protocolVersion?: string;
+    capabilities?: string[];
   }): DevEnvironment {
-    const expectedToken = this.heartbeatTokens.get(input.environmentId);
-    if (!expectedToken || expectedToken !== input.token) {
-      throw new Error('Invalid heartbeat token');
-    }
+    const authentication = agentRegistry.heartbeat({
+      environmentId: input.environmentId,
+      token: input.token,
+      clientType: input.clientType,
+      protocolVersion: input.protocolVersion,
+      capabilities: input.capabilities,
+    });
 
     const environment = store.updateDevEnvironment(input.environmentId, {
       lastConnected: new Date().toISOString(),
       status: 'online',
       ...(input.ipAddress ? { ipAddress: input.ipAddress } : {}),
       ...(input.transport ? { lastHeartbeatTransport: input.transport } : {}),
-      ...(input.clientType ? { lastHeartbeatClientType: input.clientType } : {}),
+      lastHeartbeatClientType: authentication.clientType,
       ...(input.userAgent ? { lastHeartbeatUserAgent: input.userAgent } : {}),
+      agentProtocolVersion: authentication.protocolVersion,
+      agentCapabilities: authentication.capabilities,
     });
 
     if (!environment) {
@@ -308,6 +267,8 @@ class EnvironmentBindingService {
     ipAddress?: string;
     clientType?: string;
     userAgent?: string;
+    protocolVersion?: string;
+    capabilities?: string[];
   }): DevEnvironment {
     return this.heartbeat({
       ...input,
@@ -315,32 +276,48 @@ class EnvironmentBindingService {
     });
   }
 
-  getHeartbeatGuide(input: { environmentId: string; apiBaseUrl: string }): DevEnvironmentHeartbeatGuide {
+  private buildHeartbeatGuide(input: {
+    environmentId: string;
+    apiBaseUrl: string;
+    token: string;
+  }): DevEnvironmentHeartbeatGuide {
     const environment = store.getDevEnvironmentById(input.environmentId);
-    if (!environment) {
-      throw new Error('Environment not found');
-    }
-
-    const token = this.getOrCreateHeartbeatToken(environment.id);
+    if (!environment) throw new Error('Environment not found');
     const endpoint = `${input.apiBaseUrl}/environments/heartbeat`;
     const wsEndpoint = this.deriveWsEndpoint(input.apiBaseUrl);
-    const commandProfiles = this.buildHeartbeatCommandProfiles({
-      endpoint,
-      wsEndpoint,
-      environmentId: environment.id,
-      token,
-      intervalSeconds: 60,
-    });
-
+    const commandProfiles = input.token
+      ? this.buildHeartbeatCommandProfiles({
+          endpoint,
+          wsEndpoint,
+          environmentId: environment.id,
+          token: input.token,
+          intervalSeconds: 60,
+        })
+      : { linux: '', macos: '', windowsPowerShell: '', windowsCmd: '' };
     return {
       environmentId: environment.id,
       endpoint,
       wsEndpoint,
-      token,
+      token: input.token,
       intervalSeconds: 60,
       agentCommand: commandProfiles.linux,
       commandProfiles,
     };
+  }
+
+  getHeartbeatGuide(input: { environmentId: string; apiBaseUrl: string }): DevEnvironmentHeartbeatGuide {
+    const token = agentRegistry.getOrCreateCredential(input.environmentId) || '';
+    return this.buildHeartbeatGuide({ ...input, token });
+  }
+
+  rotateHeartbeatToken(input: { environmentId: string; apiBaseUrl: string }): DevEnvironmentHeartbeatGuide {
+    const environment = store.getDevEnvironmentById(input.environmentId);
+    if (!environment) throw new Error('Environment not found');
+    const token = agentRegistry.rotateCredential(environment.id, {
+      clientType: environment.lastHeartbeatClientType,
+      capabilities: environment.agentCapabilities,
+    }).token;
+    return this.buildHeartbeatGuide({ ...input, token });
   }
 
   runHeartbeatDiagnostics(input: {
@@ -378,8 +355,8 @@ class EnvironmentBindingService {
       {
         id: 'heartbeat-token',
         name: '心跳 Token 可用性',
-        status: guide.token ? ('passed' as const) : ('failed' as const),
-        detail: guide.token ? '已生成可用心跳 Token' : '未生成心跳 Token',
+        status: agentRegistry.hasActiveCredential(environment.id) ? ('passed' as const) : ('failed' as const),
+        detail: agentRegistry.hasActiveCredential(environment.id) ? '已配置可用心跳凭据' : '心跳凭据不可用，请执行凭据轮换',
       },
       {
         id: 'last-heartbeat',

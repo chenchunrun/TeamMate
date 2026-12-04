@@ -98,6 +98,8 @@ export interface DevEnvironment {
   lastHeartbeatTransport?: 'http' | 'ws';
   lastHeartbeatClientType?: string;
   lastHeartbeatUserAgent?: string;
+  agentProtocolVersion?: string;
+  agentCapabilities?: string[];
   status: 'online' | 'offline';
 }
 
@@ -1328,4 +1330,69 @@ export interface ModalState {
   isOpen: boolean;
   type: string | null;
   data: any;
+}
+export type MigrationStage =
+  | 'inventory'
+  | 'plan'
+  | 'validate'
+  | 'image_push'
+  | 'data_prepare'
+  | 'resource_apply'
+  | 'verify'
+  | 'awaiting_cutover'
+  | 'completed';
+
+export type MigrationStatus =
+  | 'draft'
+  | 'ready'
+  | 'running'
+  | 'blocked'
+  | 'awaiting_cutover'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export interface MigrationRisk {
+  code: string;
+  message: string;
+  blocking: boolean;
+}
+
+export interface MigrationServicePlan {
+  name: string;
+  image: string;
+  ports: number[];
+  envKeys: string[];
+  dependencies: string[];
+  mounts: Array<{ name: string; destination: string; persistent: boolean }>;
+}
+
+export interface MigrationStageResult {
+  stage: MigrationStage;
+  status: 'pending' | 'running' | 'passed' | 'failed' | 'blocked';
+  operationIds: string[];
+  detail?: string;
+  startedAt?: string;
+  completedAt?: string;
+}
+
+export interface MigrationRun {
+  id: string;
+  projectId: string;
+  environmentId: string;
+  name: string;
+  source: { kind: 'docker-desktop'; reference: string };
+  target: { namespace: string };
+  status: MigrationStatus;
+  currentStage: MigrationStage;
+  plan: {
+    services: MigrationServicePlan[];
+    risks: MigrationRisk[];
+    manifest: string;
+    checks: Array<Record<string, unknown>>;
+  };
+  stages: MigrationStageResult[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
 }

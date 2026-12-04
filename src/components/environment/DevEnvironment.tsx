@@ -109,6 +109,8 @@ interface EnvCardProps {
     lastHeartbeatTransport?: 'http' | 'ws';
     lastHeartbeatClientType?: string;
     lastHeartbeatUserAgent?: string;
+    agentProtocolVersion?: string;
+    agentCapabilities?: string[];
     status: 'online' | 'offline';
   };
   delay: number;
@@ -300,6 +302,14 @@ function EnvCard({
           <div className="flex items-center justify-between text-xs text-[#d5d5d5]">
             <span>Agent 类型</span>
             <span className="max-w-[14rem] truncate text-right">{env.lastHeartbeatClientType || '未上报'}</span>
+          </div>
+          <div className="flex items-center justify-between text-xs text-[#d5d5d5]">
+            <span>协议版本</span>
+            <span>{env.agentProtocolVersion || '未上报'}</span>
+          </div>
+          <div className="flex items-center justify-between gap-3 text-xs text-[#d5d5d5]">
+            <span>能力</span>
+            <span className="text-right">{env.agentCapabilities?.length ? env.agentCapabilities.join('、') : '未上报'}</span>
           </div>
         </div>
 
@@ -605,6 +615,18 @@ sudo systemctl restart docker`,
       setError(err instanceof Error ? err.message : '加载心跳指引失败');
     } finally {
       setHeartbeatGuideLoadingEnvironmentId(null);
+    }
+  };
+
+  const handleRotateHeartbeatToken = async () => {
+    if (!heartbeatGuide) return;
+    try {
+      setError(null);
+      const guide = await api.rotateEnvironmentAgentToken(heartbeatGuide.environmentId);
+      setHeartbeatGuide(guide);
+      setHeartbeatDiagnosticReport(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '轮换 Agent 凭据失败');
     }
   };
 
@@ -930,11 +952,19 @@ sudo systemctl restart docker`,
                       {heartbeatDiagnosticBusy ? '诊断中...' : '运行自动诊断'}
                     </Button>
                   </div>
+                  {heartbeatGuide.token ? null : (
+                    <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 p-3 text-sm text-amber-200">
+                      <p>已有长期凭据不再回显。轮换后将生成一次性 Agent 启动命令。</p>
+                      <Button className="mt-2 bg-[#ff6a3d] text-white hover:bg-[#ff6a3d]/90" onClick={handleRotateHeartbeatToken}>
+                        轮换 Agent 凭据
+                      </Button>
+                    </div>
+                  )}
                   {[
                     { title: '环境 ID', content: heartbeatGuide.environmentId },
                     { title: '心跳接口', content: heartbeatGuide.endpoint },
                     { title: 'WebSocket Endpoint', content: heartbeatGuide.wsEndpoint },
-                    { title: '心跳 Token', content: heartbeatGuide.token },
+                    { title: '心跳 Token', content: heartbeatGuide.token || '已有凭据不再回显' },
                     { title: '推荐上报间隔(秒)', content: String(heartbeatGuide.intervalSeconds) },
                   ].map((item) => (
                     <div key={item.title} className="space-y-2">

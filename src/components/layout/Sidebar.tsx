@@ -37,8 +37,8 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        'fixed left-0 top-0 h-screen bg-[#1f2129] border-r border-[#474951] transition-all duration-500 z-50',
-        sidebarCollapsed ? 'w-20' : 'w-64'
+        'fixed left-0 top-0 h-screen w-20 bg-[#1f2129] border-r border-[#474951] transition-all duration-500 z-50',
+        sidebarCollapsed ? 'md:w-20' : 'md:w-64'
       )}
       style={{
         transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
@@ -51,14 +51,15 @@ export function Sidebar() {
             <Brain className="w-6 h-6 text-white" />
           </div>
           {!sidebarCollapsed && (
-            <span className="font-semibold text-white whitespace-nowrap transition-opacity duration-300">
+            <span className="hidden md:inline font-semibold text-white whitespace-nowrap transition-opacity duration-300">
               AI TeamWork
             </span>
           )}
         </div>
         <button
           onClick={toggleSidebar}
-          className="w-6 h-6 rounded-full bg-[#474951] flex items-center justify-center hover:bg-[#ff6a3d] transition-colors duration-200"
+          aria-label={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+          className="hidden md:flex w-6 h-6 rounded-full bg-[#474951] items-center justify-center hover:bg-[#ff6a3d] transition-colors duration-200"
         >
           {sidebarCollapsed ? (
             <ChevronRight className="w-4 h-4 text-white" />
@@ -78,6 +79,7 @@ export function Sidebar() {
             <button
               key={item.id}
               onClick={() => setActiveModule(item.id)}
+              aria-label={item.label}
               className={cn(
                 'w-full flex items-center gap-3 px-3 py-3 rounded-xl transition-all duration-300 group relative overflow-hidden',
                 isActive
@@ -99,14 +101,14 @@ export function Sidebar() {
               )} />
               
               {!sidebarCollapsed && (
-                <span className="font-medium whitespace-nowrap transition-all duration-300">
+                <span className="hidden md:inline font-medium whitespace-nowrap transition-all duration-300">
                   {item.label}
                 </span>
               )}
               
               {/* Active indicator */}
               {isActive && !sidebarCollapsed && (
-                <div className="absolute right-2 w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                <div className="absolute right-2 hidden md:block w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
               )}
               
               {/* Tooltip for collapsed state */}
@@ -125,6 +127,7 @@ export function Sidebar() {
       <div className="absolute bottom-0 left-0 right-0 p-3 border-t border-[#474951]">
         <button
           onClick={() => setActiveModule('platform')}
+          aria-label="系统设置"
           className={cn(
             'w-full flex items-center gap-3 px-3 py-3 rounded-xl transition-all duration-300 group',
             activeModule === 'platform'
@@ -134,7 +137,7 @@ export function Sidebar() {
         >
           <Settings className="w-5 h-5 flex-shrink-0 group-hover:rotate-90 transition-transform duration-500" />
           {!sidebarCollapsed && (
-            <span className="font-medium whitespace-nowrap">系统设置</span>
+            <span className="hidden md:inline font-medium whitespace-nowrap">系统设置</span>
           )}
         </button>
       </div>

@@ -12,6 +12,7 @@ export const DOCUMENT_NAMES = [
   'reliable-operations-state',
   'api-access-tokens',
   'application-access-state',
+  'public-exposure-state',
 ] as const;
 
 export type DocumentName = (typeof DOCUMENT_NAMES)[number];
@@ -26,6 +27,7 @@ const LEGACY_FILE_NAMES: Record<DocumentName, string> = {
   'reliable-operations-state': 'reliable-operations-state.json',
   'api-access-tokens': 'api-access-tokens.json',
   'application-access-state': 'application-access-state.json',
+  'public-exposure-state': 'public-exposure-state.json',
 };
 
 export function legacyFileName(name: DocumentName): string {

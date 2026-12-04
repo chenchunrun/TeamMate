@@ -186,16 +186,16 @@ export function Header() {
     <>
       <header
         className={cn(
-          'fixed top-0 right-0 h-16 bg-[#2a2c38]/80 backdrop-blur-xl border-b border-[#474951] z-40 transition-all duration-500',
-          sidebarCollapsed ? 'left-20' : 'left-64'
+          'fixed top-0 right-0 left-20 h-16 bg-[#2a2c38]/80 backdrop-blur-xl border-b border-[#474951] z-40 transition-all duration-500',
+          sidebarCollapsed ? 'md:left-20' : 'md:left-64'
         )}
         style={{
           transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
         }}
       >
-        <div className="h-full flex items-center justify-between px-6">
+        <div className="h-full flex items-center justify-end sm:justify-between px-3 sm:px-6">
         {/* Search Bar */}
-        <div className="relative w-40 sm:w-72 lg:w-96">
+        <div className="relative hidden sm:block sm:w-72 lg:w-96">
           <Search
             className={cn(
               'absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 transition-colors duration-300',
@@ -214,9 +214,9 @@ export function Header() {
         </div>
 
         {/* Right Section */}
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2 sm:gap-4">
           {/* Time Display */}
-          <div className="text-[#d5d5d5] text-sm font-mono">
+          <div className="hidden lg:block text-[#d5d5d5] text-sm font-mono">
             {currentTime.toLocaleString('zh-CN', {
               month: 'short',
               day: 'numeric',
@@ -322,13 +322,13 @@ export function Header() {
           {/* User Menu */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button className="flex items-center gap-3 px-3 py-2 rounded-xl bg-[#1f2129] hover:bg-[#474951] transition-colors duration-200">
+              <button className="flex items-center gap-2 px-2 py-2 sm:gap-3 sm:px-3 rounded-xl bg-[#1f2129] hover:bg-[#474951] transition-colors duration-200">
                 <img
                   src={currentUser?.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default'}
                   alt={currentUser?.name}
                   className="w-8 h-8 rounded-full bg-[#474951]"
                 />
-                <div className="text-left">
+                <div className="hidden text-left sm:block">
                   <p className="text-sm font-medium text-white">{currentUser?.name}</p>
                   <p className="text-xs text-[#d5d5d5]">
                     {currentUser?.role === 'admin'
@@ -338,7 +338,7 @@ export function Header() {
                       : '访客'}
                   </p>
                 </div>
-                <ChevronDown className="w-4 h-4 text-[#d5d5d5]" />
+                <ChevronDown className="hidden h-4 w-4 text-[#d5d5d5] sm:block" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
@@ -349,7 +349,7 @@ export function Header() {
                 <User className="w-4 h-4 mr-2" />
                 个人资料
               </DropdownMenuItem>
-              <DropdownMenuItem className="cursor-pointer hover:bg-[#474951]">
+              <DropdownMenuItem className="cursor-pointer hover:bg-[#474951]" onClick={handleOpenProfile}>
                 <Settings className="w-4 h-4 mr-2" />
                 账号设置
               </DropdownMenuItem>

@@ -99,6 +99,8 @@ interface AppState {
   setFocusedDeploymentId: (deploymentId: string | null) => void;
   focusedPlatformRollbackApprovalId: string | null;
   setFocusedPlatformRollbackApprovalId: (approvalId: string | null) => void;
+  focusedMonitorSection: 'tickets' | null;
+  setFocusedMonitorSection: (section: 'tickets' | null) => void;
   deploymentStatusFilter: 'all' | 'running' | 'pending' | 'stopped' | 'failed' | 'warning';
   setDeploymentStatusFilter: (filter: 'all' | 'running' | 'pending' | 'stopped' | 'failed' | 'warning') => void;
   monitorContext: {
@@ -248,11 +250,23 @@ export const useStore = create<AppState>((set) => ({
   toggleSidebar: () =>
     set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
   activeModule: 'dashboard',
-  setActiveModule: (module) => set({ activeModule: module }),
+  setActiveModule: (module) => {
+    const {
+      focusedDeploymentId,
+      focusedPlatformRollbackApprovalId,
+      focusedMonitorSection,
+    } = useStore.getState();
+    if (!focusedDeploymentId && !focusedPlatformRollbackApprovalId && !focusedMonitorSection) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    set({ activeModule: module });
+  },
   focusedDeploymentId: null,
   setFocusedDeploymentId: (focusedDeploymentId) => set({ focusedDeploymentId }),
   focusedPlatformRollbackApprovalId: null,
   setFocusedPlatformRollbackApprovalId: (focusedPlatformRollbackApprovalId) => set({ focusedPlatformRollbackApprovalId }),
+  focusedMonitorSection: null,
+  setFocusedMonitorSection: (focusedMonitorSection) => set({ focusedMonitorSection }),
   deploymentStatusFilter: 'all',
   setDeploymentStatusFilter: (deploymentStatusFilter) => set({ deploymentStatusFilter }),
   monitorContext: null,
