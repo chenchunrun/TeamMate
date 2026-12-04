@@ -4,6 +4,13 @@ import { AuthRequest, authMiddleware, requireScope, requireRole } from '../middl
 import { applicationEnvironmentService } from '../services/applicationEnvironments/service';
 import { applicationAccessService } from '../services/applicationEnvironments/accessService';
 import { canAccessProject } from '../services/accessControl';
+import {
+  callerAccessView,
+  environmentDetailView,
+  grantViews,
+  publicExposureView,
+  versionViews,
+} from '../services/applicationEnvironments/readModel';
 import { redactLogLines, redactSecretFields as redactForTransport } from '../services/logRedaction';
 import { store } from '../services/store';
 import { ApiResponse } from '../types';
@@ -46,6 +53,34 @@ router.get(
   authMiddleware,
   requireScope('environment:read'),
   [param('id').notEmpty().withMessage('id is required')],
+  async (req: AuthRequest, res: Response) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        success: false,
+        error: errors.array()[0].msg,
+      } as ApiResponse);
+    }
+
+    try {
+      const environment = readEnvironmentWithAccess(req, req.params.id, 'read');
+      // The record as before, with the versions, runtime and addresses read next to it.
+      return res.json({
+        success: true,
+        data: redactForTransport(await environmentDetailView(environment)),
+      } as ApiResponse);
+    } catch (error) {
+      const { status, error: message } = handleEnvironmentError(error);
+      return res.status(status).json({ success: false, error: message } as ApiResponse);
+    }
+  }
+);
+
+router.get(
+  '/:id/versions',
+  authMiddleware,
+  requireScope('environment:read'),
+  [param('id').notEmpty().withMessage('id is required')],
   (req: AuthRequest, res: Response) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
@@ -59,7 +94,39 @@ router.get(
       const environment = readEnvironmentWithAccess(req, req.params.id, 'read');
       return res.json({
         success: true,
-        data: redactForTransport(environment),
+        data: { versions: versionViews(environment.id) },
+      } as ApiResponse);
+    } catch (error) {
+      const { status, error: message } = handleEnvironmentError(error);
+      return res.status(status).json({ success: false, error: message } as ApiResponse);
+    }
+  }
+);
+
+router.get(
+  '/:id/access',
+  authMiddleware,
+  requireScope('environment:read'),
+  [param('id').notEmpty().withMessage('id is required')],
+  (req: AuthRequest, res: Response) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        success: false,
+        error: errors.array()[0].msg,
+      } as ApiResponse);
+    }
+
+    try {
+      const environment = readEnvironmentWithAccess(req, req.params.id, 'read');
+      return res.json({
+        success: true,
+        data: {
+          canManage: applicationAccessService.canManageAccess(req.user!, environment),
+          callerAccess: callerAccessView(req.user!, environment.id),
+          grants: grantViews(environment.id),
+          publicExposure: publicExposureView(environment.id),
+        },
       } as ApiResponse);
     } catch (error) {
       const { status, error: message } = handleEnvironmentError(error);

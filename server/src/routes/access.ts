@@ -7,7 +7,6 @@ import { applicationEnvironmentService } from '../services/applicationEnvironmen
 import { accessStore } from '../services/applicationEnvironments/accessStore';
 import { authMiddleware, AuthRequest, requireRole, JWT_SECRET } from '../middleware/auth';
 import { ApiResponse } from '../types';
-import { canAccessProject } from '../services/accessControl';
 import { resolvePublicBaseUrl } from '../services/securityConfig';
 
 const router = Router();
@@ -120,19 +119,28 @@ router.post(
 
     try {
       const environment = applicationEnvironmentService.getEnvironment(environmentId);
-      if (!environment.projectId || !canAccessProject(req.user!, environment.projectId, 'write')) {
+      // The same decision the environment's access view reports as canManage.
+      if (!applicationAccessService.canManageAccess(req.user!, environment)) {
         return res.status(403).json({
           success: false,
           error: 'Insufficient permissions',
         } as ApiResponse);
       }
 
+      const invalid = applicationAccessService.grantInputError({ userId, role, expiresAt });
+      if (invalid) {
+        return res.status(400).json({
+          success: false,
+          error: invalid,
+        } as ApiResponse);
+      }
+
       const created = applicationAccessService.grant({
         environmentId,
         userId,
-        role: role || 'tester',
+        role: role ?? 'tester',
         grantedBy: req.user!.id,
-        expiresAt,
+        expiresAt: expiresAt ?? undefined,
       });
       return res.status(201).json({
         success: true,
@@ -170,7 +178,7 @@ router.post(
     }
 
     const environment = applicationEnvironmentService.getEnvironment(existing.environmentId);
-    if (!environment.projectId || !canAccessProject(req.user!, environment.projectId, 'write')) {
+    if (!applicationAccessService.canManageAccess(req.user!, environment)) {
       return res.status(403).json({
         success: false,
         error: 'Insufficient permissions',
@@ -262,7 +270,7 @@ router.post(
     }
     try {
       const environment = applicationEnvironmentService.getEnvironment(environmentId);
-      if (!environment.projectId || !canAccessProject(req.user!, environment.projectId, 'write')) {
+      if (!applicationAccessService.canManageAccess(req.user!, environment)) {
         return res.status(403).json({
           success: false,
           error: 'Insufficient permissions',

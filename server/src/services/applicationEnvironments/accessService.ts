@@ -8,6 +8,7 @@ import type { Request } from 'express';
 import type { AuthUser } from '../../types';
 import { accessStore, type AccessGrant, type CreateGrantInput } from './accessStore';
 import { publicExposureStore, type PublicExposure } from './publicExposureStore';
+import { store } from '../store';
 import type { ApplicationEnvironment } from '../operations/types';
 
 export interface AuthorizeOfficeInput {
@@ -59,6 +60,27 @@ export function findActiveGrant(environmentId: string, userId: string): AccessGr
 }
 
 export interface GrantInput extends CreateGrantInput {}
+
+/** Why a grant request cannot be accepted; undefined when it can. */
+export function grantInputError(input: {
+  userId?: unknown;
+  role?: unknown;
+  expiresAt?: unknown;
+}): string | undefined {
+  if (typeof input.userId !== 'string' || !store.getUserById(input.userId)) {
+    return 'userId must name an existing user';
+  }
+  const role = input.role ?? 'tester';
+  if (role !== 'tester' && role !== 'viewer') {
+    return 'role must be tester or viewer';
+  }
+  if (input.expiresAt != null) {
+    const time = typeof input.expiresAt === 'string' && input.expiresAt.trim() ? Date.parse(input.expiresAt) : Number.NaN;
+    if (!Number.isFinite(time)) return 'expiresAt must be a valid date and time';
+    if (time <= Date.now()) return 'expiresAt must be in the future';
+  }
+  return undefined;
+}
 
 export function grant(input: GrantInput): AccessGrant {
   return accessStore.create(input);
@@ -376,6 +398,7 @@ export function authorizePublic(input: AuthorizePublicInput): AuthorizePublicRes
 
 export const applicationAccessService = {
   grant,
+  grantInputError,
   revoke,
   authorizeOffice,
   authorizePublic,
