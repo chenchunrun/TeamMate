@@ -46,7 +46,7 @@ function nowIso(): string {
 }
 
 function isTerminal(status: string): boolean {
-  return status === 'succeeded' || status === 'failed' || status === 'cancelled';
+  return status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'blocked';
 }
 
 function stableStringify(value: unknown): string {
@@ -435,14 +435,16 @@ export class DeliveryService {
     if (!run.pushTaskId) return this.toResult(run);
     const task = this.pushService.getTask(run.pushTaskId);
     if (!task) {
-      // Push task was lost (e.g. backend restart with in-memory provider). Do not duplicate;
-      // mark recovery_pending so an operator or durable reconciler can decide.
+      // Push task was lost (e.g. backend restart with in-memory provider). Unknown external
+      // effects may have occurred, so block the run and forbid retry to avoid duplicating a push.
       const updated = this.updateRun(run.id, {
-        status: 'recovery_pending',
+        status: 'blocked',
+        stage: 'complete',
+        completedAt: nowIso(),
         error: {
           code: 'push_task_lost',
-          message: 'Push task is not durable and was lost after restart; manual retry required',
-          retryable: true,
+          message: 'Push task is not durable and was lost after restart; manual investigation required',
+          retryable: false,
         },
         updatedAt: nowIso(),
       });

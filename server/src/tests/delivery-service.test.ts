@@ -538,7 +538,7 @@ describe('delivery service', () => {
     expect(runs).toHaveLength(1);
   });
 
-  it('marks recovery_pending when push task is lost instead of duplicating', async () => {
+  it('marks blocked when push task is lost and rejects retry without side effects', async () => {
     const p = project();
     const env = agentEnvironment(admin().id);
     const { deliveryService, orchestrator } = harness();
@@ -571,10 +571,16 @@ describe('delivery service', () => {
       return undefined;
     });
 
-    const recovered = await deliveryService.syncDelivery(created.id);
-    expect(recovered.status).toBe('recovery_pending');
-    expect(recovered.error?.code).toBe('push_task_lost');
-    expect(recovered.error?.retryable).toBe(true);
+    const blocked = await deliveryService.syncDelivery(created.id);
+    expect(blocked.status).toBe('blocked');
+    expect(blocked.error?.code).toBe('push_task_lost');
+    expect(blocked.error?.retryable).toBe(false);
+
+    await expect(deliveryService.retryDelivery(created.id, admin())).rejects.toMatchObject({ statusCode: 409 });
+
+    const final = deliveryService.getDelivery(created.id)!;
+    expect(final.status).toBe('blocked');
+    expect(final.pushTaskId).toBe('missing-task-id');
   });
 
   it('marks run failed when buildProvider.start throws after persistence', async () => {

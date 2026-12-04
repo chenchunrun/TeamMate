@@ -25,6 +25,7 @@ export type DeliveryStatus =
   | 'verifying'
   | 'succeeded'
   | 'failed'
-  | 'cancelled';
+  | 'cancelled'
+  | 'blocked';
 
 export type DeliveryStage = 'build' | 'push' | 'verify' | 'complete';
