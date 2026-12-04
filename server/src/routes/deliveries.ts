@@ -2,30 +2,28 @@ import { Router, Response } from 'express';
 import { body, param, query, validationResult } from 'express-validator';
 import { AuthRequest, authMiddleware, requireScope } from '../middleware/auth';
 import { deliveryService } from '../services/delivery/service';
+import { GitBuildError } from '../services/delivery/gitRunner';
 import { ApiResponse } from '../types';
 
 const router = Router();
 
-function fieldOf(error: unknown, name: 'statusCode' | 'code' | 'retryable'): unknown {
-  return error && typeof error === 'object' && name in error ? (error as Record<string, unknown>)[name] : undefined;
-}
-
 /**
- * Answers a failed request. A structured refusal also carries the stable code
- * the service gave it and whether sending the request again can help, so an
- * agent can tell a policy rejection from an outage.
+ * Answers a failed request. A structured refusal also carries its stable code
+ * and whether sending the request again can help, so an agent can tell a
+ * policy rejection from an outage. The code of an internal error (a driver or
+ * database code, say) is not a reason for the client and stays out of the body.
  */
 function sendError(res: Response, error: unknown, fallbackMessage: string): Response {
-  const statusCode = fieldOf(error, 'statusCode');
-  const code = fieldOf(error, 'code');
-  const retryable = fieldOf(error, 'retryable');
+  const statusCode = error && typeof error === 'object' && 'statusCode' in error
+    ? (error as { statusCode: number }).statusCode
+    : 500;
+  const refusal = error instanceof GitBuildError ? error : undefined;
   const body: ApiResponse = {
     success: false,
     error: error instanceof Error ? error.message : fallbackMessage,
-    ...(typeof code === 'string' ? { code } : {}),
-    ...(typeof retryable === 'boolean' ? { retryable } : {}),
+    ...(refusal ? { code: refusal.code, retryable: refusal.retryable } : {}),
   };
-  return res.status(typeof statusCode === 'number' ? statusCode : 500).json(body);
+  return res.status(statusCode).json(body);
 }
 
 router.post(

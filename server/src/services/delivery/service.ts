@@ -294,13 +294,16 @@ export class DeliveryService {
     if (run.source?.kind === 'git') assertGitRunAllowed(run);
 
     const workspace = readWorkspace(this.operationsStore, run.workspaceId);
-    // The previous build operation no longer speaks for this run.
+    // Nothing of the failed attempt speaks for this run any more. A push task
+    // left behind would stop the next push before it starts.
     const reset = this.updateRun(run.id, {
       status: 'building',
       stage: 'build',
       completedAt: undefined,
       error: undefined,
       buildOperationId: undefined,
+      pushTaskId: undefined,
+      pushOperationId: undefined,
     });
     return this.startBuild(reset, workspace, user);
   }

@@ -7,11 +7,11 @@ import { OperationOrchestrator, operationOrchestrator } from '../services/operat
 import { applicationEnvironmentService } from '../services/applicationEnvironments/service';
 import { imagePushService } from '../services/imagePush';
 import { apiTokenService } from '../services/apiTokens';
-import { DeliveryService } from '../services/delivery/service';
+import { DeliveryService, deliveryService } from '../services/delivery/service';
 import { AgentDockerBuildProvider } from '../services/delivery/agentDocker';
 import type { BuildProvider } from '../services/delivery/types';
 import { app } from '../index';
-import type { AuthUser } from '../types';
+import type { AuthUser, ImagePushPrecheckReport, ImagePushTask } from '../types';
 import type { UatApplicationConfig } from '../services/applicationEnvironments/manifests';
 import type { Operation, DeliveryRun } from '../services/operations/types';
 
@@ -373,6 +373,83 @@ describe('delivery service', () => {
     expect(retried.buildOperationId).not.toBe(retryable.buildOperationId);
   });
 
+  it('retry after a failed push starts a new push instead of stopping at the old task', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+
+    // A registry that refuses the first push and accepts the next one.
+    const tasks = new Map<string, ImagePushTask>();
+    let pushes = 0;
+    const flakyRegistry = {
+      runPushPrecheck: async (): Promise<ImagePushPrecheckReport> => ({ passed: true, checks: [] } as unknown as ImagePushPrecheckReport),
+      createTask: async (input: { sourceImage: string; targetProject: string; targetName: string; targetTag: string }) => {
+        pushes += 1;
+        const task: ImagePushTask = {
+          id: `push-${pushes}`,
+          provider: 'mock',
+          status: pushes === 1 ? 'failed' : 'succeeded',
+          sourceImage: input.sourceImage,
+          targetProject: input.targetProject,
+          targetName: input.targetName,
+          targetTag: input.targetTag,
+          targetImage: `${input.targetProject}/${input.targetName}:${input.targetTag}`,
+          logs: [],
+          createdBy: admin().id,
+          createdAt: new Date().toISOString(),
+          ...(pushes === 1 ? { error: 'registry unreachable' } : {}),
+        };
+        tasks.set(task.id, task);
+        return task;
+      },
+      getTask: (id: string) => tasks.get(id),
+    };
+    const opsStore = reliableOperationsStore;
+    const orchestrator = operationOrchestrator;
+    const deliveryService = new DeliveryService(
+      opsStore,
+      orchestrator,
+      new AgentDockerBuildProvider(orchestrator),
+      undefined,
+      flakyRegistry as never
+    );
+    orchestrator.setDispatcher(jest.fn().mockResolvedValue(undefined));
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({
+      workspaceId: workspace.id,
+      config: uatConfig(),
+      user: admin(),
+    });
+    const buildResult = {
+      sourceImage: 'localhost/app',
+      contextDigest: 'sha256:ctx',
+      sourceRevision: 'rev1',
+      dockerfile: 'Dockerfile',
+      builtAt: new Date().toISOString(),
+      logs: ['build ok'],
+    };
+    await completeBuildOperation(orchestrator, created.buildOperationId!, buildResult);
+    expect((await deliveryService.syncDelivery(created.id)).status).toBe('pushing');
+    const failed = await deliveryService.syncDelivery(created.id);
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toEqual({ code: 'push_failed', message: 'registry unreachable', retryable: true });
+
+    const retried = await deliveryService.retryDelivery(created.id, admin());
+    expect(retried.status).toBe('building');
+    await completeBuildOperation(orchestrator, retried.buildOperationId!, buildResult);
+
+    // The new build is pushed again; nothing of the failed push is left to stop it.
+    const pushing = await deliveryService.syncDelivery(created.id);
+    expect(pushing.status).toBe('pushing');
+    expect(pushing.pushTaskId).not.toBe(failed.pushTaskId);
+    expect(pushes).toBe(2);
+
+    let afterPush = await deliveryService.syncDelivery(created.id);
+    if (afterPush.status === 'pushing') afterPush = await deliveryService.syncDelivery(created.id);
+    if (afterPush.status === 'verifying') afterPush = await deliveryService.syncDelivery(created.id);
+    expect(afterPush.status).toBe('succeeded');
+  });
+
   it('rollback creates a new delivery for an already verified digest and never rolls back PVC data', async () => {
     const p = project();
     const env = agentEnvironment(admin().id);
@@ -729,6 +806,22 @@ describe('delivery routes', () => {
       .get(`/api/deliveries/${created.id}`)
       .set('Authorization', `Bearer ${scopedToken.token}`);
     expect(crossProjectResponse.status).toBe(404);
+  });
+
+  it('does not present the code of an internal error as a refusal code', async () => {
+    const adminToken = await adminLogin();
+    const failure = Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
+    const createDelivery = jest.spyOn(deliveryService, 'createDelivery').mockRejectedValue(failure);
+    try {
+      const response = await request(app)
+        .post('/api/deliveries')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ workspaceId: 'ws-any', config: uatConfig() });
+      expect(response.status).toBe(500);
+      expect(response.body).toEqual({ success: false, error: 'database is locked' });
+    } finally {
+      createDelivery.mockRestore();
+    }
   });
 
   it('POST /api/deliveries/:id/sync requires delivery:write and project access', async () => {
