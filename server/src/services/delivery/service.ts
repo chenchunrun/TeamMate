@@ -497,6 +497,10 @@ export class DeliveryService {
           return this.failRun(fresh.id, 'push_precheck_failed', 'Push precheck failed', false);
         }
 
+        // A cancel that arrived during the precheck stands: the image is not pushed.
+        const cancelled = this.currentIfFinished(fresh.id);
+        if (cancelled) return cancelled;
+
         const task = await this.pushService.createTask({
           sourceImage,
           targetProject,
@@ -589,6 +593,8 @@ export class DeliveryService {
     const tag = run.tag || sourceRevision;
 
     const env = await this.envService.getOrCreateUat({ projectId: workspace.projectId, user: this.systemUser(run.createdBy) });
+    const cancelled = this.currentIfFinished(run.id);
+    if (cancelled) return cancelled;
 
     const version = this.envService.createCandidateVersion({
       environmentId: env.id,
@@ -639,6 +645,9 @@ export class DeliveryService {
         config,
         user: this.systemUser(run.createdBy),
       });
+      // A cancel that arrived while the environment was being applied stands.
+      const cancelled = this.currentIfFinished(run.id);
+      if (cancelled) return cancelled;
       if (result.version.status === 'verified') {
         const succeeded = this.updateRun(run.id, { status: 'succeeded', stage: 'complete', completedAt: nowIso() });
         this.emitNotification(succeeded, 'deliveries', '交付成功', `版本 ${result.version.tag} 已验证`, 'success');
@@ -646,8 +655,19 @@ export class DeliveryService {
       }
       return this.failRun(run.id, 'verification_failed', 'Version verification failed', false);
     } catch (error) {
+      const cancelled = this.currentIfFinished(run.id);
+      if (cancelled) return cancelled;
       return this.failRun(run.id, 'verification_failed', error instanceof Error ? error.message : 'Verification failed', false);
     }
+  }
+
+  /**
+   * The run as it is stored now, when something else finished it (a cancel)
+   * while a stage was waiting. Such a run is left exactly as it is.
+   */
+  private currentIfFinished(id: string): DeliveryResult | undefined {
+    const current = this.operationsStore.read().deliveryRuns.find((item) => item.id === id);
+    return current && isTerminalDeliveryStatus(current.status) ? this.toResult(current) : undefined;
   }
 
   private failRun(id: string, code: string, message: string, retryable: boolean): DeliveryResult {

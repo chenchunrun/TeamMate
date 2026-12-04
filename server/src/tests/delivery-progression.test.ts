@@ -350,6 +350,104 @@ describe('delivery progression', () => {
     expect(versionsOf(created.id)).toHaveLength(1);
   });
 
+  it('a cancel during verify is not overwritten by the progression that was running', async () => {
+    const p = project(['1']);
+    const env = agentEnvironment(admin().id);
+    const gate = deferred();
+    const slowApply = {
+      ...applicationEnvironmentService,
+      applyAndVerifyVersion: async (input: Parameters<typeof applicationEnvironmentService.applyAndVerifyVersion>[0]) => {
+        await gate.promise;
+        return applicationEnvironmentService.applyAndVerifyVersion(input);
+      },
+    };
+    const { deliveryService, orchestrator } = harness({ envService: slowApply });
+    const workspace = registerWorkspace(p.id, env.id);
+    const created = await deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: admin() });
+    await completeBuildOperation(orchestrator, created.buildOperationId!, buildResult());
+    await deliveryService.progressPending();
+    await waitForPushTask(readRun(created.id).pushTaskId!, 'succeeded');
+
+    // The progression is inside apply and verify when the delivery is cancelled.
+    const inFlight = deliveryService.progressDelivery(created.id);
+    await until(() => readRun(created.id).status === 'verifying');
+    await deliveryService.cancelDelivery(created.id, admin());
+    expect(readRun(created.id).status).toBe('cancelled');
+
+    gate.release();
+    const outcome = await inFlight;
+    expect(outcome!.status).toBe('cancelled');
+    expect(readRun(created.id).status).toBe('cancelled');
+    // Nothing later turns it into a success.
+    expect((await settle(deliveryService, created.id)).status).toBe('cancelled');
+  });
+
+  it('a cancel before the candidate version exists leaves the environment alone', async () => {
+    const p = project(['1']);
+    const env = agentEnvironment(admin().id);
+    const gate = deferred();
+    const applies: unknown[] = [];
+    const slowLookup = {
+      ...applicationEnvironmentService,
+      getOrCreateUat: async (input: Parameters<typeof applicationEnvironmentService.getOrCreateUat>[0]) => {
+        await gate.promise;
+        return applicationEnvironmentService.getOrCreateUat(input);
+      },
+      applyAndVerifyVersion: async (input: Parameters<typeof applicationEnvironmentService.applyAndVerifyVersion>[0]) => {
+        applies.push(input);
+        return applicationEnvironmentService.applyAndVerifyVersion(input);
+      },
+    };
+    const { deliveryService, orchestrator } = harness({ envService: slowLookup });
+    const workspace = registerWorkspace(p.id, env.id);
+    const created = await deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: admin() });
+    await completeBuildOperation(orchestrator, created.buildOperationId!, buildResult());
+    await deliveryService.progressPending();
+    await waitForPushTask(readRun(created.id).pushTaskId!, 'succeeded');
+
+    const inFlight = deliveryService.progressDelivery(created.id);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await deliveryService.cancelDelivery(created.id, admin());
+
+    gate.release();
+    const outcome = await inFlight;
+    expect(outcome!.status).toBe('cancelled');
+    // The cancel came before the version existed, so nothing was applied.
+    expect(versionsOf(created.id)).toHaveLength(0);
+    expect(applies).toHaveLength(0);
+  });
+
+  it('a cancel during the push precheck does not push the image', async () => {
+    const p = project(['1']);
+    const env = agentEnvironment(admin().id);
+    const gate = deferred();
+    const pushes: unknown[] = [];
+    const slowPrecheck = {
+      runPushPrecheck: async (input: Parameters<typeof imagePushService.runPushPrecheck>[0]) => {
+        await gate.promise;
+        return imagePushService.runPushPrecheck(input);
+      },
+      createTask: (input: Parameters<typeof imagePushService.createTask>[0]) => {
+        pushes.push(input);
+        return imagePushService.createTask(input);
+      },
+      getTask: (id: string) => imagePushService.getTask(id),
+    };
+    const { deliveryService, orchestrator } = harness({ pushService: slowPrecheck });
+    const workspace = registerWorkspace(p.id, env.id);
+    const created = await deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: admin() });
+    await completeBuildOperation(orchestrator, created.buildOperationId!, buildResult());
+
+    const inFlight = deliveryService.progressDelivery(created.id);
+    await until(() => readRun(created.id).status === 'pushing');
+    await deliveryService.cancelDelivery(created.id, admin());
+
+    gate.release();
+    expect((await inFlight)!.status).toBe('cancelled');
+    expect(pushes).toHaveLength(0);
+    expect(readRun(created.id).pushTaskId).toBeUndefined();
+  });
+
   it('resumes non terminal deliveries after a restart without duplicate operations', async () => {
     const p = project(['1']);
     const env = agentEnvironment(admin().id);
@@ -437,7 +535,16 @@ describe('delivery detail read model', () => {
       'clone https://builder:ghp_secret123@github.com/team/app.git',
     ]));
 
-    // Mid-flight: the build is done, the push has not been observed yet.
+    // The build is done but no sweep has looked yet: nothing else is claimed to have started.
+    const beforeSweep = deliveryService.getDeliveryDetail(created.id, admin())!;
+    expect(beforeSweep.stages.map((stage) => [stage.name, stage.status])).toEqual([
+      ['build', 'succeeded'],
+      ['push', 'pending'],
+      ['deploy', 'pending'],
+      ['verify', 'pending'],
+    ]);
+
+    // Mid-flight: the push task exists and is running.
     await deliveryService.progressPending();
     const midFlight = deliveryService.getDeliveryDetail(created.id, admin())!;
     expect(midFlight.stages).toEqual([
@@ -690,5 +797,9 @@ describe('workspace list', () => {
     });
     const scopedResponse = await request(app).get('/api/workspaces').set('Authorization', `Bearer ${scoped.token}`);
     expect(scopedResponse.body.data.map((workspace: { id: string }) => workspace.id)).toEqual([hidden.id]);
+
+    // The project filter reaches the route.
+    const filtered = await request(app).get('/api/workspaces').query({ projectId: mine.id }).set('Authorization', `Bearer ${adminToken}`);
+    expect(filtered.body.data.map((workspace: { id: string }) => workspace.id)).toEqual([visible.id]);
   });
 });

@@ -124,10 +124,12 @@ export function stageViews(input: {
   } else if (runFailed) {
     // The push stopped before a task existed: precheck or task creation.
     pushStage = { name: 'push', status: 'failed', startedAt: pushStartedAt, completedAt: run.completedAt, error: run.error };
-  } else if (run.status === 'building' || run.status === 'pushing') {
+  } else if (run.status === 'pushing') {
+    // The run moved on to pushing: its precheck is running before a task exists.
     pushStage = { name: 'push', status: 'running', startedAt: pushStartedAt };
   } else {
-    pushStage = SKIPPED_STAGE.push;
+    // The build is done and no sweep has started the push yet.
+    pushStage = run.status === 'building' ? { name: 'push', status: 'pending' } : SKIPPED_STAGE.push;
   }
 
   // Deploy and verify, from the candidate version.
