@@ -303,6 +303,13 @@ router.post(
           error: 'Exposure request not found',
         } as ApiResponse);
       }
+      const requestedExposure = applicationAccessService.getPublicExposureById(exposureId);
+      if (!requestedExposure || requestedExposure.environmentId !== environment.id) {
+        return res.status(403).json({
+          success: false,
+          error: 'Exposure does not belong to this environment',
+        } as ApiResponse);
+      }
       const exposure = applicationAccessService.approvePublicExposure({
         exposureId,
         approvedBy: req.user!.id,
@@ -354,6 +361,13 @@ router.post(
         return res.status(404).json({
           success: false,
           error: 'Exposure request not found',
+        } as ApiResponse);
+      }
+      const requestedExposure = applicationAccessService.getPublicExposureById(exposureId);
+      if (!requestedExposure || requestedExposure.environmentId !== environment.id) {
+        return res.status(403).json({
+          success: false,
+          error: 'Exposure does not belong to this environment',
         } as ApiResponse);
       }
       const exposure = applicationAccessService.revokePublicExposure({

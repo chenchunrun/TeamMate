@@ -27,6 +27,10 @@ function normalizeHost(value: string): string {
   return value.toLowerCase().split(':')[0];
 }
 
+function normalizePublicHost(value: string): string {
+  return value.toLowerCase();
+}
+
 function findEnvironmentByHost(host: string): ApplicationEnvironment | undefined {
   const normalized = normalizeHost(host);
   return reliableOperationsStore
@@ -143,6 +147,10 @@ export function findPublicExposureForEnvironment(environmentId: string): PublicE
   return publicExposureStore.findForEnvironment(environmentId);
 }
 
+export function getPublicExposureById(exposureId: string): PublicExposure | undefined {
+  return publicExposureStore.getById(exposureId);
+}
+
 export interface PublicExposureRequestInput {
   environmentId: string;
   publicHost: string;
@@ -199,9 +207,9 @@ function hashJti(jti: string): string {
 }
 
 function findEnvironmentByPublicHost(host: string): ApplicationEnvironment | undefined {
-  const normalized = normalizeHost(host);
+  const normalized = normalizePublicHost(host);
   const exposure = publicExposureStore.list()
-    .filter((item) => item.status === 'approved' && normalizeHost(item.publicHost) === normalized)
+    .filter((item) => item.status === 'approved' && normalizePublicHost(item.publicHost) === normalized)
     .sort((left, right) => new Date(right.approvedAt || right.requestedAt).getTime() - new Date(left.approvedAt || left.requestedAt).getTime())[0];
   if (!exposure) {
     return undefined;
@@ -222,7 +230,18 @@ export function requestPublicExposure(input: PublicExposureRequestInput): Public
 }
 
 export function approvePublicExposure(input: PublicExposureApproveInput): PublicExposure | undefined {
-  return publicExposureStore.approve(input.exposureId, input.approvedBy, input.tls);
+  const approved = publicExposureStore.approve(input.exposureId, input.approvedBy, input.tls);
+  if (!approved) {
+    return undefined;
+  }
+  // Ensure only one approved exposure per (environment, host). Older approved records and their cookies are invalidated.
+  publicExposureStore.supersedeApproved(
+    approved.environmentId,
+    approved.publicHost,
+    approved.id,
+    input.approvedBy
+  );
+  return publicExposureStore.getById(approved.id);
 }
 
 export function revokePublicExposure(input: PublicExposureRevokeInput): PublicExposure | undefined {
@@ -234,7 +253,7 @@ export function createShareLink(input: ShareLinkInput): { token: string; jti: st
   const claims = {
     type: 'share' as const,
     env: input.exposureId,
-    host: normalizeHost(input.host),
+    host: normalizePublicHost(input.host),
     jti,
   };
   const token = jwt.sign(claims, JWT_SECRET, {
@@ -264,7 +283,7 @@ export function exchangeShareToken(input: ExchangeShareTokenInput): {
     if (decoded.type !== 'share' || !decoded.env || !decoded.host || !decoded.jti) {
       return { authorized: false, status: 403, reason: 'invalid share token' };
     }
-    if (normalizeHost(decoded.host) !== normalizeHost(input.host)) {
+    if (decoded.host !== normalizePublicHost(input.host)) {
       return { authorized: false, status: 403, reason: 'host mismatch' };
     }
     const jtiHash = hashJti(decoded.jti);
@@ -307,6 +326,18 @@ export function exchangeShareToken(input: ExchangeShareTokenInput): {
   }
 }
 
+export function issuePublicCookieCredential(
+  jti: string,
+  exposureId: string,
+  environmentId: string
+): void {
+  publicExposureStore.issueCookieCredential({
+    jtiHash: hashJti(jti),
+    exposureId,
+    environmentId,
+  });
+}
+
 export function authorizePublic(input: AuthorizePublicInput): AuthorizePublicResult {
   if (!input.host || !input.cookieName || !input.cookieValue) {
     return { authorized: false, status: 403, reason: 'missing credentials' };
@@ -324,12 +355,18 @@ export function authorizePublic(input: AuthorizePublicInput): AuthorizePublicRes
       algorithms: ['HS256'],
       issuer: TOKEN_ISSUER,
       audience: SHARE_TOKEN_AUDIENCE,
-    }) as { type: string; env: string; host: string };
+    }) as { type: string; env: string; host: string; jti: string };
     if (decoded.type !== 'share' || decoded.env !== environment.id) {
       return { authorized: false, status: 403, reason: 'invalid cookie' };
     }
-    if (normalizeHost(decoded.host) !== normalizeHost(input.host)) {
+    if (decoded.host !== normalizePublicHost(input.host)) {
       return { authorized: false, status: 403, reason: 'host mismatch' };
+    }
+    if (!decoded.jti) {
+      return { authorized: false, status: 403, reason: 'missing cookie credential' };
+    }
+    if (!publicExposureStore.isCookieCredentialValid(hashJti(decoded.jti))) {
+      return { authorized: false, status: 403, reason: 'cookie credential revoked' };
     }
     return { authorized: true, status: 200, environmentId: environment.id };
   } catch {
@@ -352,7 +389,9 @@ export const applicationAccessService = {
   revokePublicExposure,
   createShareLink,
   exchangeShareToken,
+  issuePublicCookieCredential,
   publicCookieName,
   getEnvironmentByPublicHost,
   findPublicExposureForEnvironment,
+  getPublicExposureById,
 };

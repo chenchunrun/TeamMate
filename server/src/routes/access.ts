@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
 import { applicationAccessService } from '../services/applicationEnvironments/accessService';
 import { applicationEnvironmentService } from '../services/applicationEnvironments/service';
@@ -205,7 +206,7 @@ function publicCookieOptions(maxAgeMs: number): {
     httpOnly: true,
     sameSite: 'strict',
     secure: process.env.NODE_ENV === 'production',
-    maxAge: Math.floor(maxAgeMs / 1000),
+    maxAge: maxAgeMs,
     path: '/',
   };
 }
@@ -331,11 +332,13 @@ router.get(
       } as ApiResponse);
     }
     const cookieName = applicationAccessService.publicCookieName(result.environmentId!);
+    const cookieJti = crypto.randomUUID();
     const cookieToken = jwt.sign(
       {
         type: 'share',
         env: result.environmentId,
-        host: typeof host === 'string' ? host.split(':')[0].toLowerCase() : host[0]?.split(':')[0].toLowerCase(),
+        host: typeof host === 'string' ? host.toLowerCase() : host[0]?.toLowerCase(),
+        jti: cookieJti,
       },
       JWT_SECRET,
       {
@@ -344,6 +347,11 @@ router.get(
         issuer: 'teamwork-api',
         audience: 'teamwork-uat-share',
       }
+    );
+    applicationAccessService.issuePublicCookieCredential(
+      cookieJti,
+      result.exposure!.id,
+      result.environmentId!
     );
     res.cookie(cookieName, cookieToken, publicCookieOptions(result.cookieMaxAgeMs!));
     return res.redirect(302, '/');

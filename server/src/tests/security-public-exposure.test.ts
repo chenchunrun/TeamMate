@@ -184,7 +184,9 @@ describe('Public exposure approval and one-time share credentials', () => {
     expect(cookieHeader.startsWith(`twk_pe_${environment.id}=`)).toBe(true);
     const maxAgeMatch = cookieHeader.match(/Max-Age=(\d+)/);
     expect(maxAgeMatch).toBeTruthy();
-    expect(Number(maxAgeMatch![1])).toBeLessThanOrEqual(4 * 60 * 60);
+    const maxAgeSeconds = Number(maxAgeMatch![1]);
+    expect(maxAgeSeconds).toBeLessThanOrEqual(4 * 60 * 60);
+    expect(maxAgeSeconds).toBeGreaterThanOrEqual(4 * 60 * 60 - 10);
 
     const replayResponse = await request(app)
       .get('/api/access/public-share/exchange')
@@ -361,5 +363,174 @@ describe('Public exposure approval and one-time share credentials', () => {
     expect(afterLogs.some((log) => log.action.includes('request'))).toBe(true);
     expect(afterLogs.some((log) => log.action.includes('approve'))).toBe(true);
     expect(afterLogs.some((log) => log.action.includes('revoke'))).toBe(true);
+  });
+
+  it('revoke invalidates existing cookies and re-approval does not resurrect them', async () => {
+    const admin = authUser('1');
+    const p = project();
+    const { environment } = await createVerifiedUat({ projectId: p.id, user: admin });
+    const publicHost = `public-${environment.name}.example.com`;
+    const adminToken = await loginToken('zhangsan@company.com');
+
+    await requestAndApprove(environment.id, publicHost, adminToken);
+
+    const linkResponse = await request(app)
+      .post('/api/access/public-share/links')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ environmentId: environment.id, host: publicHost });
+    const url = new URL(linkResponse.body.data.url);
+    const token = url.searchParams.get('token')!;
+
+    const exchangeResponse = await request(app)
+      .get('/api/access/public-share/exchange')
+      .set('Host', publicHost)
+      .query({ token })
+      .send();
+    const cookieHeader = (exchangeResponse.headers['set-cookie'] as unknown as string[])[0];
+
+    const authorizedBefore = await request(app)
+      .post('/api/access/public/authorize')
+      .set('Host', publicHost)
+      .set('Cookie', cookieHeader)
+      .send();
+    expect(authorizedBefore.status).toBe(200);
+
+    await request(app)
+      .post(`/api/application-environments/${environment.id}/public-exposure/revoke`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send();
+
+    const revokedCookie = await request(app)
+      .post('/api/access/public/authorize')
+      .set('Host', publicHost)
+      .set('Cookie', cookieHeader)
+      .send();
+    expect(revokedCookie.status).toBe(403);
+
+    await request(app)
+      .post(`/api/application-environments/${environment.id}/public-exposure/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ tls: true });
+
+    const stillRevoked = await request(app)
+      .post('/api/access/public/authorize')
+      .set('Host', publicHost)
+      .set('Cookie', cookieHeader)
+      .send();
+    expect(stillRevoked.status).toBe(403);
+  });
+
+  it('only one approved exposure per environment/host and newer approval supersedes older', async () => {
+    const admin = authUser('1');
+    const p = project();
+    const { environment } = await createVerifiedUat({ projectId: p.id, user: admin });
+    const publicHost = `public-${environment.name}.example.com`;
+    const adminToken = await loginToken('zhangsan@company.com');
+
+    await request(app)
+      .post(`/api/application-environments/${environment.id}/public-exposure/request`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ publicHost });
+    const firstApprove = await request(app)
+      .post(`/api/application-environments/${environment.id}/public-exposure/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ tls: true });
+    const firstExposureId = firstApprove.body.data.id;
+
+    const linkResponse = await request(app)
+      .post('/api/access/public-share/links')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ environmentId: environment.id, host: publicHost });
+    const firstToken = new URL(linkResponse.body.data.url).searchParams.get('token')!;
+
+    await request(app)
+      .post(`/api/application-environments/${environment.id}/public-exposure/request`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ publicHost });
+    const secondApprove = await request(app)
+      .post(`/api/application-environments/${environment.id}/public-exposure/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ tls: true });
+    const secondExposureId = secondApprove.body.data.id;
+    expect(secondExposureId).not.toBe(firstExposureId);
+
+    const firstExposure = publicExposureStore.getById(firstExposureId);
+    expect(firstExposure?.status).toBe('revoked');
+
+    const replayFirstToken = await request(app)
+      .get('/api/access/public-share/exchange')
+      .set('Host', publicHost)
+      .query({ token: firstToken })
+      .send();
+    expect(replayFirstToken.status).toBe(403);
+  });
+
+  it('rejects approve/revoke when exposureId does not belong to the URL environment', async () => {
+    const admin = authUser('1');
+    const p1 = project();
+    const p2 = project();
+    const { environment: env1 } = await createVerifiedUat({ projectId: p1.id, user: admin });
+    const { environment: env2 } = await createVerifiedUat({ projectId: p2.id, user: admin });
+    const adminToken = await loginToken('zhangsan@company.com');
+
+    await request(app)
+      .post(`/api/application-environments/${env1.id}/public-exposure/request`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ publicHost: `public-${env1.name}.example.com` });
+    const approve1 = await request(app)
+      .post(`/api/application-environments/${env1.id}/public-exposure/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ tls: true });
+    const foreignExposureId = approve1.body.data.id;
+
+    const mismatchedApprove = await request(app)
+      .post(`/api/application-environments/${env2.id}/public-exposure/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ exposureId: foreignExposureId, tls: true });
+    expect(mismatchedApprove.status).toBe(403);
+
+    const mismatchedRevoke = await request(app)
+      .post(`/api/application-environments/${env2.id}/public-exposure/revoke`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ exposureId: foreignExposureId });
+    expect(mismatchedRevoke.status).toBe(403);
+  });
+
+  it('enforces exact public host including explicit port', async () => {
+    const admin = authUser('1');
+    const p = project();
+    const { environment } = await createVerifiedUat({ projectId: p.id, user: admin });
+    const publicHost = `public-${environment.name}.example.com`;
+    const adminToken = await loginToken('zhangsan@company.com');
+
+    await requestAndApprove(environment.id, publicHost, adminToken);
+
+    const linkResponse = await request(app)
+      .post('/api/access/public-share/links')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ environmentId: environment.id, host: publicHost });
+    const token = new URL(linkResponse.body.data.url).searchParams.get('token')!;
+
+    const portMismatch = await request(app)
+      .get('/api/access/public-share/exchange')
+      .set('Host', `${publicHost}:8080`)
+      .query({ token })
+      .send();
+    expect(portMismatch.status).toBe(403);
+
+    const exchangeResponse = await request(app)
+      .get('/api/access/public-share/exchange')
+      .set('Host', publicHost)
+      .query({ token })
+      .send();
+    expect(exchangeResponse.status).toBe(302);
+    const cookieHeader = (exchangeResponse.headers['set-cookie'] as unknown as string[])[0];
+
+    const authorizePortMismatch = await request(app)
+      .post('/api/access/public/authorize')
+      .set('Host', `${publicHost}:8080`)
+      .set('Cookie', cookieHeader)
+      .send();
+    expect(authorizePortMismatch.status).toBe(403);
   });
 });
