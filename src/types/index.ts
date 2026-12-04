@@ -1506,3 +1506,102 @@ export interface CreateDeliveryPayload {
   tag?: string;
   source?: GitSourceInput;
 }
+
+// Application environment types: the project's fixed UAT environment and who may reach it.
+/** An environment as the access list returns it, with the caller's own access. */
+export interface AccessEnvironment {
+  id: string;
+  projectId?: string;
+  name: string;
+  officeHost?: string;
+  status?: string;
+  access: 'granted' | 'denied';
+}
+
+export type ApplicationEnvironmentStatus = 'updating' | 'ready' | 'degraded' | 'stopped' | 'blocked';
+
+/** The fields of a version a reader may see; never the stored deployment config. */
+export interface EnvironmentVersionView {
+  id: string;
+  tag: string;
+  image: string;
+  imageDigest?: string;
+  sourceRevision?: string;
+  status: string;
+  deliveryId?: string;
+  createdAt: string;
+  verifiedAt?: string;
+}
+
+export type EnvironmentRuntimeView =
+  | {
+      expectedReplicas?: number;
+      readyReplicas: number;
+      pods: Array<{ name: string; status: string; restarts: number }>;
+    }
+  | { unavailable: true; reason: string };
+
+export interface ApplicationEnvironmentDetail {
+  id: string;
+  projectId?: string;
+  key?: 'uat';
+  name: string;
+  namespace?: string;
+  status?: string;
+  currentVersionId?: string;
+  desiredVersionId?: string;
+  officeHost?: string;
+  createdAt: string;
+  updatedAt: string;
+  currentVersion?: EnvironmentVersionView;
+  desiredVersion?: EnvironmentVersionView;
+  runtime: EnvironmentRuntimeView;
+  urls: { office?: string; public?: string };
+}
+
+export type AccessRole = 'tester' | 'viewer';
+
+export interface AccessGrantView {
+  id: string;
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  role: AccessRole;
+  status: 'active' | 'revoked' | 'expired';
+  /** What the grant means now: a grant still `active` on record but past its time is expired. */
+  effectiveStatus: 'active' | 'expired' | 'revoked';
+  createdAt: string;
+  expiresAt?: string;
+  revokedAt?: string;
+}
+
+export type PublicExposureState = 'pending' | 'active' | 'expired' | 'revoked';
+
+/** The latest exposure request of an environment, without any token or cookie material. */
+export interface PublicExposureView {
+  id: string;
+  state: PublicExposureState;
+  publicHost: string;
+  tls: boolean;
+  requestedAt: string;
+  requestedByName?: string;
+  approvedAt?: string;
+  approvedByName?: string;
+  revokedAt?: string;
+  revokedByName?: string;
+  expiresAt?: string;
+}
+
+export interface EnvironmentAccess {
+  canManage: boolean;
+  callerAccess: { access: 'denied' } | { access: 'granted'; role: AccessRole; expiresAt?: string };
+  grants: AccessGrantView[];
+  publicExposure: PublicExposureView | null;
+}
+
+/** A signed share link. It is shown once and kept nowhere on the client. */
+export interface ShareLink {
+  url: string;
+  jti: string;
+  expiresIn: number;
+}

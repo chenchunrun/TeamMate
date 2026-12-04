@@ -23,10 +23,17 @@ import type {
   DeploymentManifestValidationResult,
   DeploymentHealthCheckReport,
   Deployment,
+  AccessEnvironment,
+  AccessRole,
+  ApplicationEnvironmentDetail,
   CreateDeliveryPayload,
   DeliveryDetail,
   DeliveryRun,
   DeliveryWorkspace,
+  EnvironmentAccess,
+  EnvironmentVersionView,
+  PublicExposureView,
+  ShareLink,
   DeploymentEnvSecretRef,
   HarborAccessCheckResult,
   HarborAccessReport,
@@ -1353,6 +1360,73 @@ export const api = {
 
   rollbackDelivery(id: string) {
     return request<DeliveryRun>(`/deliveries/${id}/rollback`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  // Application environments: the project's fixed UAT environment and who may reach it.
+  getAccessEnvironments() {
+    return request<AccessEnvironment[]>('/access/environments');
+  },
+
+  getApplicationEnvironment(id: string) {
+    return request<ApplicationEnvironmentDetail>(`/application-environments/${id}`);
+  },
+
+  getEnvironmentVersions(id: string) {
+    return request<{ versions: EnvironmentVersionView[] }>(`/application-environments/${id}/versions`);
+  },
+
+  getEnvironmentLogs(id: string) {
+    return request<{ projectId: string; lines: string[] }>(`/application-environments/${id}/logs`);
+  },
+
+  restartEnvironment(id: string) {
+    return request<ApplicationEnvironmentDetail>(`/application-environments/${id}/restart`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  stopEnvironment(id: string) {
+    return request<ApplicationEnvironmentDetail>(`/application-environments/${id}/stop`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  startEnvironment(id: string) {
+    return request<ApplicationEnvironmentDetail>(`/application-environments/${id}/start`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  getEnvironmentAccess(id: string) {
+    return request<EnvironmentAccess>(`/application-environments/${id}/access`);
+  },
+
+  createAccessGrant(payload: { environmentId: string; userId: string; role: AccessRole; expiresAt?: string }) {
+    return request<{ id: string; role: AccessRole; status: string; expiresAt?: string }>(`/access/grants`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  revokeAccessGrant(id: string) {
+    return request<{ id: string; status: string; revokedAt?: string }>(`/access/grants/${id}/revoke`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  requestPublicExposure(environmentId: string, publicHost: string) {
+    return request<PublicExposureView>(`/application-environments/${environmentId}/public-exposure/request`, {
+      method: 'POST',
+      body: JSON.stringify({ publicHost }),
+    });
+  },
+
+  // Public exposure is approved with TLS or not at all.
+  approvePublicExposure(environmentId: string) {
+    return request<PublicExposureView>(`/application-environments/${environmentId}/public-exposure/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ tls: true }),
+    });
+  },
+
+  revokePublicExposure(environmentId: string) {
+    return request<PublicExposureView>(`/application-environments/${environmentId}/public-exposure/revoke`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  createShareLink(environmentId: string, host: string) {
+    return request<ShareLink>('/access/public-share/links', { method: 'POST', body: JSON.stringify({ environmentId, host }) });
   },
 };
 
