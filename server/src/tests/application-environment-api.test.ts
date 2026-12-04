@@ -120,6 +120,29 @@ describe('application environment API', () => {
     expect(JSON.stringify(admin.body.data)).not.toContain('secret');
   });
 
+  it('redacts secret-like fields from environment status', async () => {
+    const env = await createUatEnvironment();
+    reliableOperationsStore.update((state) => {
+      const e = state.applicationEnvironments.find((item) => item.id === env.id);
+      if (e) {
+        const record = e as unknown as Record<string, unknown>;
+        record.apiKey = 'should-redact';
+        record.kubeconfig = 'should-redact';
+        record.credential = 'should-redact';
+        record.safeField = 'should-remain';
+      }
+    });
+
+    const status = await request(app)
+      .get(`/api/application-environments/${env.id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(status.status).toBe(200);
+    expect(status.body.data.apiKey).toBe('[REDACTED]');
+    expect(status.body.data.kubeconfig).toBe('[REDACTED]');
+    expect(status.body.data.credential).toBe('[REDACTED]');
+    expect(status.body.data.safeField).toBe('should-remain');
+  });
+
   it('allows read access with environment:read scope', async () => {
     const env = await createUatEnvironment();
     const status = await request(app)
@@ -193,5 +216,42 @@ describe('application environment API', () => {
       .get('/api/application-environments/missing-id')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(missing.status).toBe(404);
+  });
+
+  it('rejects cross-project restart/stop/start before causing side effects', async () => {
+    const restartSpy = jest.spyOn(k8sService, 'restartDeployment').mockResolvedValue(undefined);
+    const stopSpy = jest.spyOn(k8sService, 'stopDeployment').mockResolvedValue(undefined);
+    const isolated = store.createTeamProject({
+      name: `uat-isolated-mutation-${Date.now()}`,
+      harborProjectId: `harbor-${Date.now()}`,
+      members: [],
+      namespaces: ['default'],
+    });
+    const env = await applicationEnvironmentService.getOrCreateUat({
+      projectId: isolated.id,
+      user: store.getUserById('1')!,
+    });
+    reliableOperationsStore.update((state) => {
+      const e = state.applicationEnvironments.find((item) => item.id === env.id);
+      if (e) e.status = 'ready';
+    });
+
+    const restart = await request(app)
+      .post(`/api/application-environments/${env.id}/restart`)
+      .set('Authorization', `Bearer ${operateScopedToken}`);
+    expect(restart.status).toBe(404);
+
+    const stop = await request(app)
+      .post(`/api/application-environments/${env.id}/stop`)
+      .set('Authorization', `Bearer ${operateScopedToken}`);
+    expect(stop.status).toBe(404);
+
+    const start = await request(app)
+      .post(`/api/application-environments/${env.id}/start`)
+      .set('Authorization', `Bearer ${operateScopedToken}`);
+    expect(start.status).toBe(404);
+
+    expect(restartSpy).not.toHaveBeenCalled();
+    expect(stopSpy).not.toHaveBeenCalled();
   });
 });
