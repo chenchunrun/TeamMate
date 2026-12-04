@@ -533,4 +533,99 @@ describe('Public exposure approval and one-time share credentials', () => {
       .send();
     expect(authorizePortMismatch.status).toBe(403);
   });
+
+  it('normalizes public host case so mixed-case requests do not create duplicate approved exposures', async () => {
+    const admin = authUser('1');
+    const p = project();
+    const { environment } = await createVerifiedUat({ projectId: p.id, user: admin });
+    const adminToken = await loginToken('zhangsan@company.com');
+
+    await request(app)
+      .post(`/api/application-environments/${environment.id}/public-exposure/request`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ publicHost: 'Example.com' });
+    await request(app)
+      .post(`/api/application-environments/${environment.id}/public-exposure/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ tls: true });
+
+    await request(app)
+      .post(`/api/application-environments/${environment.id}/public-exposure/request`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ publicHost: 'example.com' });
+    await request(app)
+      .post(`/api/application-environments/${environment.id}/public-exposure/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ tls: true });
+
+    const approved = publicExposureStore.list()
+      .filter((exposure) => exposure.environmentId === environment.id && exposure.status === 'approved');
+    expect(approved.length).toBe(1);
+    expect(approved[0].publicHost).toBe('example.com');
+  });
+
+  it('superseded share tokens stay invalid while other active exposures remain usable', async () => {
+    const admin = authUser('1');
+    const p1 = project();
+    const p2 = project();
+    const { environment: env1 } = await createVerifiedUat({ projectId: p1.id, user: admin });
+    const { environment: env2 } = await createVerifiedUat({ projectId: p2.id, user: admin });
+    const publicHost1 = `public-${env1.name}.example.com`;
+    const publicHost2 = `public-${env2.name}.example.com`;
+    const adminToken = await loginToken('zhangsan@company.com');
+
+    await requestAndApprove(env1.id, publicHost1, adminToken);
+    await requestAndApprove(env2.id, publicHost2, adminToken);
+
+    const link1First = await request(app)
+      .post('/api/access/public-share/links')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ environmentId: env1.id, host: publicHost1 });
+    const token1First = new URL(link1First.body.data.url).searchParams.get('token')!;
+
+    const link2 = await request(app)
+      .post('/api/access/public-share/links')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ environmentId: env2.id, host: publicHost2 });
+    const token2 = new URL(link2.body.data.url).searchParams.get('token')!;
+
+    await request(app)
+      .post(`/api/application-environments/${env1.id}/public-exposure/request`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ publicHost: publicHost1 });
+    await request(app)
+      .post(`/api/application-environments/${env1.id}/public-exposure/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ tls: true });
+
+    const supersededToken = await request(app)
+      .get('/api/access/public-share/exchange')
+      .set('Host', publicHost1)
+      .query({ token: token1First })
+      .send();
+    expect(supersededToken.status).toBe(403);
+
+    const otherStillUsable = await request(app)
+      .get('/api/access/public-share/exchange')
+      .set('Host', publicHost2)
+      .query({ token: token2 })
+      .send();
+    expect(otherStillUsable.status).toBe(302);
+
+    await request(app)
+      .post(`/api/application-environments/${env1.id}/public-exposure/revoke`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send();
+    await request(app)
+      .post(`/api/application-environments/${env1.id}/public-exposure/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ tls: true });
+
+    const stillInvalidAfterReapproval = await request(app)
+      .get('/api/access/public-share/exchange')
+      .set('Host', publicHost1)
+      .query({ token: token1First })
+      .send();
+    expect(stillInvalidAfterReapproval.status).toBe(403);
+  });
 });

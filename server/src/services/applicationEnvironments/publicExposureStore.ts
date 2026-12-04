@@ -29,6 +29,7 @@ interface PublicExposureState {
   exposures: PublicExposure[];
   consumedJtis: string[];
   issuedJtis: string[];
+  issuedShareJtis: Record<string, string[]>;
   issuedCookies: PublicCookieCredential[];
 }
 
@@ -38,7 +39,11 @@ const LEGACY_FILE_PATH = 'public-exposure-state.json';
 let cachedState: PublicExposureState | undefined;
 
 function defaultState(): PublicExposureState {
-  return { version: 1, exposures: [], consumedJtis: [], issuedJtis: [], issuedCookies: [] };
+  return { version: 1, exposures: [], consumedJtis: [], issuedJtis: [], issuedShareJtis: {}, issuedCookies: [] };
+}
+
+function normalizePublicHost(value: string): string {
+  return value.toLowerCase();
 }
 
 function readState(): PublicExposureState {
@@ -54,6 +59,9 @@ function readState(): PublicExposureState {
         exposures: Array.isArray(parsed.exposures) ? parsed.exposures : [],
         consumedJtis: Array.isArray(parsed.consumedJtis) ? parsed.consumedJtis : [],
         issuedJtis: Array.isArray(parsed.issuedJtis) ? parsed.issuedJtis : [],
+        issuedShareJtis: parsed.issuedShareJtis && typeof parsed.issuedShareJtis === 'object'
+          ? parsed.issuedShareJtis
+          : {},
         issuedCookies: Array.isArray(parsed.issuedCookies) ? parsed.issuedCookies : [],
       };
       return cachedState;
@@ -93,11 +101,12 @@ export function findApprovedExposureForEnvironmentAndHost(
   environmentId: string,
   publicHost: string
 ): PublicExposure | undefined {
+  const normalized = normalizePublicHost(publicHost);
   return readState().exposures
     .filter(
       (exposure) =>
         exposure.environmentId === environmentId &&
-        exposure.publicHost === publicHost &&
+        normalizePublicHost(exposure.publicHost) === normalized &&
         exposure.status === 'approved'
     )
     .sort((left, right) => new Date(right.approvedAt || right.requestedAt).getTime() - new Date(left.approvedAt || left.requestedAt).getTime())[0];
@@ -114,7 +123,7 @@ export function createExposure(input: CreateExposureInput): PublicExposure {
   const exposure: PublicExposure = {
     id: uuidv4(),
     environmentId: input.environmentId,
-    publicHost: input.publicHost,
+    publicHost: normalizePublicHost(input.publicHost),
     tls: false,
     status: 'pending',
     requestedBy: input.requestedBy,
@@ -143,6 +152,28 @@ export function approveExposure(id: string, approvedBy: string, tls: boolean): P
   return state.exposures[index];
 }
 
+function consumeShareJtisForExposure(state: PublicExposureState, exposureId: string): void {
+  const hashes = state.issuedShareJtis[exposureId];
+  if (!hashes || hashes.length === 0) {
+    return;
+  }
+  hashes.forEach((hash) => {
+    if (!state.consumedJtis.includes(hash)) {
+      state.consumedJtis.push(hash);
+    }
+  });
+  state.issuedJtis = state.issuedJtis.filter((hash) => !hashes.includes(hash));
+  delete state.issuedShareJtis[exposureId];
+}
+
+function revokeExposureCookies(state: PublicExposureState, exposureId: string): void {
+  state.issuedCookies.forEach((credential) => {
+    if (credential.exposureId === exposureId && !credential.revokedAt) {
+      credential.revokedAt = nowIso();
+    }
+  });
+}
+
 export function revokeExposure(id: string, revokedBy: string): PublicExposure | undefined {
   const state = readState();
   const index = state.exposures.findIndex((exposure) => exposure.id === id);
@@ -155,15 +186,9 @@ export function revokeExposure(id: string, revokedBy: string): PublicExposure | 
     revokedBy,
     revokedAt: nowIso(),
   };
-  // Revocation invalidates all issued but unconsumed share tokens for this exposure.
-  state.consumedJtis.push(...state.issuedJtis);
-  state.issuedJtis = [];
-  // Revocation invalidates all cookies issued for this exposure.
-  state.issuedCookies.forEach((credential) => {
-    if (credential.exposureId === id && !credential.revokedAt) {
-      credential.revokedAt = nowIso();
-    }
-  });
+  // Revocation invalidates all share tokens and cookies issued for this exposure.
+  consumeShareJtisForExposure(state, id);
+  revokeExposureCookies(state, id);
   writeState(state);
   return state.exposures[index];
 }
@@ -175,22 +200,20 @@ export function supersedeApprovedExposures(
   revokedBy: string
 ): void {
   const state = readState();
+  const normalized = normalizePublicHost(publicHost);
   let changed = false;
   state.exposures.forEach((exposure) => {
     if (
       exposure.environmentId === environmentId &&
-      exposure.publicHost === publicHost &&
+      normalizePublicHost(exposure.publicHost) === normalized &&
       exposure.status === 'approved' &&
       exposure.id !== currentExposureId
     ) {
       exposure.status = 'revoked';
       exposure.revokedBy = revokedBy;
       exposure.revokedAt = nowIso();
-      state.issuedCookies.forEach((credential) => {
-        if (credential.exposureId === exposure.id && !credential.revokedAt) {
-          credential.revokedAt = nowIso();
-        }
-      });
+      consumeShareJtisForExposure(state, exposure.id);
+      revokeExposureCookies(state, exposure.id);
       changed = true;
     }
   });
@@ -199,12 +222,17 @@ export function supersedeApprovedExposures(
   }
 }
 
-export function markJtiIssued(jtiHash: string): void {
+export function markShareJtiIssued(jtiHash: string, exposureId: string): void {
   const state = readState();
   if (!state.issuedJtis.includes(jtiHash)) {
     state.issuedJtis.push(jtiHash);
-    writeState(state);
   }
+  const exposureHashes = state.issuedShareJtis[exposureId] || [];
+  if (!exposureHashes.includes(jtiHash)) {
+    exposureHashes.push(jtiHash);
+    state.issuedShareJtis[exposureId] = exposureHashes;
+  }
+  writeState(state);
 }
 
 export function isJtiConsumed(jtiHash: string): boolean {
@@ -217,6 +245,12 @@ export function consumeJti(jtiHash: string): void {
     state.consumedJtis.push(jtiHash);
   }
   state.issuedJtis = state.issuedJtis.filter((item) => item !== jtiHash);
+  Object.keys(state.issuedShareJtis).forEach((exposureId) => {
+    state.issuedShareJtis[exposureId] = state.issuedShareJtis[exposureId].filter((item) => item !== jtiHash);
+    if (state.issuedShareJtis[exposureId].length === 0) {
+      delete state.issuedShareJtis[exposureId];
+    }
+  });
   writeState(state);
 }
 
@@ -248,7 +282,7 @@ export const publicExposureStore = {
   approve: approveExposure,
   revoke: revokeExposure,
   supersedeApproved: supersedeApprovedExposures,
-  markJtiIssued,
+  markShareJtiIssued,
   isJtiConsumed,
   consumeJti,
   issueCookieCredential,

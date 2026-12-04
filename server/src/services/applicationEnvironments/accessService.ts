@@ -262,7 +262,7 @@ export function createShareLink(input: ShareLinkInput): { token: string; jti: st
     issuer: TOKEN_ISSUER,
     audience: SHARE_TOKEN_AUDIENCE,
   });
-  publicExposureStore.markJtiIssued(hashJti(jti));
+  publicExposureStore.markShareJtiIssued(hashJti(jti), input.exposureId);
   return { token, jti };
 }
 
