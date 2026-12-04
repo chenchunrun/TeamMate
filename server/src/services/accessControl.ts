@@ -8,16 +8,28 @@ import type {
   TeamProject,
 } from '../types';
 
+/** The projects an API token was issued for; none in particular when it covers every project its user may reach. */
+function tokenProjectIds(user: AuthUser): string[] | undefined {
+  const projectIds = user.apiToken?.projectIds;
+  return projectIds && projectIds.length > 0 ? projectIds : undefined;
+}
+
 export function getVisibleProjects(user: AuthUser): TeamProject[] {
+  const tokenProjects = tokenProjectIds(user);
   const projects = user.role === 'admin'
     ? store.getTeamProjects()
     : store.getTeamProjects().filter((project) => project.members.includes(user.id));
-  return projects.map((project) => ({ ...project, members: [...project.members], namespaces: [...project.namespaces] }));
+  return projects
+    .filter((project) => !tokenProjects || tokenProjects.includes(project.id))
+    .map((project) => ({ ...project, members: [...project.members], namespaces: [...project.namespaces] }));
 }
 
 export function canAccessProject(user: AuthUser, projectId: string, action: 'read' | 'write'): boolean {
   const project = store.getTeamProjectById(projectId);
   if (!project) return false;
+  // An API token stays inside the projects it was issued for, whatever its user may reach.
+  const tokenProjects = tokenProjectIds(user);
+  if (tokenProjects && !tokenProjects.includes(projectId)) return false;
   if (user.role === 'admin') return true;
   if (!project.members.includes(user.id)) return false;
   if (action === 'write' && user.role !== 'developer') return false;

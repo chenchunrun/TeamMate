@@ -95,6 +95,8 @@ export class DeliveryService {
   private readonly gitBuildProvider: BuildProvider;
   private readonly pushLocks = new Map<string, Promise<DeliveryResult>>();
   private readonly verifyLocks = new Map<string, Promise<DeliveryResult>>();
+  /** One apply at a time per environment. */
+  private readonly environmentApplies = new Map<string, Promise<DeliveryResult>>();
   private readonly progressionInFlight = new Set<string>();
   private scheduleProgression: (id: string) => void = (id) => {
     void this.progressDelivery(id).catch((error) => {
@@ -409,35 +411,10 @@ export class DeliveryService {
       state.deliveryRuns.push(rollbackRun);
     });
 
-    try {
-      await this.envService.applyAndVerifyVersion({
-        environmentId: env.id,
-        versionId: version.id,
-        config,
-        user,
-      });
-      // A cancel that arrived while the environment was being applied stands.
-      const cancelled = this.currentIfFinished(rollbackRun.id);
-      if (cancelled) return cancelled;
-      const succeeded = this.updateRun(rollbackRun.id, { status: 'succeeded', stage: 'complete', completedAt: nowIso() });
-      this.emitNotification(succeeded, 'delivery_rollback', '交付已回滚', `已回滚到已验证版本 ${version.tag}`, 'warning');
-      return this.toResult(succeeded);
-    } catch (error) {
-      const cancelled = this.currentIfFinished(rollbackRun.id);
-      if (cancelled) return cancelled;
-      const failed = this.updateRun(rollbackRun.id, {
-        status: 'failed',
-        stage: 'complete',
-        completedAt: nowIso(),
-        error: {
-          code: 'rollback_failed',
-          message: error instanceof Error ? error.message : 'Rollback failed',
-          retryable: false,
-        },
-      });
-      this.emitNotification(failed, 'delivery_rollback_failed', '回滚失败', error instanceof Error ? error.message : 'Rollback failed', 'error');
-      return this.toResult(failed);
-    }
+    // Under the run's verification lock, so that a progression which finds the
+    // run while the apply is under way joins it instead of ending the run on the
+    // version's status alone, and one which finds it after a restart resumes it.
+    return this.verifyOneAtATime(rollbackRun, () => this.applyAndVerify(rollbackRun, env.id, version.id, user));
   }
 
   private async handleBuildStage(run: DeliveryRun): Promise<DeliveryResult> {
@@ -671,7 +648,9 @@ export class DeliveryService {
     const version = this.operationsStore.read().environmentVersions.find((item) => item.id === run.versionId);
     if (!version) return this.toResult(run);
 
-    if (version.status === 'verified') {
+    // A rollback targets a version that is verified already: its status says
+    // nothing about whether the apply happened, so such a run is always resumed.
+    if (version.status === 'verified' && !run.rollbackOfDeliveryId) {
       const succeeded = this.updateRun(run.id, { status: 'succeeded', stage: 'complete', completedAt: nowIso() });
       this.emitNotification(succeeded, 'deliveries', '交付成功', `版本 ${version.tag} 已验证`, 'success');
       return this.toResult(succeeded);
@@ -684,31 +663,82 @@ export class DeliveryService {
     return this.verifyOneAtATime(run, () => this.applyAndVerify(run, run.environmentId, run.versionId));
   }
 
-  private async applyAndVerify(run: DeliveryRun, environmentId: string, versionId: string): Promise<DeliveryResult> {
+  private applyAndVerify(
+    run: DeliveryRun,
+    environmentId: string,
+    versionId: string,
+    user: AuthUser = this.systemUser(run.createdBy)
+  ): Promise<DeliveryResult> {
+    // Two deliveries to one environment verify with a candidate of the same
+    // name. Applied at once, the later overwrites the earlier, and the earlier
+    // may verify an image that is not its own. So each apply waits for the last.
+    const apply = (this.environmentApplies.get(environmentId) ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => this.applyAndVerifyNow(run, environmentId, versionId, user));
+    this.environmentApplies.set(environmentId, apply);
+    const release = () => {
+      if (this.environmentApplies.get(environmentId) === apply) this.environmentApplies.delete(environmentId);
+    };
+    apply.then(release, release);
+    return apply;
+  }
+
+  private async applyAndVerifyNow(
+    run: DeliveryRun,
+    environmentId: string,
+    versionId: string,
+    user: AuthUser
+  ): Promise<DeliveryResult> {
+    // A cancel that arrived while the apply waited for its turn stands, and nothing is applied.
+    const finished = this.currentIfFinished(run.id);
+    if (finished) return finished;
     const config = (run.config as UatApplicationConfig | undefined)
       || { appName: 'app', port: 8080, replicas: 1, healthPath: '/health', protocol: 'http' as const };
+    // A rollback applies and verifies the same way; only what it reports differs.
+    const rollback = Boolean(run.rollbackOfDeliveryId);
 
     try {
       const result = await this.envService.applyAndVerifyVersion({
         environmentId,
         versionId,
         config,
-        user: this.systemUser(run.createdBy),
+        user,
       });
       // A cancel that arrived while the environment was being applied stands.
       const cancelled = this.currentIfFinished(run.id);
       if (cancelled) return cancelled;
       if (result.version.status === 'verified') {
         const succeeded = this.updateRun(run.id, { status: 'succeeded', stage: 'complete', completedAt: nowIso() });
-        this.emitNotification(succeeded, 'deliveries', '交付成功', `版本 ${result.version.tag} 已验证`, 'success');
+        if (rollback) {
+          this.emitNotification(succeeded, 'delivery_rollback', '交付已回滚', `已回滚到已验证版本 ${result.version.tag}`, 'warning');
+        } else {
+          this.emitNotification(succeeded, 'deliveries', '交付成功', `版本 ${result.version.tag} 已验证`, 'success');
+        }
         return this.toResult(succeeded);
       }
-      return this.failRun(run.id, 'verification_failed', 'Version verification failed', false);
+      return rollback
+        ? this.failRollbackRun(run.id, 'Rollback failed')
+        : this.failRun(run.id, 'verification_failed', 'Version verification failed', false);
     } catch (error) {
       const cancelled = this.currentIfFinished(run.id);
       if (cancelled) return cancelled;
+      if (rollback) {
+        return this.failRollbackRun(run.id, error instanceof Error ? error.message : 'Rollback failed');
+      }
       return this.failRun(run.id, 'verification_failed', error instanceof Error ? error.message : 'Verification failed', false);
     }
+  }
+
+  /** A rollback that fails is final: its target is a version that was verified. */
+  private failRollbackRun(id: string, message: string): DeliveryResult {
+    const failed = this.updateRun(id, {
+      status: 'failed',
+      stage: 'complete',
+      completedAt: nowIso(),
+      error: { code: 'rollback_failed', message, retryable: false },
+    });
+    this.emitNotification(failed, 'delivery_rollback_failed', '回滚失败', message, 'error');
+    return this.toResult(failed);
   }
 
   /**

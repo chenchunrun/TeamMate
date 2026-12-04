@@ -229,10 +229,7 @@ function hashJti(jti: string): string {
 }
 
 function findEnvironmentByPublicHost(host: string): ApplicationEnvironment | undefined {
-  const normalized = normalizePublicHost(host);
-  const exposure = publicExposureStore.list()
-    .filter((item) => item.status === 'approved' && normalizePublicHost(item.publicHost) === normalized)
-    .sort((left, right) => new Date(right.approvedAt || right.requestedAt).getTime() - new Date(left.approvedAt || left.requestedAt).getTime())[0];
+  const exposure = publicExposureStore.findApprovedForHost(host);
   if (!exposure) {
     return undefined;
   }
@@ -251,7 +248,24 @@ export function requestPublicExposure(input: PublicExposureRequestInput): Public
   });
 }
 
+/** Another environment already holds this public host. */
+export class PublicHostTakenError extends Error {
+  constructor(readonly holderEnvironmentId: string) {
+    super('Public host is already approved for another environment');
+  }
+}
+
 export function approvePublicExposure(input: PublicExposureApproveInput): PublicExposure | undefined {
+  const pending = publicExposureStore.getById(input.exposureId);
+  if (!pending) {
+    return undefined;
+  }
+  // A public host leads to exactly one environment. Approved for a second one,
+  // the first would stay approved yet answer nothing.
+  const holder = publicExposureStore.findApprovedForHost(pending.publicHost);
+  if (holder && holder.environmentId !== pending.environmentId) {
+    throw new PublicHostTakenError(holder.environmentId);
+  }
   const approved = publicExposureStore.approve(input.exposureId, input.approvedBy, input.tls);
   if (!approved) {
     return undefined;

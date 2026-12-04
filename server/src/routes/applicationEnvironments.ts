@@ -2,7 +2,7 @@ import { Router, Response } from 'express';
 import { param, validationResult } from 'express-validator';
 import { AuthRequest, authMiddleware, requireScope, requireRole } from '../middleware/auth';
 import { applicationEnvironmentService } from '../services/applicationEnvironments/service';
-import { applicationAccessService } from '../services/applicationEnvironments/accessService';
+import { applicationAccessService, PublicHostTakenError } from '../services/applicationEnvironments/accessService';
 import { canAccessProject } from '../services/accessControl';
 import {
   callerAccessView,
@@ -277,6 +277,9 @@ function emitPublicExposureAudit(
 function handlePublicExposureError(error: unknown) {
   if (error instanceof ProjectAccessError) {
     return { status: 403, error: 'Insufficient permissions' };
+  }
+  if (error instanceof PublicHostTakenError) {
+    return { status: 409, error: 'Public host is already approved for another environment' };
   }
   return handleEnvironmentError(error);
 }

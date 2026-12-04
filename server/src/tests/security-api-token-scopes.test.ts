@@ -119,6 +119,22 @@ describe('scoped API token authorization', () => {
     expect(adminList.status).toBe(200);
   });
 
+  it('lists only the projects of a project-scoped token', async () => {
+    const scopedToken = apiTokenService.create({
+      userId: '1',
+      name: 'project-list',
+      scopes: ['environment:read'],
+      projectIds: ['1'],
+    });
+
+    const projects = await request(testServer)
+      .get('/api/permissions/projects')
+      .set('Authorization', `Bearer ${scopedToken.token}`);
+
+    expect(projects.status).toBe(200);
+    expect(projects.body.data.map((project: { id: string }) => project.id)).toEqual(['1']);
+  });
+
   it('lists tokens without returning tokenHash, raw token or secrets', async () => {
     const adminToken = await adminLogin();
     const created = await request(testServer)

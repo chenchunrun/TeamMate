@@ -155,7 +155,7 @@ node tools/agent-adapter.mjs \
 2. **发起交付**：`POST /api/deliveries`（`delivery_create`）带 `Idempotency-Key`，返回 202 和运行单；同一个键的重复请求得到同一张运行单。
 3. **构建**：工作区构建由该开发机上的 Agent 执行 `docker build`，参数只有 `--file`、`--tag` 和可选的 `--target`；上下文上限 200 MiB、超时 15 分钟、日志上限 64 KiB 且脱敏。Git 构建由专用 Runner Agent 从白名单仓库的完整提交 SHA 克隆后构建。
 4. **推送**：复用镜像推送预检和现有推送通道，推到项目的 Harbor 项目。
-5. **部署与验证**：每个项目只有一个固定的 UAT 环境（`key=uat`），稳定地址为 `uat-<项目 ID 前 8 位>.<ingressDomain>`，位于项目的第一个白名单 namespace。新版本先以候选 Deployment 部署，验证通过后才替换当前版本；验证失败时旧版本继续服务，环境标记为 `degraded`，交付不会显示成功。
+5. **部署与验证**：每个项目只有一个固定的 UAT 环境（`key=uat`），稳定地址为 `uat-<项目 ID 前 8 位>.<ingressDomain>`，位于项目的第一个白名单 namespace。新版本先以候选 Deployment 部署，验证通过后才替换当前版本；验证失败时旧版本继续服务，环境标记为 `degraded`，交付不会显示成功。同一个 UAT 环境一次只部署一个版本：同时发起的交付依次验证，后到的在先到的完成前停在“验证中”。
 6. **后续**：`delivery_cancel` / `delivery_retry` / `delivery_rollback`，以及对环境的 `environment_restart` / `environment_stop` / `environment_start` / `environment_logs`。回滚是为一个已验证版本新建一张交付运行单，不改写历史，也不回滚 PVC 数据；工作区事后被撤销也不影响回滚。
 
 “交付中心”页面的“交付记录”和“UAT 环境”页签对应以上接口。
@@ -178,7 +178,7 @@ node tools/agent-adapter.mjs \
 ### 访问
 
 - **办公网**：UAT 的 Ingress 带办公网 CIDR 白名单。配置了 `PLATFORM_ACCESS_AUTHORIZE_URL`（集群内可达的平台鉴权地址，例如 `http://host.docker.internal:3001/api/access/authorize`）之后，Ingress 通过 forward-auth 校验平台会话和 AccessGrant：未登录返回 401，没有授权返回 403。环境创建者自动获得初始 tester 授权，其他测试人员由项目管理员在“交付中心 → UAT 环境”里授权；不配置该地址时只有 CIDR 白名单生效。
-- **公网**：申请、管理员审批（必须 TLS）、10 分钟一次性分享链接和撤销在 API 与页面中已实现并有测试覆盖。**审批不会在集群里创建公网 Ingress 或 TLS 证书**，分享链接指向公网域名下的 `/api/access/public-share/exchange`，这条路径目前也没有路由。也就是说公网入口的集群侧尚未实现，真实环境中的公网访问未验证。公网默认关闭。
+- **公网**：申请、管理员审批（必须 TLS）、10 分钟一次性分享链接和撤销在 API 与页面中已实现并有测试覆盖；一个公网域名只能由一个环境持有，已被占用时审批返回 409。**审批不会在集群里创建公网 Ingress 或 TLS 证书**，分享链接指向公网域名下的 `/api/access/public-share/exchange`，这条路径目前也没有路由。也就是说公网入口的集群侧尚未实现，真实环境中的公网访问未验证。公网默认关闭。
 
 ### 验收
 
@@ -577,6 +577,7 @@ curl -H "Authorization: Bearer <token>" \
 - `ENABLE_DEMO_USERS=true` 禁止用于生产环境。工作站 Agent 使用本机已有的 Docker 登录会话，平台不再向 Agent 下发全局 Harbor 密码。
 - 真实推送只有在 Harbor artifact/digest 查询成功后才会记为成功；Agent 回执校验任务、环境、commandId 和租约，重连后允许同环境恢复结果。
 - `/ready` 使用短 TTL 缓存，避免每次请求都启动 Docker 自检进程。
+- 请求方地址默认取连接地址，只有配置了 `TRUST_PROXY`（受信任的代理跳数，如 `1`，或地址段）才采信 `X-Forwarded-For`。API 在反向代理或 Ingress 之后时必须配置，否则限流会把所有访客算作同一个地址；API 直接可达时不要配置，否则调用方可以伪造地址绕过登录等限流。
 
 示例生产配置：
 

@@ -112,6 +112,14 @@ export function findApprovedExposureForEnvironmentAndHost(
     .sort((left, right) => new Date(right.approvedAt || right.requestedAt).getTime() - new Date(left.approvedAt || left.requestedAt).getTime())[0];
 }
 
+/** The approved exposure a public host leads to, whichever environment holds it. */
+export function findApprovedExposureForHost(publicHost: string): PublicExposure | undefined {
+  const normalized = normalizePublicHost(publicHost);
+  return readState().exposures
+    .filter((exposure) => exposure.status === 'approved' && normalizePublicHost(exposure.publicHost) === normalized)
+    .sort((left, right) => new Date(right.approvedAt || right.requestedAt).getTime() - new Date(left.approvedAt || left.requestedAt).getTime())[0];
+}
+
 export interface CreateExposureInput {
   environmentId: string;
   publicHost: string;
@@ -278,6 +286,7 @@ export const publicExposureStore = {
   getById: getExposureById,
   findForEnvironment: findExposureForEnvironment,
   findApprovedForEnvironmentAndHost: findApprovedExposureForEnvironmentAndHost,
+  findApprovedForHost: findApprovedExposureForHost,
   create: createExposure,
   approve: approveExposure,
   revoke: revokeExposure,

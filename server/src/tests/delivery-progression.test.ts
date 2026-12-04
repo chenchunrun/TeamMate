@@ -554,6 +554,227 @@ describe('delivery progression', () => {
     }
   });
 
+  // A rollback's target is verified already, so the version's status says
+  // nothing about whether the apply happened.
+  it('a rollback is not finished by a progression that finds it while its apply is under way', async () => {
+    const p = project(['1']);
+    const env = agentEnvironment(admin().id);
+    const gate = deferred();
+    let hold: Promise<void> | undefined;
+    const armed = {
+      ...applicationEnvironmentService,
+      applyAndVerifyVersion: async (input: Parameters<typeof applicationEnvironmentService.applyAndVerifyVersion>[0]) => {
+        if (hold) await hold;
+        return applicationEnvironmentService.applyAndVerifyVersion(input);
+      },
+    };
+    const { deliveryService, orchestrator } = harness({ envService: armed });
+    const workspace = registerWorkspace(p.id, env.id);
+    const created = await deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: admin() });
+    await completeBuildOperation(orchestrator, created.buildOperationId!, buildResult());
+    await deliveryService.progressPending();
+    await waitForPushTask(readRun(created.id).pushTaskId!, 'succeeded');
+    expect((await settle(deliveryService, created.id)).status).toBe('succeeded');
+
+    const rollbackOf = () => reliableOperationsStore.read().deliveryRuns
+      .filter((run) => run.rollbackOfDeliveryId === created.id).at(-1);
+
+    hold = gate.promise;
+    const inFlight = deliveryService.rollbackDelivery(created.id, admin());
+    await until(() => rollbackOf()?.status === 'verifying');
+    const rollbackId = rollbackOf()!.id;
+
+    // The background progression comes across the run while the apply is held.
+    const joining = deliveryService.progressDelivery(rollbackId);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(readRun(rollbackId).status).toBe('verifying');
+
+    hold = undefined;
+    gate.release();
+    expect((await inFlight).status).toBe('succeeded');
+    expect((await joining)?.status).toBe('succeeded');
+    expect(store.getNotifications().filter((item) => item.targetResourceId === rollbackId).map((item) => item.title))
+      .toEqual(['交付已回滚']);
+  });
+
+  it('resumes a rollback that was interrupted while its apply was under way', async () => {
+    const p = project(['1']);
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, orchestrator } = harness();
+    const workspace = registerWorkspace(p.id, env.id);
+
+    const deliver = async (tag: string) => {
+      const run = await deliveryService.createDelivery({ workspaceId: workspace.id, tag, config: uatConfig(), user: admin() });
+      await completeBuildOperation(orchestrator, run.buildOperationId!, buildResult());
+      await deliveryService.progressPending();
+      await waitForPushTask(readRun(run.id).pushTaskId!, 'succeeded');
+      expect((await settle(deliveryService, run.id)).status).toBe('succeeded');
+      return readRun(run.id);
+    };
+
+    const first = await deliver('first');
+    const second = await deliver('second');
+    const uat = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+    expect(uat.currentVersionId).toBe(second.versionId);
+
+    // The process persisted the rollback and went down before the apply finished.
+    const interrupted: DeliveryRun = {
+      id: `rollback-${Math.random().toString(36).slice(2)}`,
+      workspaceId: workspace.id,
+      environmentId: uat.id,
+      versionId: first.versionId!,
+      projectId: p.id,
+      status: 'verifying',
+      stage: 'verify',
+      requestHash: first.requestHash,
+      rollbackOfDeliveryId: first.id,
+      createdBy: admin().id,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      config: uatConfig() as unknown as DeliveryRun['config'],
+    };
+    reliableOperationsStore.update((state) => {
+      state.deliveryRuns.push(interrupted);
+    });
+
+    const resumed = await settle(deliveryService, interrupted.id);
+    expect(resumed.status).toBe('succeeded');
+    expect(resumed.error).toBeUndefined();
+
+    const after = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+    expect(after.currentVersionId).toBe(first.versionId);
+    expect(after.status).toBe('ready');
+  });
+
+  it('a rollback whose apply fails ends as a failed rollback, not as a delivery', async () => {
+    const p = project(['1']);
+    const env = agentEnvironment(admin().id);
+    let refuse = false;
+    const armed = {
+      ...applicationEnvironmentService,
+      applyAndVerifyVersion: async (input: Parameters<typeof applicationEnvironmentService.applyAndVerifyVersion>[0]) => {
+        if (refuse) throw new Error('the cluster refused the deployment');
+        return applicationEnvironmentService.applyAndVerifyVersion(input);
+      },
+    };
+    const { deliveryService, orchestrator } = harness({ envService: armed });
+    const workspace = registerWorkspace(p.id, env.id);
+    const created = await deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: admin() });
+    await completeBuildOperation(orchestrator, created.buildOperationId!, buildResult());
+    await deliveryService.progressPending();
+    await waitForPushTask(readRun(created.id).pushTaskId!, 'succeeded');
+    expect((await settle(deliveryService, created.id)).status).toBe('succeeded');
+
+    refuse = true;
+    const rollback = await deliveryService.rollbackDelivery(created.id, admin());
+
+    expect(rollback.status).toBe('failed');
+    expect(rollback.error).toEqual({ code: 'rollback_failed', message: 'the cluster refused the deployment', retryable: false });
+    expect(store.getNotifications().filter((item) => item.targetResourceId === rollback.id).map((item) => item.title))
+      .toEqual(['回滚失败']);
+  });
+
+  // Two deliveries verify on one environment with a candidate of the same name.
+  it('applies one delivery at a time on an environment', async () => {
+    const p = project(['1']);
+    const env = agentEnvironment(admin().id);
+    const gate = deferred();
+    let hold: Promise<void> | undefined;
+    const enters: string[] = [];
+    const armed = {
+      ...applicationEnvironmentService,
+      applyAndVerifyVersion: async (input: Parameters<typeof applicationEnvironmentService.applyAndVerifyVersion>[0]) => {
+        enters.push(input.versionId);
+        if (hold) {
+          const waiting = hold;
+          hold = undefined;
+          await waiting;
+        }
+        return applicationEnvironmentService.applyAndVerifyVersion(input);
+      },
+    };
+    const { deliveryService, orchestrator } = harness({ envService: armed });
+    const workspace = registerWorkspace(p.id, env.id);
+    const created = [];
+    for (const tag of ['first', 'second']) {
+      const run = await deliveryService.createDelivery({ workspaceId: workspace.id, tag, config: uatConfig(), user: admin() });
+      await completeBuildOperation(orchestrator, run.buildOperationId!, buildResult());
+      created.push(run);
+    }
+    await deliveryService.progressPending();
+    for (const run of created) await waitForPushTask(readRun(run.id).pushTaskId!, 'succeeded');
+    const [first, second] = created.map((run) => run.id);
+
+    hold = gate.promise;
+    const firstApply = deliveryService.progressDelivery(first);
+    await until(() => enters.length === 1);
+    const secondApply = deliveryService.progressDelivery(second);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    // The second delivery reached its verification, but its apply waits for the first.
+    expect(enters).toEqual([readRun(first).versionId]);
+    expect(readRun(second).status).toBe('verifying');
+
+    gate.release();
+    expect((await firstApply)?.status).toBe('succeeded');
+    expect((await secondApply)?.status).toBe('succeeded');
+    expect(enters).toEqual([readRun(first).versionId, readRun(second).versionId]);
+
+    const uat = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+    expect(uat.currentVersionId).toBe(readRun(second).versionId);
+    expect(uat.status).toBe('ready');
+    // Both deliveries found the same environment, whichever looked first.
+    expect(reliableOperationsStore.read().applicationEnvironments.filter((item) => item.projectId === p.id && item.key === 'uat'))
+      .toHaveLength(1);
+  });
+
+  it('applies nothing for a delivery cancelled while it waited for its turn', async () => {
+    const p = project(['1']);
+    const env = agentEnvironment(admin().id);
+    const gate = deferred();
+    let hold: Promise<void> | undefined;
+    const enters: string[] = [];
+    const armed = {
+      ...applicationEnvironmentService,
+      applyAndVerifyVersion: async (input: Parameters<typeof applicationEnvironmentService.applyAndVerifyVersion>[0]) => {
+        enters.push(input.versionId);
+        if (hold) {
+          const waiting = hold;
+          hold = undefined;
+          await waiting;
+        }
+        return applicationEnvironmentService.applyAndVerifyVersion(input);
+      },
+    };
+    const { deliveryService, orchestrator } = harness({ envService: armed });
+    const workspace = registerWorkspace(p.id, env.id);
+    const created = [];
+    for (const tag of ['first', 'second']) {
+      const run = await deliveryService.createDelivery({ workspaceId: workspace.id, tag, config: uatConfig(), user: admin() });
+      await completeBuildOperation(orchestrator, run.buildOperationId!, buildResult());
+      created.push(run.id);
+    }
+    await deliveryService.progressPending();
+    for (const id of created) await waitForPushTask(readRun(id).pushTaskId!, 'succeeded');
+    const [first, second] = created;
+
+    hold = gate.promise;
+    const firstApply = deliveryService.progressDelivery(first);
+    await until(() => enters.length === 1);
+    const waiting = deliveryService.progressDelivery(second);
+    await until(() => readRun(second).status === 'verifying');
+    await deliveryService.cancelDelivery(second, admin());
+
+    gate.release();
+    expect((await firstApply)?.status).toBe('succeeded');
+    expect((await waiting)?.status).toBe('cancelled');
+    expect(enters).toEqual([readRun(first).versionId]);
+
+    const uat = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+    expect(uat.currentVersionId).toBe(readRun(first).versionId);
+    expect(uat.status).toBe('ready');
+  });
+
   it('resumes non terminal deliveries after a restart without duplicate operations', async () => {
     const p = project(['1']);
     const env = agentEnvironment(admin().id);

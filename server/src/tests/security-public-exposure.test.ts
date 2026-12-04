@@ -300,36 +300,6 @@ describe('Public exposure approval and one-time share credentials', () => {
     expect(managementResponse.status).toBe(401);
   });
 
-  it('rate limiter returns 429 after 60 requests from one IP in one minute', async () => {
-    const admin = authUser('1');
-    const p = project();
-    const { environment } = await createVerifiedUat({ projectId: p.id, user: admin });
-    const publicHost = `public-${environment.name}.example.com`;
-    const adminToken = await loginToken('zhangsan@company.com');
-
-    await requestAndApprove(environment.id, publicHost, adminToken);
-
-    const linkResponse = await request(testServer)
-      .post('/api/access/public-share/links')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ environmentId: environment.id, host: publicHost });
-    const url = new URL(linkResponse.body.data.url);
-    const token = url.searchParams.get('token')!;
-
-    let lastStatus = 200;
-    for (let i = 0; i < 65; i += 1) {
-      const response = await request(testServer)
-        .get('/api/access/public-share/exchange')
-        .set('Host', publicHost)
-        .set('X-Forwarded-For', '10.20.30.40')
-        .query({ token: `${token}-invalid` })
-        .send();
-      lastStatus = response.status;
-      if (lastStatus === 429) break;
-    }
-    expect(lastStatus).toBe(429);
-  });
-
   it('environment_access_request requires access request scope and public changes emit audit records', async () => {
     const admin = authUser('1');
     const p = project();
@@ -632,4 +602,59 @@ describe('Public exposure approval and one-time share credentials', () => {
       .send();
     expect(stillInvalidAfterReapproval.status).toBe(403);
   });
+
+  it('refuses a public host that another environment already holds', async () => {
+    const admin = authUser('1');
+    const adminToken = await loginToken('zhangsan@company.com');
+    const first = (await createVerifiedUat({ projectId: project().id, user: admin })).environment;
+    const second = (await createVerifiedUat({ projectId: project().id, user: admin })).environment;
+    const host = 'public-shared.example.com';
+    await requestAndApprove(first.id, host, adminToken);
+
+    const requested = await request(testServer)
+      .post(`/api/application-environments/${second.id}/public-exposure/request`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ publicHost: host });
+    const approved = await request(testServer)
+      .post(`/api/application-environments/${second.id}/public-exposure/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ tls: true });
+
+    // One public host leads to one environment; the holder keeps it and the other request stays pending.
+    expect(requested.status).toBe(202);
+    expect(approved.status).toBe(409);
+    expect(publicExposureStore.findForEnvironment(first.id)?.status).toBe('approved');
+    expect(publicExposureStore.findForEnvironment(second.id)?.status).toBe('pending');
+  });
+
+  // Last: it uses up the share limiter's minute for this address, which every test before it shares.
+  it('rate limiter returns 429 after 60 requests from one IP in one minute', async () => {
+    const admin = authUser('1');
+    const p = project();
+    const { environment } = await createVerifiedUat({ projectId: p.id, user: admin });
+    const publicHost = `public-${environment.name}.example.com`;
+    const adminToken = await loginToken('zhangsan@company.com');
+
+    await requestAndApprove(environment.id, publicHost, adminToken);
+
+    const linkResponse = await request(testServer)
+      .post('/api/access/public-share/links')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ environmentId: environment.id, host: publicHost });
+    const url = new URL(linkResponse.body.data.url);
+    const token = url.searchParams.get('token')!;
+
+    let lastStatus = 200;
+    for (let i = 0; i < 65; i += 1) {
+      const response = await request(testServer)
+        .get('/api/access/public-share/exchange')
+        .set('Host', publicHost)
+        .query({ token: `${token}-invalid` })
+        .send();
+      lastStatus = response.status;
+      if (lastStatus === 429) break;
+    }
+    expect(lastStatus).toBe(429);
+  });
+
 });

@@ -34,7 +34,7 @@ import { monitorService } from './services/monitor';
 import { imagePushService } from './services/imagePush';
 import { store } from './services/store';
 import { canAccessProject } from './services/accessControl';
-import { validateSecurityConfiguration } from './services/securityConfig';
+import { validateSecurityConfiguration, trustProxySetting } from './services/securityConfig';
 import { readinessCache } from './services/readinessCache';
 import { requestMetricsService } from './services/requestMetrics';
 import type { AuthUser } from './types';
@@ -48,7 +48,9 @@ import { operationOrchestrator } from './services/operations/orchestrator';
 import { authMiddleware, verifyAccessToken } from './middleware/auth';
 
 const app = express();
-app.set('trust proxy', 1);
+// A forwarded address is believed only for a proxy the operator named; a caller
+// that reaches the API directly cannot choose the address its limits count by.
+app.set('trust proxy', trustProxySetting(process.env.TRUST_PROXY));
 validateSecurityConfiguration(process.env);
 const server = createServer(app);
 const wss = new WebSocketServer({ server, maxPayload: 64 * 1024, perMessageDeflate: false });
@@ -149,7 +151,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
 }));
 
 // Body parsing middleware

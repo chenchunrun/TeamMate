@@ -220,10 +220,8 @@ function publicCookieOptions(maxAgeMs: number): {
 }
 
 function resolveClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string') {
-    return forwarded.split(',')[0].trim();
-  }
+  // The caller for the proxies the operator named; the header's first entry is
+  // whatever the caller sent.
   return req.ip || 'unknown';
 }
 

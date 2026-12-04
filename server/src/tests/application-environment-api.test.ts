@@ -124,6 +124,46 @@ describe('application environment API', () => {
     expect(JSON.stringify(admin.body.data)).not.toContain('secret');
   });
 
+  it('keeps a project-scoped token inside its project, even where its user may act', async () => {
+    // The developer belongs to this project; the tokens above were not issued for it.
+    const other = store.createTeamProject({
+      name: `uat-other-${Date.now()}`,
+      harborProjectId: `harbor-${Date.now()}`,
+      members: ['1', '2'],
+      namespaces: ['default'],
+    });
+    const env = await createUatEnvironment(other.id);
+    const requestScopedToken = apiTokenService.create({
+      userId: '2',
+      name: 'exposure-token',
+      scopes: ['access:request'],
+      projectIds: ['1'],
+    }).token;
+
+    const read = await request(testServer)
+      .get(`/api/application-environments/${env.id}`)
+      .set('Authorization', `Bearer ${readScopedToken}`);
+    const access = await request(testServer)
+      .get(`/api/application-environments/${env.id}/access`)
+      .set('Authorization', `Bearer ${readScopedToken}`);
+    const stop = await request(testServer)
+      .post(`/api/application-environments/${env.id}/stop`)
+      .set('Authorization', `Bearer ${operateScopedToken}`);
+    const exposure = await request(testServer)
+      .post(`/api/application-environments/${env.id}/public-exposure/request`)
+      .set('Authorization', `Bearer ${requestScopedToken}`)
+      .send({ publicHost: `public-${env.name}.example.com` });
+    // The exposure request names a refusal; the others answer as if the environment did not exist.
+    expect([read.status, access.status, stop.status]).toEqual([404, 404, 404]);
+    expect(exposure.status).toBe(403);
+
+    // The same developer, without the limit of a token, still reads it.
+    const session = await request(testServer)
+      .get(`/api/application-environments/${env.id}`)
+      .set('Authorization', `Bearer ${developerToken}`);
+    expect(session.status).toBe(200);
+  });
+
   it('redacts secret-like fields from environment status', async () => {
     const env = await createUatEnvironment();
     reliableOperationsStore.update((state) => {
