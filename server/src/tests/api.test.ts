@@ -957,7 +957,7 @@ describe('API Endpoints', () => {
       expect(refreshed?.status).toBe('offline');
     });
 
-    it('should return heartbeat guide for environment', async () => {
+    it('should redact existing heartbeat credentials and rotate them explicitly', async () => {
       const packageResponse = await request(app)
         .post('/api/environments/binding-package')
         .set('Authorization', `Bearer ${token}`)
@@ -986,7 +986,17 @@ describe('API Endpoints', () => {
       expect(response.body.data.commandProfiles).toHaveProperty('macos');
       expect(response.body.data.commandProfiles).toHaveProperty('windowsPowerShell');
       expect(response.body.data.commandProfiles).toHaveProperty('windowsCmd');
-      expect(response.body.data.agentCommand).toContain(environmentId);
+      expect(response.body.data.token).toBe('');
+      expect(response.body.data.agentCommand).toBe('');
+      expect(JSON.stringify(response.body.data)).not.toContain(bindResponse.body.data.heartbeat.token);
+
+      const rotated = await request(app)
+        .post(`/api/environments/${environmentId}/agent-token/rotate`)
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(rotated.status).toBe(200);
+      expect(rotated.body.data.token).not.toBe('');
+      expect(rotated.body.data.agentCommand).toContain(environmentId);
     });
 
     it('should run heartbeat diagnostics for environment', async () => {

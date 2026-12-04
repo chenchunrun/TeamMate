@@ -4,6 +4,7 @@ import { store } from '../services/store';
 import { harborService } from '../services/harbor';
 import { imagePushService } from '../services/imagePush';
 import { validateSecurityConfiguration } from '../services/securityConfig';
+import { reliableOperationsStore } from '../services/operations/store';
 
 const validProduction = {
   NODE_ENV: 'production',
@@ -100,5 +101,48 @@ describe('Harbor and transport security', () => {
       internals.provider = previousProvider;
       harborInternals.mode = previousHarborMode;
     }
+  });
+
+  it('restores an image push task after its operation succeeded before a restart', async () => {
+    const taskId = `restored-${Date.now()}`;
+    const targetImage = `harbor.example.com/ai-platform/restored-image:v1`;
+    reliableOperationsStore.update((state) => {
+      state.operations.push({
+        id: `operation-${taskId}`,
+        commandId: `command-${taskId}`,
+        type: 'image.push',
+        projectId: '1',
+        environmentId: 'env-restore',
+        executionTarget: 'agent',
+        status: 'succeeded',
+        request: {
+          taskId,
+          sourceImage: 'alpine:3.20',
+          targetImage,
+          targetProject: '1',
+          targetName: 'restored-image',
+          targetTag: 'v1',
+          requestedByName: '张三',
+          taskCreatedAt: '2026-11-26T00:00:00.000Z',
+        },
+        requestHash: 'restored-request-hash',
+        attempt: 1,
+        maxAttempts: 3,
+        result: { logs: ['recovered agent result'] },
+        createdBy: '1',
+        createdAt: '2026-11-26T00:00:00.000Z',
+        updatedAt: '2026-11-26T00:00:01.000Z',
+        completedAt: '2026-11-26T00:00:01.000Z',
+      });
+    });
+    jest.spyOn(harborService, 'verifyPushedImage').mockResolvedValue({ digest: 'sha256:restored', size: 321 });
+
+    await imagePushService.restoreOperations();
+
+    const restored = imagePushService.getTask(taskId);
+    expect(restored?.status).toBe('succeeded');
+    expect(restored?.logs).toContain('recovered agent result');
+    const image = store.getImages().find((item) => item.id === restored?.imageId);
+    expect(image).toMatchObject({ fullName: targetImage, digest: 'sha256:restored', size: 321 });
   });
 });

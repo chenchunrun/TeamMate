@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { ApiResponse, AuthUser } from '../types';
 import { store } from '../services/store';
+import { apiTokenService } from '../services/apiTokens';
 
 const DEFAULT_JWT_SECRET = 'your-super-secret-jwt-key';
 const DEV_SECRET_FILE = join(process.cwd(), '.runtime', 'jwt-secret.key');
@@ -90,7 +91,9 @@ export function resolveRequestAuthUser(req: Request): AuthUser | null {
   const cookieToken = (req as Request & { cookies?: Record<string, string> }).cookies?.auth_token;
   const token = bearerToken || cookieToken;
 
-  return token ? verifyAccessToken(token) : null;
+  return token
+    ? (token.startsWith('twk_') ? apiTokenService.verify(token) : verifyAccessToken(token))
+    : null;
 }
 
 export interface AuthRequest extends Request {

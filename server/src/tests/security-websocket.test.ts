@@ -18,6 +18,8 @@ type WSMessage = {
   ok?: boolean;
   channel?: string;
   commandId?: string;
+  operationId?: string;
+  requestHash?: string;
   harborPassword?: string;
   data?: { task?: { id?: string }; marker?: string };
 };
@@ -97,7 +99,14 @@ describe('WebSocket and Agent security', () => {
     sockets.push(agent);
     await opened(agent);
     const agentAuth = waitMessage(agent, (value) => value.type === 'agent_auth_result');
-    agent.send(JSON.stringify({ type: 'agent_auth', environmentId: environment.id, token: guide.body.data.token }));
+    agent.send(JSON.stringify({
+      type: 'agent_auth',
+      environmentId: environment.id,
+      token: guide.body.data.token,
+      protocolVersion: 'teamwork.agent.v1',
+      clientType: 'codex',
+      capabilities: ['image.push'],
+    }));
     expect((await agentAuth).ok).toBe(true);
 
     const agentSubscription = waitMessage(agent, (value) => value.type === 'subscription_error');
@@ -117,13 +126,13 @@ describe('WebSocket and Agent security', () => {
     viewer.send(JSON.stringify({ type: 'subscribe', channels: ['image'] }));
     await sleep(30);
 
-    const taskPromise = waitMessage(agent, (value) => value.type === 'agent_push_task');
+    const taskPromise = waitMessage(agent, (value) => value.type === 'operation_assigned');
     const push = await request(app)
       .post('/api/images/push-requests')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
         sourceImage: 'alpine:3.20', targetProject: '2', targetName: 'ws-security',
-        targetTag: 'v1', reason: 'security test',
+        targetTag: 'v1', reason: 'security test', environmentId: environment.id,
       });
     expect(push.status).toBe(201);
     const task = await taskPromise;
@@ -133,7 +142,14 @@ describe('WebSocket and Agent security', () => {
     const attacker = new WebSocket(url);
     sockets.push(attacker);
     await opened(attacker);
-    attacker.send(JSON.stringify({ type: 'agent_push_result', commandId: task.commandId, ok: true, logs: ['forged'] }));
+    attacker.send(JSON.stringify({
+      type: 'operation_result',
+      operationId: task.operationId,
+      commandId: task.commandId,
+      requestHash: task.requestHash,
+      ok: true,
+      result: { logs: ['forged'] },
+    }));
     await sleep(100);
 
     let taskResponse = await request(app)
@@ -143,7 +159,14 @@ describe('WebSocket and Agent security', () => {
     expect(taskResponse.body.data.logs).not.toContain('forged');
     expect(viewerMessages.some((value) => value.data?.task?.id === taskId)).toBe(false);
 
-    agent.send(JSON.stringify({ type: 'agent_push_result', commandId: task.commandId, ok: true, logs: ['legitimate'] }));
+    agent.send(JSON.stringify({
+      type: 'operation_result',
+      operationId: task.operationId,
+      commandId: task.commandId,
+      requestHash: task.requestHash,
+      ok: true,
+      result: { logs: ['legitimate'] },
+    }));
     for (let attempt = 0; attempt < 30; attempt += 1) {
       await sleep(30);
       taskResponse = await request(app)
@@ -154,7 +177,14 @@ describe('WebSocket and Agent security', () => {
     expect(taskResponse.body.data.status).toBe('succeeded');
     expect(taskResponse.body.data.logs).toContain('legitimate');
 
-    agent.send(JSON.stringify({ type: 'agent_push_result', commandId: task.commandId, ok: false, error: 'duplicate' }));
+    agent.send(JSON.stringify({
+      type: 'operation_result',
+      operationId: task.operationId,
+      commandId: task.commandId,
+      requestHash: task.requestHash,
+      ok: false,
+      error: 'duplicate',
+    }));
     await sleep(30);
     taskResponse = await request(app)
       .get(`/api/images/push-tasks/${taskId}`)

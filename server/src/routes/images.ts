@@ -177,6 +177,7 @@ router.post(
       targetProject: req.body.targetProject,
       targetName: req.body.targetName,
       targetTag: req.body.targetTag,
+      environmentId: req.body.environmentId,
       reason: req.body.reason || '',
       userId: req.user!.id,
     });
@@ -226,6 +227,7 @@ router.post(
         targetProject: req.body.targetProject,
         targetName: req.body.targetName,
         targetTag: req.body.targetTag,
+        environmentId: req.body.environmentId,
         requestedBy: {
           id: req.user!.id,
           name: req.user!.name,
@@ -274,6 +276,7 @@ router.post(
                 targetTag: requestEntry.targetTag,
                 requestedByUserId: requestEntry.requestedBy.id,
                 requestedByName: requestEntry.requestedBy.name,
+                environmentId: requestEntry.environmentId,
               }),
             { retries: 2, baseDelayMs: 120 }
           );
@@ -404,6 +407,7 @@ router.post('/push-requests/:id/approve', requireRole('admin'), async (req: Auth
           targetTag: requestEntry.targetTag,
           requestedByUserId: requestEntry.requestedBy.id,
           requestedByName: requestEntry.requestedBy.name,
+          environmentId: requestEntry.environmentId,
         }),
       { retries: 2, baseDelayMs: 120 }
     );
@@ -642,6 +646,7 @@ router.post(
             targetTag: req.body.targetTag,
             requestedByUserId: req.user!.id,
             requestedByName: req.user!.name,
+            environmentId: req.body.environmentId,
           }),
         { retries: 2, baseDelayMs: 120 }
       );

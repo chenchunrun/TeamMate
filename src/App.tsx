@@ -5,6 +5,7 @@ import { Header } from '@/components/layout/Header';
 import { LoginScreen } from '@/components/auth/LoginScreen';
 import { usePlatformBootstrap } from '@/hooks/usePlatformBootstrap';
 import { useServiceHealth } from '@/hooks/useServiceHealth';
+import { cn } from '@/lib/utils';
 
 const Dashboard = lazy(() =>
   import('@/components/dashboard/Dashboard').then((module) => ({ default: module.Dashboard }))
@@ -147,7 +148,6 @@ function ParticleBackground() {
 // Main Content Component
 function MainContent() {
   const { activeModule, sidebarCollapsed } = useStore();
-  const sidebarWidth = sidebarCollapsed ? 80 : 256;
 
   const renderModule = () => {
     switch (activeModule) {
@@ -172,10 +172,11 @@ function MainContent() {
 
   return (
     <main
-      className="min-h-screen transition-all duration-500 relative overflow-x-hidden"
+      className={cn(
+        'relative ml-20 min-h-screen w-[calc(100%-5rem)] overflow-x-hidden transition-all duration-500',
+        sidebarCollapsed ? 'md:ml-20 md:w-[calc(100%-5rem)]' : 'md:ml-64 md:w-[calc(100%-16rem)]'
+      )}
       style={{
-        marginLeft: `${sidebarWidth}px`,
-        width: `calc(100% - ${sidebarWidth}px)`,
         transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
       }}
     >

@@ -2,6 +2,10 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+
+const serverRequire = createRequire(resolve(process.cwd(), 'server', 'package.json'));
+serverRequire('dotenv').config({ path: resolve(process.cwd(), 'server', '.env') });
 
 const apiBase = process.env.E2E_API_BASE || 'http://127.0.0.1:3001/api';
 const adminEmail = process.env.E2E_ADMIN_EMAIL || 'zhangsan@company.com';
@@ -17,25 +21,45 @@ const latestReportPathRaw = process.env.E2E_REPORT_LATEST_PATH || '';
 const markdownReportPathRaw = process.env.E2E_REPORT_MARKDOWN_PATH || '';
 const fixtureNamespace = process.env.E2E_FIXTURE_NAMESPACE || 'default';
 const fixtureName = process.env.E2E_FIXTURE_NAME || 'e2e-fixture';
-const runnerImageBase = process.env.E2E_RUNNER_IMAGE || 'host.docker.internal:5000/library/e2e-runner';
+let runnerImageBase = process.env.E2E_RUNNER_IMAGE || 'host.docker.internal:5000/library/e2e-runner';
 const cleanupE2eResources = String(process.env.E2E_CLEANUP || 'true').toLowerCase() !== 'false';
 
 const runId = Date.now().toString().slice(-6);
+const inviteEmail = `invite-e2e-${runId}@company.com`;
 const summary = [];
-const createdResources = { userId: null, pushRequestId: null, releaseRequestId: null };
+const createdResources = {
+  userId: null,
+  pushRequestId: null,
+  releaseRequestId: null,
+  inviteAttempted: false,
+  harborUserId: null,
+  harborUsername: null,
+  harborApiBase: null,
+};
 let adminTokenForCleanup = null;
 
 async function cleanupResources() {
   if (!cleanupE2eResources || !adminTokenForCleanup) {
     return;
   }
+  if (createdResources.inviteAttempted && !createdResources.userId) {
+    try {
+      const users = await apiRequest('/users', { token: adminTokenForCleanup });
+      createdResources.userId = users.find((user) => user.email === inviteEmail)?.id || null;
+    } catch (error) {
+      console.log(`[WARN] 补查 e2e 用户失败: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   const attempts = [];
   if (createdResources.userId) attempts.push(['e2e 用户', `/permissions/users/${createdResources.userId}`]);
   if (createdResources.pushRequestId) attempts.push(['推送审批单', `/images/push-requests/${createdResources.pushRequestId}`]);
   if (createdResources.releaseRequestId) attempts.push(['发布审批单', `/deployments/release-requests/${createdResources.releaseRequestId}`]);
-  if (!attempts.length) {
+  const total = attempts.length + (createdResources.harborUsername ? 1 : 0);
+  if (!total) {
     return;
   }
+
   let removed = 0;
   for (const [label, path] of attempts) {
     try {
@@ -45,7 +69,20 @@ async function cleanupResources() {
       console.log(`[WARN] 清理${label}失败: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  logStep('清理本轮 e2e 资源', removed === attempts.length ? 'passed' : 'warning', `${removed}/${attempts.length} 已清理`);
+  if (createdResources.harborUsername) {
+    try {
+      if (!createdResources.harborUserId) {
+        const result = await harborRequest('/users/search?username=' + encodeURIComponent(createdResources.harborUsername));
+        createdResources.harborUserId = result.payload?.find((user) => user.username === createdResources.harborUsername)?.user_id || null;
+      }
+      if (!createdResources.harborUserId) throw new Error('Harbor e2e user id not found');
+      await harborRequest(`/users/${createdResources.harborUserId}`, { method: 'DELETE' });
+      removed += 1;
+    } catch (error) {
+      console.log(`[WARN] 清理 Harbor e2e 用户失败: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  logStep('清理本轮 e2e 资源', removed === total ? 'passed' : 'warning', `${removed}/${total} 已清理`);
 }
 
 function endpoint(path) {
@@ -74,6 +111,32 @@ async function apiRequest(path, { method = 'GET', token, body } = {}) {
   }
 
   return payload.data;
+}
+
+async function harborRequest(path, { method = 'GET', body } = {}) {
+  const apiBase = createdResources.harborApiBase;
+  if (!apiBase || !process.env.HARBOR_USERNAME || !process.env.HARBOR_PASSWORD) {
+    throw new Error('Harbor acceptance credentials are not configured');
+  }
+  const response = await fetch(`${apiBase}${path}`, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Basic ${Buffer.from(`${process.env.HARBOR_USERNAME}:${process.env.HARBOR_PASSWORD}`).toString('base64')}`,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await response.text();
+  let payload = null;
+  try {
+    payload = text ? JSON.parse(text) : null;
+  } catch {
+    payload = null;
+  }
+  if (!response.ok) {
+    throw new Error(`Harbor ${method} ${path} failed with status ${response.status}: ${payload?.message || payload?.errors?.[0]?.message || '-'}`);
+  }
+  return { payload, headers: response.headers };
 }
 
 async function expectApiFailure(path, { method = 'GET', token, body } = {}) {
@@ -198,9 +261,56 @@ async function run() {
     throw new Error('No team projects found');
   }
   const project = projects[0];
-  logStep('读取团队项目', 'passed', `${project.name} (${project.id})`);
+  const targetNamespace = project.namespaces.includes(fixtureNamespace)
+    ? fixtureNamespace
+    : project.namespaces[0];
+  if (!targetNamespace) throw new Error('No allowed namespace for acceptance fixture');
+  logStep('读取团队项目', 'passed', `${project.name} (${project.id}), namespace=${targetNamespace}`);
 
-  const inviteEmail = `invite-e2e-${runId}@company.com`;
+  if (runtime?.providers?.harbor?.provider === 'mock') {
+    const runnerName = runnerImageBase.split('/').pop();
+    runnerImageBase = `${runtime.providers.harbor.endpoint || 'host.docker.internal:5000'}/${project.harborProjectId}/${runnerName}`;
+    const existingImages = await apiRequest('/images', { token: adminToken });
+    for (const tag of ['v1', 'v2']) {
+      const fullName = `${runnerImageBase}:${tag}`;
+      if (existingImages.some((image) => image.fullName === fullName)) continue;
+      let task = await apiRequest('/images/push', {
+        method: 'POST',
+        token: adminToken,
+        body: {
+          sourceImage: 'nginx:latest',
+          targetProject: project.id,
+          targetName: runnerName,
+          targetTag: tag,
+        },
+      });
+      for (let index = 0; index < 20 && !['succeeded', 'failed'].includes(task.status); index += 1) {
+        await new Promise((resolveWait) => setTimeout(resolveWait, 500));
+        task = await apiRequest(`/images/push-tasks/${task.id}`, { token: adminToken });
+      }
+      if (task.status !== 'succeeded') {
+        throw new Error(`Mock runner image push failed (${tag}): ${task.error || task.status}`);
+      }
+    }
+  }
+
+  if (runtime?.providers?.harbor?.provider === 'real') {
+    createdResources.harborApiBase = runtime.providers.harbor.apiBaseUrl;
+    const createdHarborUser = await harborRequest('/users', {
+      method: 'POST',
+      body: {
+        username: inviteEmail,
+        email: inviteEmail,
+        realname: `联调成员-${runId}`,
+        password: invitePassword,
+      },
+    });
+    createdResources.harborUsername = inviteEmail;
+    createdResources.harborUserId = createdHarborUser.headers.get('location')?.match(/\/(\d+)$/)?.[1] || null;
+    logStep('准备 Harbor 测试用户', 'passed', inviteEmail);
+  }
+
+  createdResources.inviteAttempted = true;
   const inviteResult = await apiRequest('/permissions/users', {
     method: 'POST',
     token: adminToken,
@@ -264,7 +374,8 @@ async function run() {
     token: developerToken,
     body: {
       name: `workflow-public-reject-${runId}`,
-      namespace: 'default',
+      namespace: targetNamespace,
+      projectId: project.id,
       image: 'harbor.company.com/test/image:latest',
       replicas: 1,
       ports: [{ containerPort: 8080, servicePort: 80, protocol: 'TCP' }],
@@ -280,7 +391,7 @@ async function run() {
 
   const deployments = await apiRequest('/deployments', { token: adminToken });
   let fixtureDeployment = Array.isArray(deployments)
-    ? deployments.find((item) => item.name === fixtureName && item.namespace === fixtureNamespace)
+    ? deployments.find((item) => item.name === fixtureName && item.namespace === targetNamespace)
     : undefined;
   if (!fixtureDeployment) {
     fixtureDeployment = await apiRequest('/deployments', {
@@ -288,7 +399,8 @@ async function run() {
       token: adminToken,
       body: {
         name: fixtureName,
-        namespace: fixtureNamespace,
+        namespace: targetNamespace,
+        projectId: project.id,
         image: `${runnerImageBase}:v1`,
         replicas: 1,
         ports: [{ containerPort: 8080, servicePort: 8080, protocol: 'TCP' }],

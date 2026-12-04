@@ -124,6 +124,16 @@ test.describe('TeamMate AI Platform E2E Tests', () => {
     await expect(page.locator('h1:has-text("权限管理")')).toBeVisible();
   });
 
+  test('should open overdue tickets in the monitor module', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const overdueCard = page.getByRole('button', { name: /逾期工单/ });
+    await expect(overdueCard).toBeVisible();
+    await overdueCard.click();
+
+    await expect(page.getByRole('heading', { name: '运维监控', exact: true })).toBeVisible();
+    await expect(page.getByText('预检处置工单', { exact: true })).toBeInViewport();
+  });
+
   test('should display dashboard stats', async ({ page }) => {
     await page.click('button:has-text("仪表盘")');
 
@@ -338,15 +348,79 @@ test.describe('TeamMate AI Platform E2E Tests', () => {
   });
 
   test('should have responsive design', async ({ page }) => {
-    // Test mobile viewport
     await page.setViewportSize({ width: 375, height: 667 });
 
-    // Check that content is still accessible
     await expect(page.locator('aside')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '仪表盘', exact: true })).toBeInViewport();
+    await expect.poll(() => page.locator('main').evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThanOrEqual(280);
+    const hasHorizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(hasHorizontalOverflow).toBe(false);
 
-    // Test desktop viewport
     await page.setViewportSize({ width: 1920, height: 1080 });
     await expect(page.locator('aside')).toBeVisible();
+  });
+
+  test('should reset scroll position when changing modules', async ({ page }) => {
+    await page.getByRole('button', { name: '平台配置', exact: true }).click();
+    await expect(page.getByText('平台配置中心', { exact: true })).toBeVisible();
+    await page.waitForFunction(() => document.documentElement.scrollHeight > window.innerHeight);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+
+    await page.getByRole('button', { name: '仪表盘', exact: true }).click();
+
+    await expect(page.getByRole('heading', { name: '仪表盘', exact: true })).toBeVisible();
+    await page.waitForFunction(() => window.scrollY === 0);
+  });
+
+  test('should open the rollback approval board from SLA cards', async ({ page }) => {
+    await page.getByRole('button', { name: /严重超时/ }).click();
+
+    await expect(page.getByText('回滚审批单', { exact: true })).toBeInViewport();
+  });
+
+  test('should clear a recovered monitor error after automatic refresh', async ({ page }) => {
+    test.setTimeout(60000);
+    let failRequestMetrics = true;
+    await page.route('**/api/monitor/request-metrics?*', async (route) => {
+      if (failRequestMetrics) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        await route.abort('failed');
+        return;
+      }
+      await route.continue();
+    });
+    await page.goto(BASE_URL);
+    await page.getByRole('button', { name: '运维监控', exact: true }).click();
+    const main = page.locator('main');
+    await expect(main.getByText(/无法连接平台服务/)).toBeVisible();
+
+    failRequestMetrics = false;
+
+    await expect(main.getByText(/自动轮询 30s · 上次/)).toBeVisible({ timeout: 40000 });
+    await expect(main.getByText(/无法连接平台服务/)).toHaveCount(0);
+  });
+
+  test('should not present demo trends as production metrics', async ({ page }) => {
+    const main = page.locator('main');
+
+    await expect(main.getByText('较上周', { exact: true })).toHaveCount(0);
+    await expect(main.locator('.recharts-wrapper')).toHaveCount(0);
+    await expect(main.getByText('暂未采集历史趋势数据。', { exact: true })).toHaveCount(2);
+  });
+
+  test('should open all recent activities', async ({ page }) => {
+    await page.getByRole('button', { name: '查看全部', exact: true }).click();
+
+    await expect(page.getByRole('heading', { name: '运维监控', exact: true })).toBeVisible();
+  });
+
+  test('should open account settings from the user menu', async ({ page }) => {
+    await page.getByRole('button', { name: /张三/ }).click();
+    await page.getByText('账号设置', { exact: true }).click();
+
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.getByText('维护管理员账号信息，必要时可修改登录密码。', { exact: true })).toBeVisible();
   });
 });
 

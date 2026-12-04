@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 
@@ -7,7 +9,7 @@ const baseUrl = process.env.E2E_BASE_URL || 'http://127.0.0.1:3001';
 const apiBase = process.env.E2E_API_BASE || `${baseUrl}/api`;
 const adminEmail = process.env.E2E_ADMIN_EMAIL || 'zhangsan@company.com';
 const adminPassword = process.env.E2E_ADMIN_PASSWORD || 'demo123';
-const namespace = process.env.E2E_NAMESPACE || 'default';
+let namespace = process.env.E2E_NAMESPACE || 'default';
 const ingressDomain = process.env.E2E_INGRESS_DOMAIN || 'ai-platform.office.local';
 const enableIngress = String(process.env.E2E_ENABLE_INGRESS || 'true').toLowerCase() !== 'false';
 const keepResources = String(process.env.E2E_KEEP_RESOURCES || '').toLowerCase() === 'true';
@@ -21,7 +23,10 @@ const dbName = `db-${runId}`;
 const appName = `app-${runId}`;
 const schemaConfigMapName = `${dbName}-schema-init`;
 const schemaJobName = `${dbName}-schema-job`;
-const appIngressHost = `${appName}-${namespace}.${ingressDomain}`;
+const dbSecretName = `${dbName}-credentials`;
+const mysqlRootPassword = randomBytes(24).toString('base64url');
+const mysqlPassword = randomBytes(24).toString('base64url');
+let appIngressHost = `${appName}-${namespace}.${ingressDomain}`;
 
 const summary = [];
 
@@ -61,6 +66,16 @@ function buildManifestYaml() {
 
   return [
     'apiVersion: v1',
+    'kind: Secret',
+    'metadata:',
+    `  name: ${dbSecretName}`,
+    `  namespace: ${namespace}`,
+    'type: Opaque',
+    'stringData:',
+    `  root-password: "${mysqlRootPassword}"`,
+    `  password: "${mysqlPassword}"`,
+    '---',
+    'apiVersion: v1',
     'kind: PersistentVolumeClaim',
     'metadata:',
     `  name: ${dbName}-data`,
@@ -93,13 +108,19 @@ function buildManifestYaml() {
     '        - containerPort: 3306',
     '        env:',
     '        - name: MYSQL_ROOT_PASSWORD',
-    '          value: "change-me"',
+    '          valueFrom:',
+    '            secretKeyRef:',
+    `              name: ${dbSecretName}`,
+    '              key: root-password',
     '        - name: MYSQL_DATABASE',
     '          value: "appdb"',
     '        - name: MYSQL_USER',
     '          value: "app"',
     '        - name: MYSQL_PASSWORD',
-    '          value: "change-me"',
+    '          valueFrom:',
+    '            secretKeyRef:',
+    `              name: ${dbSecretName}`,
+    '              key: password',
     '        volumeMounts:',
     '        - name: data',
     '          mountPath: /var/lib/mysql',
@@ -158,7 +179,10 @@ function buildManifestYaml() {
     '        - name: DB_USER',
     '          value: "app"',
     '        - name: DB_PASSWORD',
-    '          value: "change-me"',
+    '          valueFrom:',
+    '            secretKeyRef:',
+    `              name: ${dbSecretName}`,
+    '              key: password',
     '        command:',
     '        - /bin/sh',
     '        - -c',
@@ -237,6 +261,68 @@ async function apiRequest(path, { method = 'GET', token, body } = {}) {
   return payload.data;
 }
 
+async function deleteRunResources(token, deploymentIds, k8sIsReal) {
+  if (keepResources) {
+    logStep('清理导入资源', 'warning', 'E2E_KEEP_RESOURCES=true，已保留资源');
+    return;
+  }
+
+  const apiErrors = [];
+  for (const id of deploymentIds) {
+    try {
+      await apiRequest(`/deployments/${id}`, { method: 'DELETE', token });
+    } catch (error) {
+      apiErrors.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  if (k8sIsReal) {
+    const kubeconfig = process.env.KUBECONFIG;
+    if (!kubeconfig) {
+      throw new Error(`真实集群清理需要显式设置 KUBECONFIG；API 清理错误: ${apiErrors.join(' | ') || '-'}`);
+    }
+    const resources = [
+      `ingress/${appName}-ingress`,
+      `job/${schemaJobName}`,
+      `deployment/${dbName}`,
+      `deployment/${appName}`,
+      `service/${dbName}`,
+      `service/${appName}`,
+      `configmap/${schemaConfigMapName}`,
+      `secret/${dbSecretName}`,
+      `persistentvolumeclaim/${dbName}-data`,
+    ];
+    if (!enableIngress) resources.shift();
+    try {
+      await new Promise((resolveCleanup, rejectCleanup) => {
+        const child = spawn('kubectl', [
+          '--kubeconfig', kubeconfig,
+          '--namespace', namespace,
+          'delete',
+          ...resources,
+          '--ignore-not-found=true',
+          '--wait=true',
+          '--timeout=120s',
+        ], { stdio: ['ignore', 'ignore', 'pipe'] });
+        let stderr = '';
+        child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+        child.on('error', rejectCleanup);
+        child.on('exit', (code) => {
+          if (code === 0) resolveCleanup();
+          else rejectCleanup(new Error(`kubectl delete exited with code ${code}: ${stderr.trim()}`));
+        });
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`真实集群资源清理失败: ${detail}; API 清理错误: ${apiErrors.join(' | ') || '-'}`);
+    }
+  } else if (apiErrors.length > 0) {
+    throw new Error(`mock 资源清理失败: ${apiErrors.join(' | ')}`);
+  }
+
+  logStep('清理导入资源', 'passed', `deployments=${deploymentIds.length}, namespace=${namespace}, runId=${runId}`);
+}
+
 async function writeReport(result, errorMessage) {
   const report = {
     generatedAt: new Date().toISOString(),
@@ -304,66 +390,102 @@ async function run() {
     logStep('读取平台运行态', 'passed', runtimeDetail);
   }
 
+  const projects = await apiRequest('/permissions/projects', { token });
+  if (!Array.isArray(projects) || projects.length === 0) {
+    throw new Error('No team projects found');
+  }
+  const project = projects[0];
+  namespace = project.namespaces.includes(namespace) ? namespace : project.namespaces[0];
+  if (!namespace) throw new Error('No allowed namespace for real closed-loop manifest');
+  appIngressHost = `${appName}-${namespace}.${ingressDomain}`;
+  logStep('读取团队项目', 'passed', `${project.name} (${project.id}), namespace=${namespace}`);
+
   const manifest = buildManifestYaml();
-  const validation = await apiRequest('/deployments/import-manifest/validate', {
-    method: 'POST',
-    token,
-    body: { manifest },
-  });
-  if (!validation.valid) {
-    throw new Error(`manifest validate failed: skipped=${validation.skipped?.length || 0}`);
-  }
-  logStep('编排预检', 'passed', `parsed=${validation.parsedDocuments}, applicable=${validation.applicableDocuments}`);
-
-  const imported = await apiRequest('/deployments/import-manifest', {
-    method: 'POST',
-    token,
-    body: { manifest },
-  });
-  const appliedKinds = Array.isArray(imported.applied)
-    ? imported.applied.map((item) => item.kind).join(',')
-    : '';
-  logStep('导入编排', 'passed', `applied=${imported.applied?.length || 0}, skipped=${imported.skipped?.length || 0}, kinds=${appliedKinds}`);
-
-  const deploymentIds = Array.isArray(imported.deployments)
-    ? imported.deployments.map((item) => item.id).filter(Boolean)
-    : [];
-  if (!deploymentIds.length) {
-    throw new Error('manifest imported but no deployments tracked');
-  }
-
-  const healthReports = await apiRequest('/deployments/health-check', {
-    method: 'POST',
-    token,
-    body: {
-      deploymentIds,
-      waitForReady: true,
-      timeoutMs: 120000,
-      intervalMs: 3000,
-    },
-  });
-  const critical = Array.isArray(healthReports)
-    ? healthReports.filter((item) => item.level === 'critical').length
-    : 0;
-  const warning = Array.isArray(healthReports)
-    ? healthReports.filter((item) => item.level === 'warning').length
-    : 0;
-  if (critical > 0 && k8sIsReal) {
-    throw new Error(`health-check critical=${critical}`);
-  }
-  const healthStatus = critical > 0 || warning > 0 ? 'warning' : 'passed';
-  const healthDetail = k8sIsReal
-    ? `critical=${critical}, warning=${warning}, total=${healthReports.length}`
-    : `critical=${critical}, warning=${warning}, total=${healthReports.length} (mock 演练结果，仅供流程验证)`;
-  logStep('部署健康检查', healthStatus, healthDetail);
-
-  if (!keepResources) {
-    for (const id of deploymentIds) {
-      await apiRequest(`/deployments/${id}`, { method: 'DELETE', token });
+  const deploymentIds = [];
+  let importAttempted = false;
+  try {
+    const validation = await apiRequest('/deployments/import-manifest/validate', {
+      method: 'POST',
+      token,
+      body: { manifest, projectId: project.id },
+    });
+    if (!validation.valid) {
+      const reasons = Array.isArray(validation.skipped)
+        ? validation.skipped.map((item) => `${item.kind}/${item.name}:${item.reason}`).join(' | ')
+        : '';
+      throw new Error(`manifest validate failed: skipped=${validation.skipped?.length || 0} ${reasons}`);
     }
-    logStep('清理导入部署', 'passed', `deleted=${deploymentIds.length}`);
-  } else {
-    logStep('清理导入部署', 'warning', 'E2E_KEEP_RESOURCES=true，已保留资源');
+    logStep('编排预检', 'passed', `parsed=${validation.parsedDocuments}, applicable=${validation.applicableDocuments}`);
+
+    importAttempted = true;
+    const imported = await apiRequest('/deployments/import-manifest', {
+      method: 'POST',
+      token,
+      body: { manifest, projectId: project.id },
+    });
+    const appliedKinds = Array.isArray(imported.applied)
+      ? imported.applied.map((item) => item.kind).join(',')
+      : '';
+    logStep('导入编排', 'passed', `applied=${imported.applied?.length || 0}, skipped=${imported.skipped?.length || 0}, kinds=${appliedKinds}`);
+
+    deploymentIds.push(...(Array.isArray(imported.deployments)
+      ? imported.deployments.map((item) => item.id).filter(Boolean)
+      : []));
+    if (!deploymentIds.length) {
+      throw new Error('manifest imported but no deployments tracked');
+    }
+
+    const healthReports = await apiRequest('/deployments/health-check', {
+      method: 'POST',
+      token,
+      body: {
+        deploymentIds,
+        waitForReady: true,
+        timeoutMs: 120000,
+        intervalMs: 3000,
+      },
+    });
+    for (const report of Array.isArray(healthReports) ? healthReports : []) {
+      const checks = (report.checks || [])
+        .filter((check) => check.status !== 'passed')
+        .map((check) => `${check.name}:${check.status}:${check.detail}`)
+        .join(' | ');
+      logStep(
+        `健康检查明细(${report.deploymentName})`,
+        report.level === 'healthy' ? 'passed' : 'warning',
+        `${report.level}${checks ? `, ${checks}` : ', checks=passed'}`
+      );
+    }
+    const criticalReports = Array.isArray(healthReports)
+      ? healthReports.filter((item) => item.level === 'critical')
+      : [];
+    for (const report of criticalReports) {
+      try {
+        const events = await apiRequest(`/deployments/${report.deploymentId}/events`, { token });
+        const detail = Array.isArray(events)
+          ? events.slice(0, 5).map((event) => `${event.reason || '-'}:${event.message || event.detail || '-'}`).join(' | ')
+          : '-';
+        logStep(`失败部署事件(${report.deploymentName})`, 'warning', detail || '无事件');
+      } catch (error) {
+        logStep(`失败部署事件(${report.deploymentName})`, 'warning', error instanceof Error ? error.message : String(error));
+      }
+    }
+    const critical = criticalReports.length;
+    const warning = Array.isArray(healthReports)
+      ? healthReports.filter((item) => item.level === 'warning').length
+      : 0;
+    if (critical > 0 && k8sIsReal) {
+      throw new Error(`health-check critical=${critical}`);
+    }
+    const healthStatus = critical > 0 || warning > 0 ? 'warning' : 'passed';
+    const healthDetail = k8sIsReal
+      ? `critical=${critical}, warning=${warning}, total=${healthReports.length}`
+      : `critical=${critical}, warning=${warning}, total=${healthReports.length} (mock 演练结果，仅供流程验证)`;
+    logStep('部署健康检查', healthStatus, healthDetail);
+  } finally {
+    if (importAttempted) {
+      await deleteRunResources(token, deploymentIds, k8sIsReal);
+    }
   }
 }
 

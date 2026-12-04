@@ -6,6 +6,7 @@ import { ApiResponse, LoginRequest, RegisterRequest } from '../types';
 import jwt from 'jsonwebtoken';
 import {
   authMiddleware,
+  requireRole,
   AuthRequest,
   generateToken,
   JWT_SECRET,
@@ -15,6 +16,7 @@ import {
 import { v4 as uuidv4 } from 'uuid';
 import { invitationsService } from '../services/invitations';
 import { passwordSchema } from '../services/passwordPolicy';
+import { apiTokenService } from '../services/apiTokens';
 
 const router = Router();
 const REFRESH_TOKEN_EXPIRES_IN = (process.env.JWT_REFRESH_EXPIRES_IN || '30d') as jwt.SignOptions['expiresIn'];
@@ -457,6 +459,61 @@ router.post('/logout', (req: Request, res: Response) => {
     success: true,
     message: 'Logged out successfully',
   } as ApiResponse);
+});
+
+router.post(
+  '/api-tokens',
+  authMiddleware,
+  requireRole('admin'),
+  [
+    body('name').isString().notEmpty().withMessage('Token name is required'),
+    body('expiresInDays').optional().isInt({ min: 1, max: 365 }).withMessage('Token expiry must be between 1 and 365 days'),
+  ],
+  (req: Request, res: Response) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ success: false, error: errors.array()[0].msg } as ApiResponse);
+    }
+    try {
+      const created = apiTokenService.create({
+        userId: (req as AuthRequest).user!.id,
+        name: req.body.name,
+        expiresInDays: req.body.expiresInDays,
+      });
+      store.addActivityLog({
+        userId: (req as AuthRequest).user!.id,
+        userName: (req as AuthRequest).user!.name,
+        action: '创建 API Token',
+        resource: '认证',
+        resourceId: created.record.id,
+        details: `创建 API Token：${created.record.name}`,
+        type: 'success',
+      });
+      return res.status(201).json({
+        success: true,
+        data: {
+          id: created.record.id,
+          name: created.record.name,
+          expiresAt: created.record.expiresAt,
+          createdAt: created.record.createdAt,
+          token: created.token,
+        },
+      } as ApiResponse);
+    } catch (error) {
+      return res.status(500).json({ success: false, error: error instanceof Error ? error.message : 'Failed to create API token' } as ApiResponse);
+    }
+  }
+);
+
+router.get('/api-tokens', authMiddleware, requireRole('admin'), (_req: Request, res: Response) => {
+  return res.json({ success: true, data: apiTokenService.list() } as ApiResponse);
+});
+
+router.delete('/api-tokens/:id', authMiddleware, requireRole('admin'), (req: Request, res: Response) => {
+  if (!apiTokenService.revoke(req.params.id)) {
+    return res.status(404).json({ success: false, error: 'API token not found' } as ApiResponse);
+  }
+  return res.json({ success: true, message: 'API token revoked' } as ApiResponse);
 });
 
 export default router;

@@ -216,8 +216,11 @@ export function MonitorModule() {
     setActiveModule,
     monitorContext,
     setMonitorContext,
+    focusedMonitorSection,
+    setFocusedMonitorSection,
   } = useStore();
   const sectionRef = useRef<HTMLDivElement>(null);
+  const ticketBoardRef = useRef<HTMLDivElement>(null);
   const [selectedDeployment, setSelectedDeployment] = useState(deployments[0]?.id || '');
   const [error, setError] = useState<string | null>(null);
   const [contextActivities, setContextActivities] = useState<ActivityLog[]>([]);
@@ -258,6 +261,17 @@ export function MonitorModule() {
     error?: string;
   }>>({});
   const canOperate = canManagePlatform(currentUser);
+
+  useEffect(() => {
+    if (focusedMonitorSection !== 'tickets') {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      ticketBoardRef.current?.scrollIntoView({ behavior: 'auto', block: 'start' });
+      setFocusedMonitorSection(null);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusedMonitorSection, setFocusedMonitorSection]);
 
   useEffect(() => {
     if (sectionRef.current) {
@@ -571,9 +585,7 @@ export function MonitorModule() {
       });
       setAuditDigestVerifications(digestAudits.items);
       await loadPreflightTickets();
-      if (!options?.silent) {
-        setError(null);
-      }
+      setError(null);
       if (options?.markAutoRefresh) {
         setLastAutoRefreshAt(new Date().toISOString());
       }
@@ -1219,7 +1231,7 @@ export function MonitorModule() {
           </CardContent>
         </Card>
       </div>
-      <div className="animate-section">
+      <div ref={ticketBoardRef} className="animate-section scroll-mt-20">
         <Card className="bg-[#474951]/50 border-[#474951]">
           <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle className="text-white text-lg flex items-center gap-2">

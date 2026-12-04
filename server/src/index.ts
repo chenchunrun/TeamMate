@@ -10,7 +10,6 @@ import { createServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
-import { randomBytes } from 'crypto';
 
 // Import routes
 import authRoutes from './routes/auth';
@@ -24,12 +23,12 @@ import permissionRoutes from './routes/permissions';
 import harborRoutes from './routes/harbor';
 import k8sRoutes from './routes/k8s';
 import platformRoutes from './routes/platform';
+import migrationRoutes from './routes/migrations';
 import { harborService } from './services/harbor';
 import { k8sService } from './services/k8s';
 import { monitorService } from './services/monitor';
 import { imagePushService } from './services/imagePush';
 import { store } from './services/store';
-import { environmentBindingService } from './services/environmentBinding';
 import { canAccessProject } from './services/accessControl';
 import { validateSecurityConfiguration } from './services/securityConfig';
 import { readinessCache } from './services/readinessCache';
@@ -38,6 +37,9 @@ import type { AuthUser } from './types';
 
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
+import { agentGateway } from './services/agentGateway';
+import { operationOrchestrator } from './services/operations/orchestrator';
+
 import { authMiddleware, verifyAccessToken } from './middleware/auth';
 
 const app = express();
@@ -241,6 +243,7 @@ app.use('/api/permissions', authMiddleware, permissionRoutes);
 app.use('/api/harbor', authMiddleware, harborRoutes);
 app.use('/api/k8s', authMiddleware, k8sRoutes);
 app.use('/api/platform', authMiddleware, platformRoutes);
+app.use('/api/migrations', authMiddleware, migrationRoutes);
 
 // WebSocket connection for real-time updates
 interface WSClient {
@@ -252,6 +255,8 @@ interface WSClient {
     token: string;
     clientType?: string;
     userAgent?: string;
+    protocolVersion?: string;
+    capabilities?: string[];
   };
   authTimer?: NodeJS.Timeout;
   messageWindowStartedAt: number;
@@ -260,50 +265,6 @@ interface WSClient {
 
 const clients = new Set<WSClient>();
 const PROTECTED_WS_CHANNELS = new Set(['deployment', 'image', 'notification']);
-const pendingAgentPushTasks = new Map<
-  string,
-  {
-    resolve: (result: { logs: string[] }) => void;
-    reject: (error: Error) => void;
-    timer: NodeJS.Timeout;
-    agentClient: WSClient;
-    environmentId: string;
-    userId: string;
-  }
->();
-
-function findAgentClientByEnvironmentId(environmentId: string) {
-  for (const client of clients) {
-    if (!client.agentSession) {
-      continue;
-    }
-    if (client.agentSession.environmentId !== environmentId) {
-      continue;
-    }
-    if (client.ws.readyState !== WebSocket.OPEN) {
-      continue;
-    }
-    return client;
-  }
-  return null;
-}
-
-function findOnlineAgentClientByUserId(userId: string) {
-  const environments = store.getDevEnvironments();
-  for (const environment of environments) {
-    if (environment.userId !== userId || environment.status !== 'online') {
-      continue;
-    }
-    const client = findAgentClientByEnvironmentId(environment.id);
-    if (client) {
-      return {
-        client,
-        environment,
-      };
-    }
-  }
-  return null;
-}
 
 function parseCookieHeader(header: string | undefined) {
   const cookies = new Map<string, string>();
@@ -336,49 +297,7 @@ function canSubscribe(client: WSClient, channel: string) {
   return Boolean(client.user);
 }
 
-imagePushService.setAgentPushExecutor((request) => {
-  const matched = findOnlineAgentClientByUserId(request.requestedByUserId);
-  if (!matched) {
-    return Promise.reject(new Error('未找到在线开发机代理，请先在开发机启动 workstation-agent'));
-  }
 
-  const commandId = `agent-push-${randomBytes(32).toString('hex')}`;
-  const payload = {
-    type: 'agent_push_task',
-    commandId,
-    taskId: request.taskId,
-    sourceImage: request.sourceImage,
-    targetImage: request.targetImage,
-    maxAttempts: request.maxAttempts,
-    requestedBy: {
-      id: request.requestedByUserId,
-      name: request.requestedByName,
-    },
-  };
-
-  return new Promise<{ logs: string[] }>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pendingAgentPushTasks.delete(commandId);
-      reject(new Error('开发机推送任务超时，请检查 agent 连接状态'));
-    }, 15 * 60 * 1000);
-    pendingAgentPushTasks.set(commandId, {
-      resolve,
-      reject,
-      timer,
-      agentClient: matched.client,
-      environmentId: matched.environment.id,
-      userId: request.requestedByUserId,
-    });
-
-    try {
-      matched.client.ws.send(JSON.stringify(payload));
-    } catch (error) {
-      clearTimeout(timer);
-      pendingAgentPushTasks.delete(commandId);
-      reject(error instanceof Error ? error : new Error('开发机任务派发失败'));
-    }
-  });
-});
 
 store.setNotificationListener((event) => {
   const notification = 'notification' in event ? event.notification : undefined;
@@ -480,157 +399,17 @@ wss.on('connection', (ws, req) => {
             timestamp: new Date().toISOString(),
           }));
           break;
-        case 'agent_auth': {
-          const environmentId = typeof data.environmentId === 'string' ? data.environmentId : '';
-          const token = typeof data.token === 'string' ? data.token : '';
-          const userId = typeof data.userId === 'string' ? data.userId : '';
-          const ipAddress = typeof data.ipAddress === 'string' ? data.ipAddress : undefined;
-          const clientType = typeof data.clientType === 'string' ? data.clientType : undefined;
-          const userAgent = typeof data.userAgent === 'string' ? data.userAgent : undefined;
-
-          if (!environmentId || !token) {
-            ws.send(
-              JSON.stringify({
-                type: 'agent_auth_result',
-                ok: false,
-                error: 'environmentId and token are required',
-                timestamp: new Date().toISOString(),
-              })
-            );
-            break;
-          }
-
-          try {
-            const environment = environmentBindingService.heartbeatViaSession({
-              environmentId,
-              token,
-              ipAddress,
-              clientType,
-              userAgent,
-            });
-            // Verify the userId matches the environment's owner
-            if (userId && environment.userId !== userId) {
-              ws.send(
-                JSON.stringify({
-                  type: 'agent_auth_result',
-                  ok: false,
-                  error: 'userId mismatch',
-                  timestamp: new Date().toISOString(),
-                })
-              );
-              break;
-            }
-            client.agentSession = {
-              environmentId,
-              token,
-              clientType,
-              userAgent,
-            };
-            clearTimeout(client.authTimer);
-            ws.send(
-              JSON.stringify({
-                type: 'agent_auth_result',
-                ok: true,
-                data: {
-                  environmentId: environment.id,
-                  status: environment.status,
-                  deviceName: environment.deviceName,
-                },
-                timestamp: new Date().toISOString(),
-              })
-            );
-          } catch (error) {
-            ws.send(
-              JSON.stringify({
-                type: 'agent_auth_result',
-                ok: false,
-                error: error instanceof Error ? error.message : 'agent auth failed',
-                timestamp: new Date().toISOString(),
-              })
-            );
-          }
+        case 'agent_auth':
+          void agentGateway.authenticate(client, data);
           break;
-        }
-        case 'agent_ping': {
-          if (!client.agentSession) {
-            ws.send(
-              JSON.stringify({
-                type: 'agent_pong',
-                ok: false,
-                error: 'agent not authenticated',
-                timestamp: new Date().toISOString(),
-              })
-            );
-            break;
-          }
-
-          const ipAddress = typeof data.ipAddress === 'string' ? data.ipAddress : undefined;
-          try {
-            const environment = environmentBindingService.heartbeatViaSession({
-              environmentId: client.agentSession.environmentId,
-              token: client.agentSession.token,
-              ipAddress,
-              clientType: client.agentSession.clientType,
-              userAgent: client.agentSession.userAgent,
-            });
-            ws.send(
-              JSON.stringify({
-                type: 'agent_pong',
-                ok: true,
-                data: {
-                  environmentId: environment.id,
-                  status: environment.status,
-                  at: environment.lastConnected,
-                },
-                timestamp: new Date().toISOString(),
-              })
-            );
-          } catch (error) {
-            ws.send(
-              JSON.stringify({
-                type: 'agent_pong',
-                ok: false,
-                error: error instanceof Error ? error.message : 'heartbeat failed',
-                timestamp: new Date().toISOString(),
-              })
-            );
-          }
+        case 'agent_ping':
+          void agentGateway.ping(client, data);
           break;
-        }
-        case 'agent_push_result': {
-          const commandId = typeof data.commandId === 'string' ? data.commandId : '';
-          const pending = pendingAgentPushTasks.get(commandId);
-          if (!pending) {
-            break;
-          }
-          if (
-            pending.agentClient !== client
-            || client.agentSession?.environmentId !== pending.environmentId
-            || client.ws.readyState !== WebSocket.OPEN
-          ) {
-            ws.send(JSON.stringify({
-              type: 'agent_push_result_error',
-              error: 'unauthorized agent result',
-              timestamp: new Date().toISOString(),
-            }));
-            break;
-          }
-          clearTimeout(pending.timer);
-          pendingAgentPushTasks.delete(commandId);
-          if (data.ok) {
-            const logs = Array.isArray(data.logs)
-              ? data.logs.map((item: unknown) => String(item))
-              : [];
-            pending.resolve({ logs });
-          } else {
-            const errorMessage =
-              typeof data.error === 'string' && data.error.trim()
-                ? data.error.trim()
-                : '开发机推送失败';
-            pending.reject(new Error(errorMessage));
-          }
+        case 'operation_ack':
+        case 'operation_progress':
+        case 'operation_result':
+          void agentGateway.handleOperation(client, data);
           break;
-        }
       }
     } catch (error) {
       console.error('WebSocket message error:', error);
@@ -643,13 +422,7 @@ wss.on('connection', (ws, req) => {
     const count = connectionCounts.get(remoteAddress) || 1;
     if (count <= 1) connectionCounts.delete(remoteAddress);
     else connectionCounts.set(remoteAddress, count - 1);
-    for (const [commandId, pending] of pendingAgentPushTasks.entries()) {
-      if (pending.agentClient === client) {
-        clearTimeout(pending.timer);
-        pendingAgentPushTasks.delete(commandId);
-        pending.reject(new Error('开发机连接已断开'));
-      }
-    }
+    agentGateway.disconnect(client);
     console.log('WebSocket client disconnected');
   });
 
@@ -710,11 +483,6 @@ export async function shutdownServer() {
     }
   });
   clients.clear();
-  pendingAgentPushTasks.forEach((pending) => {
-    clearTimeout(pending.timer);
-    pending.reject(new Error('Server is shutting down'));
-  });
-  pendingAgentPushTasks.clear();
 
   await new Promise<void>((resolve) => {
     wss.close(() => {
@@ -741,6 +509,11 @@ if (process.env.NODE_ENV !== 'test') {
   }, ENVIRONMENT_STATUS_SWEEP_INTERVAL_MS);
 
   server.listen(Number(PORT), HOST, () => {
+    void operationOrchestrator.recoverOperations()
+      .then(() => imagePushService.restoreOperations())
+      .catch((error) => {
+        console.error(`[operations] startup recovery failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
     console.log(`🚀 Server running on port ${PORT}`);
     console.log(`📡 WebSocket server ready`);
     console.log(`🏥 Health check: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}/health`);

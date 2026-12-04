@@ -177,7 +177,11 @@ async function run() {
     throw new Error('No team projects found');
   }
   const project = projects[0];
-  logStep('读取团队项目', 'passed', `${project.name}(${project.id})`);
+  const targetNamespace = project.namespaces.includes(process.env.E2E_NAMESPACE || 'default')
+    ? (process.env.E2E_NAMESPACE || 'default')
+    : project.namespaces[0];
+  if (!targetNamespace) throw new Error('No allowed namespace for closed-loop deployment');
+  logStep('读取团队项目', 'passed', `${project.name}(${project.id}), namespace=${targetNamespace}`);
   const harborEndpoint = runtime?.providers?.harbor?.endpoint || '';
 
   const inviteEmail = `closed-loop-${runId}@company.com`;
@@ -340,7 +344,8 @@ async function run() {
     token: developerToken,
     body: {
       name: `closed-loop-deploy-${runId}`,
-      namespace: 'default',
+      namespace: targetNamespace,
+      projectId: project.id,
       image: image.fullName,
       replicas: 1,
       ports: [{ containerPort: 80, servicePort: 80, protocol: 'TCP' }],

@@ -28,4 +28,9 @@ server/.env
 # Runtime data (contains sensitive state and backups)
 .runtime/
 
+# test artifacts
+playwright-report/
+test-results/
+
+# Isolated worktrees
 .worktrees/

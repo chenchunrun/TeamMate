@@ -276,6 +276,34 @@ router.post('/:id/configure-harbor', requireRole('admin', 'developer'), (req: Au
   }
 });
 
+router.post('/:id/agent-token/rotate', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
+  try {
+    const environment = store.getDevEnvironmentById(req.params.id);
+    if (!environment) {
+      return res.status(404).json({ success: false, error: 'Environment not found' } as ApiResponse);
+    }
+    if (!canAccessEnvironment(req.user!, environment, 'write')) {
+      return res.status(403).json({ success: false, error: 'Environment access denied' } as ApiResponse);
+    }
+    const guide = environmentBindingService.rotateHeartbeatToken({
+      environmentId: environment.id,
+      apiBaseUrl: resolveApiBaseUrl(req),
+    });
+    store.addActivityLog({
+      userId: req.user!.id,
+      userName: req.user!.name,
+      action: '轮换 Agent 凭据',
+      resource: '环境',
+      resourceId: environment.id,
+      details: `轮换开发环境 ${environment.deviceName} 的 Agent 凭据`,
+      type: 'warning',
+    });
+    return res.json({ success: true, data: guide } as ApiResponse);
+  } catch (error) {
+    return res.status(500).json({ success: false, error: 'Failed to rotate agent credential' } as ApiResponse);
+  }
+});
+
 router.delete('/:id', requireRole('admin', 'developer'), (req: AuthRequest, res: Response) => {
   const environment = store.getDevEnvironmentById(req.params.id);
   if (!environment) {

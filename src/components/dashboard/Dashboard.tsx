@@ -10,25 +10,12 @@ import {
   Activity,
   AlertTriangle,
   Siren,
-  TrendingUp,
-  TrendingDown,
   Clock,
   CheckCircle2,
   RotateCcw,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-} from 'recharts';
 import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 
@@ -36,12 +23,11 @@ interface StatCardProps {
   title: string;
   value: number | string;
   icon: React.ElementType;
-  trend?: { value: number; positive: boolean };
   color: string;
   delay: number;
 }
 
-function StatCard({ title, value, icon: Icon, trend, color, delay }: StatCardProps) {
+function StatCard({ title, value, icon: Icon, color, delay }: StatCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -70,24 +56,6 @@ function StatCard({ title, value, icon: Icon, trend, color, delay }: StatCardPro
           <div>
             <p className="text-[#d5d5d5] text-sm">{title}</p>
             <h3 className="text-3xl font-bold text-white mt-2">{value}</h3>
-            {trend && (
-              <div className="flex items-center gap-1 mt-2">
-                {trend.positive ? (
-                  <TrendingUp className="w-4 h-4 text-green-500" />
-                ) : (
-                  <TrendingDown className="w-4 h-4 text-red-500" />
-                )}
-                <span
-                  className={cn(
-                    'text-sm',
-                    trend.positive ? 'text-green-500' : 'text-red-500'
-                  )}
-                >
-                  {trend.positive ? '+' : ''}{trend.value}%
-                </span>
-                <span className="text-[#d5d5d5] text-sm">较上周</span>
-              </div>
-            )}
           </div>
           <div
             className={cn(
@@ -103,27 +71,6 @@ function StatCard({ title, value, icon: Icon, trend, color, delay }: StatCardPro
   );
 }
 
-// Mock chart data
-const resourceData = [
-  { time: '00:00', cpu: 45, memory: 62 },
-  { time: '04:00', cpu: 38, memory: 58 },
-  { time: '08:00', cpu: 52, memory: 65 },
-  { time: '12:00', cpu: 68, memory: 72 },
-  { time: '16:00', cpu: 75, memory: 78 },
-  { time: '20:00', cpu: 58, memory: 68 },
-  { time: '24:00', cpu: 48, memory: 63 },
-];
-
-const deploymentData = [
-  { time: '周一', deployments: 12 },
-  { time: '周二', deployments: 18 },
-  { time: '周三', deployments: 15 },
-  { time: '周四', deployments: 22 },
-  { time: '周五', deployments: 28 },
-  { time: '周六', deployments: 8 },
-  { time: '周日', deployments: 5 },
-];
-
 export function Dashboard() {
   const {
     dashboardStats,
@@ -132,6 +79,7 @@ export function Dashboard() {
     setActiveModule,
     setDeploymentStatusFilter,
     setFocusedPlatformRollbackApprovalId,
+    setFocusedMonitorSection,
   } = useStore();
   const sectionRef = useRef<HTMLDivElement>(null);
   const [ticketSla, setTicketSla] = useState<PlatformPreflightTicketSlaReport | null>(null);
@@ -241,11 +189,12 @@ export function Dashboard() {
   };
 
   const openPlatformTickets = () => {
-    setActiveModule('platform');
+    setFocusedMonitorSection('tickets');
+    setActiveModule('monitor');
   };
 
   const openPlatformRollbackApproval = (approvalId?: string) => {
-    setFocusedPlatformRollbackApprovalId(approvalId || null);
+    setFocusedPlatformRollbackApprovalId(approvalId || 'all');
     setActiveModule('platform');
   };
 
@@ -327,7 +276,6 @@ export function Dashboard() {
           title="镜像总数"
           value={dashboardStats.totalImages}
           icon={Container}
-          trend={{ value: 12, positive: true }}
           color="bg-blue-500"
           delay={0.1}
         />
@@ -335,7 +283,6 @@ export function Dashboard() {
           title="部署应用"
           value={dashboardStats.totalDeployments}
           icon={Rocket}
-          trend={{ value: 8, positive: true }}
           color="bg-green-500"
           delay={0.2}
         />
@@ -343,7 +290,6 @@ export function Dashboard() {
           title="运行 Pod"
           value={dashboardStats.runningPods}
           icon={Box}
-          trend={{ value: 5, positive: true }}
           color="bg-purple-500"
           delay={0.3}
         />
@@ -646,48 +592,8 @@ export function Dashboard() {
             <CardTitle className="text-white text-lg">集群资源使用趋势</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={resourceData}>
-                  <defs>
-                    <linearGradient id="cpuGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#ff6a3d" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#ff6a3d" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="memoryGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#474951" />
-                  <XAxis dataKey="time" stroke="#d5d5d5" fontSize={12} />
-                  <YAxis stroke="#d5d5d5" fontSize={12} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#1f2129',
-                      border: '1px solid #474951',
-                      borderRadius: '8px',
-                    }}
-                    labelStyle={{ color: '#fff' }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="cpu"
-                    stroke="#ff6a3d"
-                    fillOpacity={1}
-                    fill="url(#cpuGradient)"
-                    name="CPU (%)"
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="memory"
-                    stroke="#3b82f6"
-                    fillOpacity={1}
-                    fill="url(#memoryGradient)"
-                    name="内存 (%)"
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
+            <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-white/10 bg-[#1f2129]/50 text-sm text-[#d5d5d5]">
+              暂未采集历史趋势数据。
             </div>
           </CardContent>
         </Card>
@@ -698,30 +604,8 @@ export function Dashboard() {
             <CardTitle className="text-white text-lg">部署活动统计</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={deploymentData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#474951" />
-                  <XAxis dataKey="time" stroke="#d5d5d5" fontSize={12} />
-                  <YAxis stroke="#d5d5d5" fontSize={12} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#1f2129',
-                      border: '1px solid #474951',
-                      borderRadius: '8px',
-                    }}
-                    labelStyle={{ color: '#fff' }}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="deployments"
-                    stroke="#10b981"
-                    strokeWidth={2}
-                    dot={{ fill: '#10b981', strokeWidth: 2 }}
-                    name="部署次数"
-                  />
-                </LineChart>
-              </ResponsiveContainer>
+            <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-white/10 bg-[#1f2129]/50 text-sm text-[#d5d5d5]">
+              暂未采集历史趋势数据。
             </div>
           </CardContent>
         </Card>
@@ -733,7 +617,7 @@ export function Dashboard() {
         <Card className="animate-section lg:col-span-2 bg-[#474951]/50 border-[#474951]">
           <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle className="text-white text-lg">最近活动</CardTitle>
-            <button className="text-[#ff6a3d] text-sm hover:underline">
+            <button type="button" onClick={() => setActiveModule('monitor')} className="text-[#ff6a3d] text-sm hover:underline">
               查看全部
             </button>
           </CardHeader>

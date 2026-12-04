@@ -54,6 +54,16 @@ function deploymentDoc(): TestDeployment {
   };
 }
 
+function secretDoc() {
+  return {
+    apiVersion: 'v1',
+    kind: 'Secret',
+    metadata: { name: 'app-secret', namespace: 'secure-ns' },
+    type: 'Opaque',
+    stringData: { password: 'random-generated-test-password' },
+  };
+}
+
 function project() {
   return store.createTeamProject({
     name: `Policy-${Date.now()}-${Math.random()}`,
@@ -112,6 +122,103 @@ describe('Kubernetes manifest security policy', () => {
 
     expect(validateManifestDocuments([inline], project(), admin()).valid).toBe(false);
     expect(validateManifestDocuments([fallback], project(), admin()).valid).toBe(false);
+  });
+
+  it('accepts a Secret consumed through secretKeyRef', () => {
+    const result = validateManifestDocuments([secretDoc(), deploymentDoc()], project(), admin());
+
+    expect(result.errors).toEqual([]);
+    expect(result.valid).toBe(true);
+  });
+
+  it('applies a new Secret through the real import path', async () => {
+    const createSecret = jest.fn().mockResolvedValue({});
+    const ctx = {
+      mode: 'real' as const,
+      appsApi: {},
+      coreApi: {
+        readNamespacedSecret: jest.fn().mockRejectedValue({ code: 404 }),
+        createNamespacedSecret: createSecret,
+      },
+      networkingApi: {},
+    };
+    const selected = project();
+
+    const result = await applyDeploymentManifestBundle(
+      ctx as never,
+      JSON.stringify(secretDoc()),
+      '1',
+      selected.id,
+      admin()
+    );
+
+    expect(result.applied).toEqual([
+      { kind: 'Secret', namespace: 'secure-ns', name: 'app-secret', action: 'created' },
+    ]);
+    expect(createSecret).toHaveBeenCalledWith({
+      namespace: 'secure-ns',
+      body: expect.objectContaining({ kind: 'Secret', stringData: { password: 'random-generated-test-password' } }),
+    });
+  });
+
+  it('tracks a Secret through the mock import path', async () => {
+    const selected = project();
+
+    const result = await applyDeploymentManifestBundle(
+      { mode: 'mock' } as never,
+      JSON.stringify(secretDoc()),
+      '1',
+      selected.id,
+      admin()
+    );
+
+    expect(result.applied).toEqual([
+      { kind: 'Secret', namespace: 'secure-ns', name: 'app-secret', action: 'created' },
+    ]);
+  });
+
+  it('rejects known default credentials stored in Secret data', () => {
+    const plainText = secretDoc();
+    plainText.stringData.password = 'change-me';
+    const encodedWithData = {
+      apiVersion: 'v1',
+      kind: 'Secret',
+      metadata: { name: 'app-secret', namespace: 'secure-ns' },
+      type: 'Opaque',
+      data: { password: Buffer.from('demo123').toString('base64') },
+    };
+
+    const plainResult = validateManifestDocuments([plainText], project(), admin());
+    const encodedResult = validateManifestDocuments([encodedWithData], project(), admin());
+    expect(plainResult.valid).toBe(false);
+    expect(encodedResult.valid).toBe(false);
+    expect(plainResult.errors.some((error) => error.reason.includes('默认凭据'))).toBe(true);
+    expect(encodedResult.errors.some((error) => error.reason.includes('默认凭据'))).toBe(true);
+  });
+
+  it('rejects an out-of-project Secret before any cluster write', async () => {
+    const createSecret = jest.fn();
+    const secret = secretDoc();
+    secret.metadata.namespace = 'kube-system';
+    const ctx = {
+      mode: 'real' as const,
+      appsApi: {},
+      coreApi: { createNamespacedSecret: createSecret },
+      networkingApi: {},
+    };
+    const selected = project();
+
+    const result = await applyDeploymentManifestBundle(
+      ctx as never,
+      JSON.stringify(secret),
+      '1',
+      selected.id,
+      admin()
+    );
+
+    expect(result.applied).toEqual([]);
+    expect(result.skipped.some((item) => item.reason.includes('namespace 不在所选项目白名单中'))).toBe(true);
+    expect(createSecret).not.toHaveBeenCalled();
   });
 
   it('normalizes a valid Service and office-only Ingress', () => {

@@ -90,6 +90,8 @@ export interface DevEnvironment {
   lastHeartbeatTransport?: 'http' | 'ws';
   lastHeartbeatClientType?: string;
   lastHeartbeatUserAgent?: string;
+  agentProtocolVersion?: string;
+  agentCapabilities?: string[];
   status: 'online' | 'offline';
   createdAt: string;
 }
@@ -234,6 +236,8 @@ export interface ImagePushTask {
   error?: string;
   attemptCount?: number;
   maxAttempts?: number;
+  environmentId?: string;
+  operationId?: string;
 }
 
 export interface ImagePushApprovalRequest {
@@ -255,6 +259,7 @@ export interface ImagePushApprovalRequest {
   };
   reviewedAt?: string;
   taskId?: string;
+  environmentId?: string;
   error?: string;
 }
 

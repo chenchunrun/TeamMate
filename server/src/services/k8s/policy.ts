@@ -16,7 +16,7 @@ export interface ManifestPolicyResult {
   errors: ManifestPolicyError[];
 }
 
-const SUPPORTED_KINDS = new Set(['Namespace', 'PersistentVolumeClaim', 'ConfigMap', 'Deployment', 'Service', 'Job', 'Ingress']);
+const SUPPORTED_KINDS = new Set(['Namespace', 'PersistentVolumeClaim', 'ConfigMap', 'Secret', 'Deployment', 'Service', 'Job', 'Ingress']);
 const SENSITIVE_ENV = /(PASS(WORD)?|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY)/i;
 const DEFAULT_SECRET_VALUES = new Set(['change-me', 'demo123']);
 
@@ -27,7 +27,12 @@ function isAllowedIngressHost(host: string): boolean {
   return parts[0] === 10 || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) || (parts[0] === 192 && parts[1] === 168);
 }
 
-function normalizeDocument(item: Record<string, unknown>, project: TeamProject): Record<string, unknown> {
+export interface ManifestOwnership {
+  migrationRunId?: string;
+  managed?: boolean;
+}
+
+function normalizeDocument(item: Record<string, unknown>, project: TeamProject, ownership: ManifestOwnership = {}): Record<string, unknown> {
   const document = structuredClone(item);
   const metadata = (document.metadata || {}) as k8s.V1ObjectMeta;
   document.metadata = metadata;
@@ -35,6 +40,14 @@ function normalizeDocument(item: Record<string, unknown>, project: TeamProject):
     metadata.namespace = metadata.namespace || 'default';
   }
 
+  if (ownership.managed || ownership.migrationRunId) {
+    metadata.annotations = {
+      ...(metadata.annotations || {}),
+      'teamwork/project-id': project.id,
+      ...(ownership.migrationRunId ? { 'teamwork/migration-run-id': ownership.migrationRunId } : {}),
+      ...(ownership.managed ? { 'teamwork/managed': 'true' } : {}),
+    };
+  }
   if (document.kind === 'Deployment' || document.kind === 'Job') {
     metadata.annotations = {
       ...(metadata.annotations || {}),
@@ -97,10 +110,20 @@ function validatePodSpec(spec: k8s.V1PodSpec | undefined): string[] {
   return errors;
 }
 
+function validateSecret(document: Record<string, unknown>): string[] {
+  const secret = document as unknown as k8s.V1Secret;
+  const plainValues = Object.values(secret.stringData || {});
+  const decodedValues = Object.values(secret.data || {}).map((value) => Buffer.from(value, 'base64').toString('utf8'));
+  const hasDefaultCredential = [...plainValues, ...decodedValues]
+    .some((value) => DEFAULT_SECRET_VALUES.has(value.trim().toLowerCase()));
+  return hasDefaultCredential ? ['Secret 禁止使用默认凭据'] : [];
+}
+
 export function validateManifestDocuments(
   documents: unknown[],
   project: TeamProject,
-  user: AuthUser
+  user: AuthUser,
+  ownership: ManifestOwnership = {}
 ): ManifestPolicyResult {
   const errors: ManifestPolicyError[] = [];
   const normalizedDocuments = documents.map((value, index) => {
@@ -125,6 +148,10 @@ export function validateManifestDocuments(
       : [];
     errors.push(...podErrors.map((reason) => ({ index, kind, namespace, name: name || '-', reason })));
 
+    if (kind === 'Secret') {
+      errors.push(...validateSecret(item).map((reason) => ({ index, kind, namespace, name: name || '-', reason })));
+    }
+
     if (kind === 'Service') {
       const type = (item as unknown as k8s.V1Service).spec?.type || 'ClusterIP';
       if (type !== 'ClusterIP') push('Service 仅允许 ClusterIP');
@@ -136,7 +163,7 @@ export function validateManifestDocuments(
       }
     }
 
-    return normalizeDocument(item, project);
+    return normalizeDocument(item, project, ownership);
   });
 
   return { valid: errors.length === 0, documents: normalizedDocuments, errors };

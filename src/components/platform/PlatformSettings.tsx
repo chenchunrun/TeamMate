@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from '@/hooks/useStore';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -80,6 +80,7 @@ export function PlatformSettings() {
     setFocusedPlatformRollbackApprovalId,
   } = useStore();
   const topologyNodes = [platformProfile.topology.controlPlane, ...platformProfile.topology.workerNodes];
+  const rollbackApprovalRef = useRef<HTMLDivElement>(null);
   const [editableConfig, setEditableConfig] = useState<PlatformProfile>(platformProfile);
   const [savingPlatformConfig, setSavingPlatformConfig] = useState(false);
   const [platformConfigFeedback, setPlatformConfigFeedback] = useState<{
@@ -192,10 +193,12 @@ export function PlatformSettings() {
     if (!focusedPlatformRollbackApprovalId || !canReviewRollbackApproval) {
       return;
     }
+    const approvalId = focusedPlatformRollbackApprovalId;
     setRollbackApprovalStatusFilter('all');
-    setRollbackApprovalKeyword(focusedPlatformRollbackApprovalId);
+    setRollbackApprovalKeyword(approvalId === 'all' ? '' : approvalId);
     setRollbackApprovalPage(1);
     void loadPlatformRollbackApprovals({ status: 'all' });
+    rollbackApprovalRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     setFocusedPlatformRollbackApprovalId(null);
   }, [focusedPlatformRollbackApprovalId, canReviewRollbackApproval]);
 
@@ -1879,7 +1882,7 @@ export function PlatformSettings() {
             </div>
           </div>
           {canReviewRollbackApproval ? (
-            <div className="rounded-xl border border-white/10 bg-[#1f2129]/70 p-3 text-sm text-[#d5d5d5]">
+            <div ref={rollbackApprovalRef} className="scroll-mt-20 rounded-xl border border-white/10 bg-[#1f2129]/70 p-3 text-sm text-[#d5d5d5]">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-white">回滚审批单</p>
                 <div className="flex items-center gap-2">

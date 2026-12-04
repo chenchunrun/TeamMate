@@ -53,7 +53,7 @@ npm run dev
 
 前端默认通过 Vite 代理把 `/api` 转发到 `http://localhost:3001`。
 
-## 工作站心跳 Agent（原型）
+## 工作站 Agent（teamwork.agent.v1）
 
 绑定开发环境后，`POST /api/environments/bind-with-token` 会返回：
 
@@ -62,7 +62,9 @@ npm run dev
 - `heartbeat.token`
 - `heartbeat.agentCommand`
 
-仓库内提供最小心跳 agent 原型：
+长期 Agent Token 只在绑定或显式轮换时返回一次，服务端只保存哈希。已有 Token 不在重连指引或诊断接口中回显；可通过 `POST /api/environments/:id/agent-token/rotate` 显式轮换。解绑和轮换后旧 Token 立即失效。
+
+仓库内提供 Agent 客户端：
 
 - `tools/workstation-agent.mjs`
 
@@ -73,10 +75,55 @@ node tools/workstation-agent.mjs \
   --endpoint "http://localhost:3001/api/environments/heartbeat" \
   --environment-id "<env-id>" \
   --token "<heartbeat-token>" \
+  --transport auto \
+  --agent-type codex \
   --interval 60
 ```
 
-该 agent 既可用于周期心跳上报（在线状态），也可在 `IMAGE_PUSH_PROVIDER=workstation-agent` 模式下接收并执行镜像推送任务。
+`--agent-type` 支持 `codex`、`zcode`、`kimi-code`、`generic`。Agent 使用 `teamwork.agent.v1`，支持能力协商、显式环境路由、ACK/进度/结果、断线结果缓存、重复任务去重和租约恢复。推送任务仍需目标环境具备 `image.push` 能力；Docker 只读盘点需要 `docker.inventory` 能力。
+
+Operation 和 MigrationRun 持久化在 SQLite。后端重启后，Agent 可使用原凭据重连；执行结果未知时先对账，不直接重复推送或部署。
+
+## Docker 应用迁移中心
+
+“应用部署 → 迁移中心”支持：
+
+1. 按 Compose 项目或容器名只读盘点，不返回环境变量值。
+2. 生成并人工确认迁移计划及阻断风险。
+3. 执行镜像/资源下发、所有权标记、阶段恢复和业务验证。
+4. 验证通过后进入 `awaiting_cutover`，由管理员人工切换流量；旧 Docker 应用和源数据保持不变。
+5. 需要回滚时，管理员按 MigrationRun 和所有权标记清理目标资源。
+
+真实 kind 环境的 HTTP 验证通过受控 `kubectl port-forward` 执行，不需要开放公网入口。真实生产数据迁移不自动执行停写或切换。
+
+## Codex / ZCode / Kimi Code 适配器
+
+CLI 与 MCP 共用八个受控工具：`migration_inventory`、`migration_plan`、`migration_validate`、`image_push_request`、`deployment_apply`、`migration_status`、`migration_retry`、`migration_rollback`。工具不提供任意 shell、秘密读取或智能体自审批。
+
+```bash
+# MCP stdio server
+TEAMWORK_API_BASE_URL=http://127.0.0.1:3001/api \
+TEAMWORK_ACCESS_TOKEN=<user-access-token> \
+node tools/mcp-server.mjs
+
+# CLI 示例
+node tools/agent-adapter.mjs \
+  --client codex \
+  --tool migration_status \
+  --input '{"id":"<migration-run-id>"}'
+```
+
+## 可靠性与真实迁移验收
+
+```bash
+# 独立 SQLite 下的三 Agent、后端重启、重连和重复回执验收
+node tools/reliability-acceptance.mjs
+
+# 真实 Docker → kind 迁移、HTTP 验证和回滚清理
+node tools/migration-real-pilot.mjs
+```
+
+报告输出到 `.runtime/reports/reliability-acceptance-latest.*` 与 `.runtime/reports/migration-real-pilot-latest.*`。
 
 ## 运行模式
 
@@ -317,8 +364,8 @@ npm run acceptance:real-env-check
 npm run acceptance:real-env-bootstrap
 # Harbor hosts 引导（写入主机与 kind 节点 hosts）
 npm run acceptance:harbor-hosts-bootstrap
-# 真实环境数据库+应用闭环验证（含 ConfigMap + Job schema 初始化）
-npm run workflow:real-closed-loop
+# 真实环境数据库+应用闭环验证（含 Secret + ConfigMap + Job schema 初始化）
+KUBECONFIG=.runtime/kubeconfig-real.yaml npm run workflow:real-closed-loop
 ```
 
 可选环境变量：
@@ -436,7 +483,7 @@ curl -H "Authorization: Bearer <token>" \
 - 清单导入拒绝特权容器、宿主资源、未授权 namespace 和非 ClusterIP Service；Ingress 的办公网域名、class 和来源 CIDR 由服务端强制规范化。
 - `HARBOR_FAIL_OPEN` 生产环境必须为 `false`。权限同步失败返回 502，并保留待对账操作，不能再将失败视为成功。
 - `ENABLE_DEMO_USERS=true` 禁止用于生产环境。工作站 Agent 使用本机已有的 Docker 登录会话，平台不再向 Agent 下发全局 Harbor 密码。
-- 真实推送只有在 Harbor artifact/digest 查询成功后才会记为成功；Agent 回执只接受原任务 WebSocket 连接。
+- 真实推送只有在 Harbor artifact/digest 查询成功后才会记为成功；Agent 回执校验任务、环境、commandId 和租约，重连后允许同环境恢复结果。
 - `/ready` 使用短 TTL 缓存，避免每次请求都启动 Docker 自检进程。
 
 示例生产配置：

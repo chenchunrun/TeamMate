@@ -23,6 +23,7 @@ import { applyPlatformOfficeIngress as applyPlatformOfficeIngressImpl, listIngre
 import { createDeployment as createDeploymentImpl } from './k8s/create';
 import { applyDeploymentManifestBundle as applyDeploymentManifestBundleImpl, runDeploymentHealthChecks as runDeploymentHealthChecksImpl, validateDeploymentManifestBundle as validateDeploymentManifestBundleImpl } from './k8s/manifests';
 import { deleteDeployment as deleteDeploymentImpl, restartDeployment as restartDeploymentImpl, rolloutDeploymentImage as rolloutDeploymentImageImpl, stopDeployment as stopDeploymentImpl, verifyDeploymentRollout as verifyDeploymentRolloutImpl } from './k8s/rollout';
+import type { ManifestOwnership } from './k8s/policy';
 export type { PlatformOfficeIngressApplyResult, PlatformOfficeIngressVerifyResult } from './k8s/ingress';
 
 class K8sService {
@@ -100,9 +101,10 @@ class K8sService {
     manifest: string,
     createdBy: string,
     projectId: string,
-    user: AuthUser
+    user: AuthUser,
+    options: { ownership?: ManifestOwnership; stopOnError?: boolean } = {}
   ): Promise<DeploymentManifestImportResult>{
-    return applyDeploymentManifestBundleImpl(this.ctx, manifest, createdBy, projectId, user);
+    return applyDeploymentManifestBundleImpl(this.ctx, manifest, createdBy, projectId, user, options);
   }
 
   validateDeploymentManifestBundle(manifest: string, projectId: string, user: AuthUser): DeploymentManifestValidationResult{
