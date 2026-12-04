@@ -1,21 +1,13 @@
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { formatActionError } from '@/lib/errorHints';
 import { useStore } from '@/hooks/useStore';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { DeliveryCreateDialog } from './DeliveryCreateDialog';
 import { DeliveryRunDetail } from './DeliveryRunDetail';
+import { deliveryStatusLabel } from './deliveryStatus';
 import type { DeliveryRun } from '@/types';
-
-const STATUS_LABEL: Record<DeliveryRun['status'], string> = {
-  building: '构建中',
-  pushing: '推送中',
-  verifying: '部署与验证中',
-  succeeded: '已成功',
-  failed: '已失败',
-  cancelled: '已取消',
-  blocked: '已阻塞',
-};
 
 function sourceLabel(run: DeliveryRun): string {
   if (run.source?.kind === 'git') return `Git · ${run.source.repository} @ ${run.source.commitSha.slice(0, 12)}`;
@@ -32,13 +24,11 @@ export function DeliveryCenter() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
-
   useEffect(() => {
     let active = true;
     void api.getDeliveries()
       .then((list) => { if (active) setRuns(list); })
-      .catch((err: unknown) => { if (active) setError(message(err, '加载交付失败')); })
+      .catch((err: unknown) => { if (active) setError(formatActionError(err, '加载交付失败')); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
@@ -46,7 +36,7 @@ export function DeliveryCenter() {
   function refresh() {
     void api.getDeliveries()
       .then(setRuns)
-      .catch((err: unknown) => setError(message(err, '加载交付失败')));
+      .catch((err: unknown) => setError(formatActionError(err, '加载交付失败')));
   }
 
   function follow(run: DeliveryRun) {
@@ -99,14 +89,14 @@ export function DeliveryCenter() {
               >
                 <span className="min-w-0 flex-1 basis-40 break-all">
                   <span className="font-medium text-white">{run.tag || run.id}</span>
-                  <span className="ml-2 text-xs text-[#d5d5d5]">{run.id}</span>
+                  {run.tag ? <span className="ml-2 text-xs text-[#d5d5d5]">{run.id}</span> : null}
                   {run.rollbackOfDeliveryId ? <span className="ml-2 text-xs text-[#d5d5d5]">回滚自 {run.rollbackOfDeliveryId}</span> : null}
                 </span>
                 <span className="flex flex-wrap items-center gap-2 text-xs text-[#d5d5d5]">
                   <span className="break-all">{sourceLabel(run)}</span>
                   <span className="whitespace-nowrap">{new Date(run.createdAt).toLocaleString('zh-CN')}</span>
                   <span className={`rounded-full border px-2 py-1 ${run.status === 'succeeded' ? 'border-emerald-500/30 text-emerald-300' : run.status === 'failed' || run.status === 'blocked' ? 'border-red-500/30 text-red-300' : 'border-white/15 text-white'}`}>
-                    {run.status} · {STATUS_LABEL[run.status] || run.status}
+                    {run.status} · {deliveryStatusLabel(run.status)}
                   </span>
                 </span>
               </button>

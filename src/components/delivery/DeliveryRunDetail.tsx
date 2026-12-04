@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { formatActionError } from '@/lib/errorHints';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -11,7 +12,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import type { DeliveryDetail, DeliveryRun, DeliveryStageView, DeliveryStatus } from '@/types';
+import { deliveryStatusLabel, isFinishedDelivery } from './deliveryStatus';
+import type { DeliveryDetail, DeliveryRun, DeliveryStageView } from '@/types';
 
 /** How often a run that is not finished yet is read again. The server moves a run on by itself. */
 const DETAIL_POLL_MS = 2500;
@@ -20,10 +22,6 @@ const MAX_LOG_LINES = 200;
 type Action = 'cancel' | 'retry' | 'rollback';
 
 const ACTION_LABEL: Record<Action, string> = { cancel: '取消交付', retry: '重试', rollback: '回滚到此版本' };
-
-function isFinished(status: DeliveryStatus): boolean {
-  return status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'blocked';
-}
 
 function when(value?: string): string {
   return value ? new Date(value).toLocaleString('zh-CN') : '';
@@ -43,46 +41,47 @@ export function DeliveryRunDetail({ runId, canWrite, onChanged }: {
   onChanged: (run: DeliveryRun) => void;
 }) {
   const [detail, setDetail] = useState<DeliveryDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // An action's error stays until the next action; a failed read is cleared by the next good one.
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<Action | null>(null);
   const inFlight = useRef(false);
   const status = detail?.status;
-  const finished = status ? isFinished(status) : false;
+  const finished = detail ? isFinishedDelivery(detail.status) : false;
 
-  const read = useCallback(async () => {
-    const fresh = await api.getDelivery(runId);
-    setDetail(fresh);
-    return fresh;
-  }, [runId]);
-
-  // The page renders one instance per run (its key is the run id), so a new run starts with nothing shown.
+  // The run is read at once and, until the server says it is finished, again
+  // after each answer, never on top of a read still in flight. The page shows
+  // what each reading holds and never moves a stage on by itself. The page
+  // renders one instance per run (its key is the run id), so nothing carries over.
   useEffect(() => {
+    if (finished) return;
     let active = true;
-    void api.getDelivery(runId)
-      .then((fresh) => { if (active) setDetail(fresh); })
-      .catch((err) => { if (active) setError(err instanceof Error ? err.message : '读取交付失败'); });
-    return () => { active = false; };
-  }, [runId]);
-
-  // Until the server says the run is finished it is read again. The page shows
-  // what each reading holds and never moves a stage on by itself.
-  useEffect(() => {
-    if (!status || finished) return;
-    let active = true;
-    const timer = setInterval(() => {
-      void api.getDelivery(runId)
-        .then((fresh) => { if (active) setDetail(fresh); })
-        .catch((err) => { if (active) setError(err instanceof Error ? err.message : '读取交付失败'); });
-    }, DETAIL_POLL_MS);
-    return () => { active = false; clearInterval(timer); };
-  }, [runId, status, finished]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const readAgain = () => {
+      void api.getDelivery(runId).then(
+        (fresh) => {
+          if (!active) return;
+          setDetail(fresh);
+          setReadError(null);
+          if (!isFinishedDelivery(fresh.status)) timer = setTimeout(readAgain, DETAIL_POLL_MS);
+        },
+        (err: unknown) => {
+          if (!active) return;
+          setReadError(formatActionError(err, '读取交付失败'));
+          timer = setTimeout(readAgain, DETAIL_POLL_MS);
+        },
+      );
+    };
+    readAgain();
+    return () => { active = false; if (timer) clearTimeout(timer); };
+  }, [runId, finished]);
 
   async function act(action: Action) {
     if (inFlight.current || !detail) return;
     inFlight.current = true;
     setBusy(true);
-    setError(null);
+    setActionError(null);
     setConfirm(null);
     try {
       if (action === 'rollback') {
@@ -92,9 +91,9 @@ export function DeliveryRunDetail({ runId, canWrite, onChanged }: {
       }
       const run = action === 'cancel' ? await api.cancelDelivery(detail.id) : await api.retryDelivery(detail.id);
       onChanged(run);
-      await read();
+      setDetail(await api.getDelivery(runId));
     } catch (err) {
-      setError(err instanceof Error ? err.message : `${ACTION_LABEL[action]}失败`);
+      setActionError(formatActionError(err, `${ACTION_LABEL[action]}失败`));
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -123,11 +122,14 @@ export function DeliveryRunDetail({ runId, canWrite, onChanged }: {
                 ) : null}
               </p>
             </div>
-            <span
-              data-testid="delivery-status"
-              className={`rounded-full border px-3 py-1 text-xs ${finished ? 'border-white/15 text-white' : 'border-sky-500/40 bg-sky-500/10 text-sky-200'}`}
-            >
-              {detail.status}
+            <span className="flex items-center gap-2 text-xs">
+              <span
+                data-testid="delivery-status"
+                className={`rounded-full border px-3 py-1 ${finished ? 'border-white/15 text-white' : 'border-sky-500/40 bg-sky-500/10 text-sky-200'}`}
+              >
+                {detail.status}
+              </span>
+              <span className="text-[#d5d5d5]">{deliveryStatusLabel(detail.status)}</span>
             </span>
           </div>
 
@@ -219,10 +221,13 @@ export function DeliveryRunDetail({ runId, canWrite, onChanged }: {
         </>
       ) : null}
 
-      {error ? (
-        <p role="alert" data-testid="delivery-action-error" className="break-words rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{error}</p>
+      {readError ? (
+        <p role="alert" data-testid="delivery-read-error" className="break-words rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{readError}</p>
       ) : null}
-      {!detail && !error ? <p className="text-sm text-[#d5d5d5]">正在读取运行单...</p> : null}
+      {actionError ? (
+        <p role="alert" data-testid="delivery-action-error" className="break-words rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{actionError}</p>
+      ) : null}
+      {!detail && !readError ? <p className="text-sm text-[#d5d5d5]">正在读取运行单...</p> : null}
 
       <AlertDialog open={confirm !== null} onOpenChange={(open) => { if (!open && !inFlight.current) setConfirm(null); }}>
         <AlertDialogContent data-testid="delivery-confirm" className="border-[#474951] bg-[#1f2129] text-white">

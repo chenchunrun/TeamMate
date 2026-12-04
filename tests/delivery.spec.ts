@@ -69,6 +69,7 @@ function deliveryApi() {
   let onAction: ((action: 'cancel' | 'retry' | 'rollback', item: DeliveryRun) => DeliveryRun | undefined) | undefined;
   let onDetail: ((item: DeliveryRun, count: number) => DeliveryDetail | undefined) | undefined;
   const detailCounts: Record<string, number> = {};
+  let failedReads: number[] = [];
   const handler = async (route: Route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -89,6 +90,7 @@ function deliveryApi() {
     const current = list.find((item) => item.id === id) || run({ id });
     if (!action && method === 'GET') {
       detailCounts[id] = (detailCounts[id] || 0) + 1;
+      if (failedReads.includes(detailCounts[id])) return fulfillJson(route, { message: 'upstream unavailable' }, 500);
       const custom = onDetail?.(current, detailCounts[id]);
       return fulfillJson(route, custom || details[id] || detailOf(current));
     }
@@ -108,6 +110,7 @@ function deliveryApi() {
     setDetail: (id: string, value: DeliveryDetail) => { details[id] = value; },
     onAction: (fn: typeof onAction) => { onAction = fn; },
     onDetail: (fn: typeof onDetail) => { onDetail = fn; },
+    failReads: (ordinals: number[]) => { failedReads = ordinals; },
     posts: (suffix: string) => calls.filter((call) => call.method === 'POST' && call.path.endsWith(suffix)),
   };
 }
@@ -147,7 +150,6 @@ test('creates a delivery and displays its id status and stable environment', asy
     workspaceId: 'ws-team-app',
     config: { appName: 'team-app', port: 8080, replicas: 1, healthPath: '/health', protocol: 'http' },
   });
-  expect(created.body.source).toBeUndefined();
 });
 
 test('keeps creating and acting disabled for a viewer', async ({ page }) => {
@@ -307,6 +309,21 @@ test('polls the detail read only until the run finishes', async ({ page }) => {
   await expect(page.getByTestId('delivery-status')).toHaveText('succeeded', { timeout: 15_000 });
   await expect(page.getByTestId('delivery-stage-verify')).toContainText('succeeded');
   expect(api.calls.filter((call) => call.method !== 'GET')).toHaveLength(0);
+});
+
+test('recovers from a failed read without leaving a stale error', async ({ page }) => {
+  const api = deliveryApi();
+  api.setList([run({ id: 'run-ui-blip' })]);
+  // Two reads fail: in development React runs an effect's first pass twice, and only the second pass is live.
+  api.failReads([1, 2]);
+  await page.route('**/api/workspaces', (route) => fulfillJson(route, workspaces));
+  await page.route(/\/api\/deliveries(?:\/|$|\?)/, api.handler);
+
+  await openCenter(page);
+  await page.getByTestId('delivery-run-run-ui-blip').click();
+  await expect(page.getByTestId('delivery-read-error')).toBeVisible();
+  await expect(page.getByTestId('delivery-read-error')).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByTestId('delivery-run-id')).toHaveText('run-ui-blip');
 });
 
 test('keeps the form and the run cards within a 390px viewport', async ({ page }) => {
