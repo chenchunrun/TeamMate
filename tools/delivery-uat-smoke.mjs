@@ -692,7 +692,9 @@ async function main() {
       const thirdDetail = await waitDelivery(third.run, { label: 'v3', sample });
       await check('a failed verification keeps the old version', async () => {
         requireThat(thirdDetail.status === 'failed', `the broken version ended ${thirdDetail.status}`);
-        requireThat(thirdDetail.stage === 'verify', `it failed at ${thirdDetail.stage}, expected verify: ${thirdDetail.error?.message || ''}`);
+        // A run's own stage reads `complete` once it has ended; the timeline says which stage failed.
+        const failed = (thirdDetail.stages || []).filter((item) => item.status === 'failed').map((item) => item.name);
+        requireThat(failed.join(', ') === 'verify', `it failed at ${failed.join(', ') || thirdDetail.stage}, expected verify: ${thirdDetail.error?.message || ''}`);
         const environment = await readEnvironment();
         requireThat(environment.currentVersion?.tag === 'v2', `current version is ${environment.currentVersion?.tag} after the failure`);
         requireThat(environment.status === 'degraded', `environment status is ${environment.status}`);
