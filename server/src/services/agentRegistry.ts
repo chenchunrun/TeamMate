@@ -28,7 +28,7 @@ function matchesHash(token: string, expectedHash: string): boolean {
 }
 
 function normalizeClientType(value: string | undefined): AgentClientType {
-  if (value === 'codex' || value === 'zcode' || value === 'kimi-code') return value;
+  if (value === 'codex' || value === 'zcode' || value === 'claude-code' || value === 'kimi-code') return value;
   if (value === 'kimi') return 'kimi-code';
   return 'generic';
 }

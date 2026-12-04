@@ -634,10 +634,15 @@ export async function getEnvironmentLogs(environmentId: string): Promise<{ proje
   };
 }
 
+export function getEnvironment(id: string): ApplicationEnvironment {
+  return readEnvironment(id);
+}
+
 export const applicationEnvironmentService = {
   getOrCreateUat,
   createCandidateVersion,
   applyAndVerifyVersion,
+  getEnvironment,
   restartEnvironment,
   stopEnvironment,
   startEnvironment,

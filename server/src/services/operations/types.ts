@@ -1,4 +1,4 @@
-export type AgentClientType = 'codex' | 'zcode' | 'kimi-code' | 'generic';
+export type AgentClientType = 'codex' | 'zcode' | 'claude-code' | 'kimi-code' | 'generic';
 
 export interface BindingSessionRecord {
   id: string;
