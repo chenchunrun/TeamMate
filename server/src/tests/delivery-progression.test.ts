@@ -10,6 +10,7 @@ import { AgentDockerBuildProvider } from '../services/delivery/agentDocker';
 import { workspaceService } from '../services/workspaces';
 import { app } from '../index';
 import { loopbackServer } from './loopbackServer';
+import { handedToAgent } from './deliverySupport';
 import type { BuildProvider } from '../services/delivery/types';
 import type { AuthUser, ImagePushPrecheckReport, ImagePushTask } from '../types';
 import type { UatApplicationConfig } from '../services/applicationEnvironments/manifests';
@@ -133,7 +134,7 @@ async function completeBuildOperation(
   result: Record<string, unknown>
 ): Promise<Operation> {
   const op = orchestrator.getOperation(operationId)!;
-  const dispatched = await orchestrator.dispatchOperation(op.id);
+  const dispatched = await handedToAgent(orchestrator, op.id);
   await orchestrator.acknowledgeOperation({ id: op.id, commandId: dispatched.commandId, accepted: true });
   await orchestrator.progressOperation({ id: op.id, commandId: dispatched.commandId });
   return orchestrator.completeOperation({
@@ -150,7 +151,7 @@ async function failBuildOperation(
   error: { code: string; message: string; retryable: boolean }
 ): Promise<Operation> {
   const op = orchestrator.getOperation(operationId)!;
-  const dispatched = await orchestrator.dispatchOperation(op.id);
+  const dispatched = await handedToAgent(orchestrator, op.id);
   await orchestrator.acknowledgeOperation({ id: op.id, commandId: dispatched.commandId, accepted: true });
   await orchestrator.progressOperation({ id: op.id, commandId: dispatched.commandId });
   return orchestrator.failOperation({ id: op.id, commandId: dispatched.commandId, error });
@@ -254,12 +255,16 @@ describe('delivery progression', () => {
     // The response does not wait for the build.
     expect(created.status).toBe('building');
 
+    // The scheduled progression is what hands the build to the agent; with the
+    // scheduler held back, the test moves the run itself.
+    await deliveryService.syncDelivery(created.id);
     await failBuildOperation(orchestrator, created.buildOperationId!, {
       code: 'agent_unreachable',
       message: 'agent unreachable',
       retryable: true,
     });
     await deliveryService.syncDelivery(created.id);
+    expect((await deliveryService.getDelivery(created.id))?.status).toBe('failed');
     await deliveryService.retryDelivery(created.id, admin());
     expect(schedule).toHaveBeenCalledTimes(2);
     expect(schedule).toHaveBeenLastCalledWith(created.id);

@@ -7,7 +7,7 @@ import { imagePushService } from '../imagePush';
 import { store } from '../store';
 import { canReachProject } from '../../middleware/auth';
 import { runtimeConfig } from '../../config/platform';
-import type { DeliveryBuildInfo, DeliveryRun, DeliverySource } from '../operations/types';
+import type { DeliveryBuildInfo, DeliveryRun, DeliverySource, Operation } from '../operations/types';
 import type { AuthUser, ImagePushPrecheckReport, ImagePushTask } from '../../types';
 import type { WorkspaceForDelivery } from '../workspaces';
 import type { UatApplicationConfig } from '../applicationEnvironments/manifests';
@@ -74,6 +74,14 @@ function readWorkspace(store: ReliableOperationsStore, id: string): WorkspaceFor
   const ws = store.read().workspaces.find((item) => item.id === id && !item.revokedAt);
   if (!ws) throw new DeliveryError('Workspace not found', 404);
   return ws as WorkspaceForDelivery;
+}
+
+/**
+ * The workspace a run was built from, even one revoked since: for a rollback it
+ * only names the project, because a rollback builds nothing from it.
+ */
+function readWorkspaceLineage(store: ReliableOperationsStore, id: string): WorkspaceForDelivery | undefined {
+  return store.read().workspaces.find((item) => item.id === id) as WorkspaceForDelivery | undefined;
 }
 
 function requireProjectAccess(user: AuthUser, projectId: string, action: 'read' | 'write'): void {
@@ -370,17 +378,23 @@ export class DeliveryService {
       throw new DeliveryError('Target version is not verified', 400);
     }
 
-    const workspace = readWorkspace(this.operationsStore, run.workspaceId);
-    const env = await this.envService.getOrCreateUat({ projectId: run.projectId || workspace.projectId, user });
+    // A rollback builds nothing from the workspace, so one revoked since the run
+    // still names the project; only a new build is refused a revoked workspace.
+    const workspace = readWorkspaceLineage(this.operationsStore, run.workspaceId);
+    const projectId = run.projectId || workspace?.projectId;
+    if (!projectId) {
+      throw new DeliveryError('Project not found', 404);
+    }
+    const env = await this.envService.getOrCreateUat({ projectId, user });
 
     const config = (version.target?.config as UatApplicationConfig) || { appName: 'app', port: 8080, replicas: 1, healthPath: '/health', protocol: 'http' as const };
 
     const rollbackRun: DeliveryRun = {
       id: uuidv4(),
-      workspaceId: workspace.id,
+      workspaceId: run.workspaceId,
       environmentId: env.id,
       versionId: version.id,
-      projectId: run.projectId || workspace.projectId,
+      projectId,
       status: 'verifying',
       stage: 'verify',
       requestHash: run.requestHash,
@@ -429,6 +443,10 @@ export class DeliveryService {
   private async handleBuildStage(run: DeliveryRun): Promise<DeliveryResult> {
     const op = run.buildOperationId ? this.orchestrator.getOperation(run.buildOperationId) : undefined;
     if (!op) return this.toResult(run);
+    // The build exists; it still has to be handed to the agent, now or again.
+    if (op.status === 'queued' || op.status === 'waiting_for_agent') {
+      return this.dispatchBuild(run, op);
+    }
 
     if (op.status === 'succeeded') {
       const workspace = readWorkspace(this.operationsStore, run.workspaceId);
@@ -451,6 +469,30 @@ export class DeliveryService {
       return this.toResult(updated);
     }
     return this.toResult(run);
+  }
+
+  /**
+   * Offers the build to the workspace's agent. An agent that is offline, lacks
+   * the capability or is not connected leaves the operation waiting for the next
+   * progression; once its attempts run out the run fails in a way a later retry
+   * can pick up, and the reason stays in the error.
+   */
+  private async dispatchBuild(run: DeliveryRun, op: Operation): Promise<DeliveryResult> {
+    try {
+      await this.orchestrator.dispatchOperation(op.id);
+      return this.toResult(run);
+    } catch (error) {
+      const message = op.error?.message
+        || (error instanceof Error ? error.message : 'The workspace agent did not take the build');
+      const failed = this.updateRun(run.id, {
+        status: 'failed',
+        stage: 'complete',
+        completedAt: nowIso(),
+        error: { code: 'build_start_failed', message, retryable: true },
+      });
+      this.emitNotification(failed, 'deliveries', '交付失败', message, 'error');
+      return this.toResult(failed);
+    }
   }
 
   private async startPush(

@@ -9,9 +9,11 @@ import { imagePushService } from '../services/imagePush';
 import { apiTokenService } from '../services/apiTokens';
 import { DeliveryService, deliveryService } from '../services/delivery/service';
 import { AgentDockerBuildProvider } from '../services/delivery/agentDocker';
+import { workspaceService } from '../services/workspaces';
 import type { BuildProvider } from '../services/delivery/types';
 import { app } from '../index';
 import { loopbackServer } from './loopbackServer';
+import { handedToAgent } from './deliverySupport';
 import type { AuthUser, ImagePushPrecheckReport, ImagePushTask } from '../types';
 import type { UatApplicationConfig } from '../services/applicationEnvironments/manifests';
 import type { Operation, DeliveryRun } from '../services/operations/types';
@@ -134,7 +136,7 @@ async function completeBuildOperation(
   result: Record<string, unknown>
 ): Promise<Operation> {
   const op = orchestrator.getOperation(operationId)!;
-  const dispatched = await orchestrator.dispatchOperation(op.id);
+  const dispatched = await handedToAgent(orchestrator, op.id);
   await orchestrator.acknowledgeOperation({ id: op.id, commandId: dispatched.commandId, accepted: true });
   await orchestrator.progressOperation({ id: op.id, commandId: dispatched.commandId });
   return orchestrator.completeOperation({
@@ -151,7 +153,7 @@ async function failBuildOperation(
   error: { code: string; message: string; retryable: boolean }
 ): Promise<Operation> {
   const op = orchestrator.getOperation(operationId)!;
-  const dispatched = await orchestrator.dispatchOperation(op.id);
+  const dispatched = await handedToAgent(orchestrator, op.id);
   await orchestrator.acknowledgeOperation({ id: op.id, commandId: dispatched.commandId, accepted: true });
   await orchestrator.progressOperation({ id: op.id, commandId: dispatched.commandId });
   return orchestrator.failOperation({
@@ -852,5 +854,168 @@ describe('delivery routes', () => {
       .post(`/api/deliveries/${created.id}/sync`)
       .set('Authorization', `Bearer ${viewerToken}`);
     expect(viewerSyncResponse.status).toBe(403);
+  });
+});
+
+// Found by the real-environment smoke, on its second run over one environment: a
+// return to a version that had been deployed as a candidate applied nothing. The
+// record of what that version had applied still listed the candidate resources
+// that were removed when it was promoted, so the whole manifest was skipped.
+describe('rollback', () => {
+  // Found by the real-environment smoke, when a second run tried to give the
+  // project's version back: the version had been built from a workspace that was
+  // revoked since, and the rollback answered "Workspace not found".
+  it('returns to a version after the workspace that built it was revoked', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, orchestrator } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const first = await deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: admin() });
+    await completeBuildOperation(orchestrator, first.buildOperationId!, {
+      sourceImage: 'localhost/app',
+      contextDigest: 'sha256:ctx',
+      sourceRevision: 'rev1',
+      dockerfile: 'Dockerfile',
+      builtAt: new Date().toISOString(),
+      logs: ['build ok'],
+    });
+    let delivered = await deliveryService.syncDelivery(first.id);
+    if (delivered.pushTaskId) await waitForPushTask(delivered.pushTaskId, 'succeeded');
+    for (let step = 0; step < 4 && delivered.status !== 'succeeded' && delivered.status !== 'failed'; step += 1) {
+      delivered = await deliveryService.syncDelivery(first.id);
+    }
+    expect(delivered.status).toBe('succeeded');
+
+    workspaceService.revoke(workspace.id, admin());
+    // A new delivery must not start from the revoked workspace; a rollback builds nothing from it.
+    await expect(deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: admin() }))
+      .rejects.toMatchObject({ statusCode: 404 });
+    const rollback = await deliveryService.rollbackDelivery(first.id, admin());
+
+    expect(rollback.status).toBe('succeeded');
+    expect(rollback.rollbackOfDeliveryId).toBe(first.id);
+    const uatEnv = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+    expect(uatEnv.currentVersionId).toBe(delivered.versionId);
+    expect(uatEnv.status).toBe('ready');
+  });
+
+  it('returns to a version that had reached the environment as a candidate', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, orchestrator } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const deliver = async (label: string) => {
+      const run = await deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: admin(), idempotencyKey: label });
+      await completeBuildOperation(orchestrator, run.buildOperationId!, {
+        sourceImage: 'localhost/app',
+        contextDigest: `sha256:${label}`,
+        sourceRevision: label,
+        dockerfile: 'Dockerfile',
+        builtAt: new Date().toISOString(),
+        logs: ['build ok'],
+      });
+      let result = await deliveryService.syncDelivery(run.id);
+      if (result.pushTaskId) await waitForPushTask(result.pushTaskId, 'succeeded');
+      for (let step = 0; step < 4 && result.status !== 'succeeded' && result.status !== 'failed'; step += 1) {
+        result = await deliveryService.syncDelivery(run.id);
+      }
+      expect(result.status).toBe('succeeded');
+      return result;
+    };
+
+    await deliver('first');
+    const second = await deliver('second');
+    await deliver('third');
+
+    const rollback = await deliveryService.rollbackDelivery(second.id, admin());
+
+    expect(rollback.status).toBe('succeeded');
+    expect(rollback.error).toBeUndefined();
+    const uatEnv = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+    expect(uatEnv.currentVersionId).toBe(second.versionId);
+    expect(uatEnv.status).toBe('ready');
+  });
+});
+
+// Found by the real-environment smoke: the smoke delivers as a developer, and the
+// first delivery failed at deploy because the manifest imported a Namespace.
+describe('delivery by a developer', () => {
+  it('reaches succeeded in the namespace the project already holds', async () => {
+    const developer = store.getUserById('2')!;
+    expect(developer.role).toBe('developer');
+    const p = store.createTeamProject({
+      name: `Delivery-dev-${Date.now()}-${Math.random()}`,
+      harborProjectId: 'ai-platform',
+      members: ['1', '2'],
+      namespaces: ['uat-ns'],
+    });
+    const env = agentEnvironment(developer.id);
+    const { deliveryService, orchestrator } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: developer });
+    await completeBuildOperation(orchestrator, created.buildOperationId!, {
+      sourceImage: 'localhost/app',
+      contextDigest: 'sha256:ctx',
+      sourceRevision: 'rev1',
+      dockerfile: 'Dockerfile',
+      builtAt: new Date().toISOString(),
+      logs: ['build ok'],
+    });
+
+    let result = await deliveryService.syncDelivery(created.id);
+    if (result.pushTaskId) await waitForPushTask(result.pushTaskId, 'succeeded');
+    for (let step = 0; step < 4 && result.status !== 'succeeded' && result.status !== 'failed'; step += 1) {
+      result = await deliveryService.syncDelivery(created.id);
+    }
+
+    expect(result.status).toBe('succeeded');
+    expect(result.error).toBeUndefined();
+  });
+});
+
+// Found by the real-environment smoke: a run created through the API stayed
+// `building` forever, because nothing ever handed its build to the agent. The
+// tests above could not see it: their helper dispatched the build themselves.
+describe('delivery hands its build to the agent', () => {
+  it('offers the build to the workspace agent as the run starts', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, orchestrator, dispatcher } = harness();
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: admin() });
+
+    const op = await handedToAgent(orchestrator, created.buildOperationId!);
+    expect(dispatcher).toHaveBeenCalledTimes(1);
+    expect(dispatcher.mock.calls[0][0]).toMatchObject({ id: op.id, type: 'image.build', environmentId: env.id, status: 'dispatched' });
+    expect(op.status).toBe('dispatched');
+    expect(created.status).toBe('building');
+  });
+
+  it('fails the run in a retryable way when the workspace agent never takes the build', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const { deliveryService, dispatcher } = harness();
+    dispatcher.mockRejectedValue(new Error('Agent environment is offline'));
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+
+    const created = await deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: admin() });
+    // Every progression offers the build again; the operation allows three attempts.
+    let result = await deliveryService.syncDelivery(created.id);
+    for (let attempt = 0; attempt < 6 && result.status !== 'failed'; attempt += 1) {
+      result = await deliveryService.syncDelivery(created.id);
+    }
+
+    expect(result.status).toBe('failed');
+    expect(result.error).toMatchObject({ code: 'build_start_failed', retryable: true });
+    expect(result.error?.message).toContain('Agent environment is offline');
+    // A retry starts over with a new build operation.
+    dispatcher.mockResolvedValue(undefined);
+    const retried = await deliveryService.retryDelivery(created.id, admin());
+    expect(retried.status).toBe('building');
+    expect(retried.buildOperationId).not.toBe(created.buildOperationId);
   });
 });

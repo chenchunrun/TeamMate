@@ -22,6 +22,7 @@ import {
 import { GIT_BUILD_CAPABILITY } from '../services/agentRegistry';
 import { app } from '../index';
 import { loopbackServer } from './loopbackServer';
+import { handedToAgent } from './deliverySupport';
 import type { BuildProvider } from '../services/delivery/types';
 import type { AuthUser } from '../types';
 import type { UatApplicationConfig } from '../services/applicationEnvironments/manifests';
@@ -155,7 +156,7 @@ async function completeBuildOperation(
   result: Record<string, unknown>
 ): Promise<Operation> {
   const op = orchestrator.getOperation(operationId)!;
-  const dispatched = await orchestrator.dispatchOperation(op.id);
+  const dispatched = await handedToAgent(orchestrator, op.id);
   await orchestrator.acknowledgeOperation({ id: op.id, commandId: dispatched.commandId, accepted: true });
   await orchestrator.progressOperation({ id: op.id, commandId: dispatched.commandId });
   return orchestrator.completeOperation({
@@ -172,7 +173,7 @@ async function failBuildOperation(
   error: { code: string; message: string; retryable: boolean }
 ): Promise<Operation> {
   const op = orchestrator.getOperation(operationId)!;
-  const dispatched = await orchestrator.dispatchOperation(op.id);
+  const dispatched = await handedToAgent(orchestrator, op.id);
   await orchestrator.acknowledgeOperation({ id: op.id, commandId: dispatched.commandId, accepted: true });
   await orchestrator.progressOperation({ id: op.id, commandId: dispatched.commandId });
   return orchestrator.failOperation({ id: op.id, commandId: dispatched.commandId, error });
