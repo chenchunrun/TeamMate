@@ -15,6 +15,7 @@
 - 仪表盘与运维监控
 - 团队权限与成员管理
 - 平台配置中心
+- 编码代理交付：从受控工作区或 Git 提交构建镜像，部署到项目的固定 UAT 环境，并管理测试授权
 
 ## 目录
 
@@ -77,10 +78,15 @@ node tools/workstation-agent.mjs \
   --token "<heartbeat-token>" \
   --transport auto \
   --agent-type codex \
-  --interval 60
+  --interval 60 \
+  --allowed-root /Users/me/work/my-app
 ```
 
-`--agent-type` 支持 `codex`、`zcode`、`kimi-code`、`generic`。Agent 使用 `teamwork.agent.v1`，支持能力协商、显式环境路由、ACK/进度/结果、断线结果缓存、重复任务去重和租约恢复。推送任务仍需目标环境具备 `image.push` 能力；Docker 只读盘点需要 `docker.inventory` 能力。
+`--agent-type` 支持 `codex`、`zcode`、`claude-code`、`kimi-code`、`generic`。Agent 使用 `teamwork.agent.v1`，支持能力协商、显式环境路由、ACK/进度/结果、断线结果缓存、重复任务去重和租约恢复。推送任务仍需目标环境具备 `image.push` 能力；Docker 只读盘点需要 `docker.inventory` 能力。
+
+Agent 只在 WebSocket 连接上接收并执行任务（`--transport ws`，或默认的 `auto`）；`--transport http` 只发心跳，不领任务。
+
+`image.build` 任务只接受在本机登记过的工作区根目录：`--allowed-root <工作区的 rootReference>`（可重复）或逗号分隔的 `AGENT_ALLOWED_ROOTS`。登记项必须与 `rootReference` 逐字相同，父目录不算；登记之后 Agent 才解析真实路径，并拒绝越界、符号链接和超过 200 MiB 的构建上下文。
 
 Operation 和 MigrationRun 持久化在 SQLite。后端重启后，Agent 可使用原凭据重连；执行结果未知时先对账，不直接重复推送或部署。
 
@@ -96,22 +102,106 @@ Operation 和 MigrationRun 持久化在 SQLite。后端重启后，Agent 可使�
 
 真实 kind 环境的 HTTP 验证通过受控 `kubectl port-forward` 执行，不需要开放公网入口。真实生产数据迁移不自动执行停写或切换。
 
-## Codex / ZCode / Kimi Code 适配器
+## Codex / ZCode / Claude Code / Kimi Code 适配器
 
-CLI 与 MCP 共用八个受控工具：`migration_inventory`、`migration_plan`、`migration_validate`、`image_push_request`、`deployment_apply`、`migration_status`、`migration_retry`、`migration_rollback`。工具不提供任意 shell、秘密读取或智能体自审批。
+CLI 与 MCP 共用同一组受控工具。迁移与镜像推送 8 个：`migration_inventory`、`migration_plan`、`migration_validate`、`image_push_request`、`deployment_apply`、`migration_status`、`migration_retry`、`migration_rollback`。交付与 UAT 环境 13 个：`workspace_register`、`delivery_create`、`delivery_status`、`delivery_cancel`、`delivery_retry`、`delivery_rollback`、`environment_status`、`environment_restart`、`environment_stop`、`environment_start`、`environment_logs`、`environment_access_get`、`environment_access_request`。工具不提供任意 shell、秘密读取或智能体自审批；公网开放仍需管理员在平台上审批。
 
 ```bash
 # MCP stdio server
 TEAMWORK_API_BASE_URL=http://127.0.0.1:3001/api \
-TEAMWORK_ACCESS_TOKEN=<user-access-token> \
+TEAMWORK_ACCESS_TOKEN=<api-token> \
+TEAMWORK_AGENT_CLIENT=codex \
 node tools/mcp-server.mjs
 
 # CLI 示例
 node tools/agent-adapter.mjs \
   --client codex \
-  --tool migration_status \
-  --input '{"id":"<migration-run-id>"}'
+  --tool delivery_status \
+  --input '{"id":"<delivery-run-id>"}'
 ```
+
+各客户端的 MCP 配置中加入同一个服务器，只是 `TEAMWORK_AGENT_CLIENT` 取自己的名字：
+
+```json
+{
+  "mcpServers": {
+    "teamwork": {
+      "command": "node",
+      "args": ["/path/to/TeamWork/tools/mcp-server.mjs"],
+      "env": {
+        "TEAMWORK_API_BASE_URL": "http://127.0.0.1:3001/api",
+        "TEAMWORK_ACCESS_TOKEN": "<api-token>",
+        "TEAMWORK_AGENT_CLIENT": "codex"
+      }
+    }
+  }
+}
+```
+
+| 客户端 | `--client` / `TEAMWORK_AGENT_CLIENT` | 验证范围 |
+| --- | --- | --- |
+| Codex | `codex` | 协议与权限测试通过；实机操作未验证 |
+| ZCode | `zcode` | 同上 |
+| Claude Code | `claude-code` | 同上 |
+| Kimi Code | `kimi-code`（`kimi` 为别名） | 同上 |
+
+`TEAMWORK_ACCESS_TOKEN` 是管理员签发的持久化 API Token（`POST /api/auth/api-tokens`），按最小 scope 授权：`workspace:write`、`delivery:write`、`environment:read`、`environment:operate`、`access:request`，可以限定项目；令牌只在创建时显示一次。权限按用户角色、项目、Token scope 和 Agent 能力判定，不因客户端不同而放宽。
+
+## 编码代理交付与固定 UAT 环境
+
+编码代理不直接操作 Docker、Git 凭据或 kubectl。它通过受控 API 或 MCP 工具发起“交付”，由平台编排：
+
+1. **登记工作区**：`POST /api/workspaces/register`（工具 `workspace_register`）把一个本机目录登记为受控工作区，绑定项目、构建 Agent 所在的开发机和默认 Dockerfile。平台只保存路径引用，登记时不读取文件。
+2. **发起交付**：`POST /api/deliveries`（`delivery_create`）带 `Idempotency-Key`，返回 202 和运行单；同一个键的重复请求得到同一张运行单。
+3. **构建**：工作区构建由该开发机上的 Agent 执行 `docker build`，参数只有 `--file`、`--tag` 和可选的 `--target`；上下文上限 200 MiB、超时 15 分钟、日志上限 64 KiB 且脱敏。Git 构建由专用 Runner Agent 从白名单仓库的完整提交 SHA 克隆后构建。
+4. **推送**：复用镜像推送预检和现有推送通道，推到项目的 Harbor 项目。
+5. **部署与验证**：每个项目只有一个固定的 UAT 环境（`key=uat`），稳定地址为 `uat-<项目 ID 前 8 位>.<ingressDomain>`，位于项目的第一个白名单 namespace。新版本先以候选 Deployment 部署，验证通过后才替换当前版本；验证失败时旧版本继续服务，环境标记为 `degraded`，交付不会显示成功。
+6. **后续**：`delivery_cancel` / `delivery_retry` / `delivery_rollback`，以及对环境的 `environment_restart` / `environment_stop` / `environment_start` / `environment_logs`。回滚是为一个已验证版本新建一张交付运行单，不改写历史，也不回滚 PVC 数据；工作区事后被撤销也不影响回滚。
+
+“交付中心”页面的“交付记录”和“UAT 环境”页签对应以上接口。
+
+### 两种构建
+
+| | 工作区构建 | Git 构建 |
+| --- | --- | --- |
+| 请求 | 不带 `source` | `source: { kind: 'git', repository, commitSha, credentialRef? }` |
+| 执行者 | 工作区绑定的开发机 Agent（能力 `image.build`） | 专用 Runner Agent（能力 `image.build.git`） |
+| 平台开关 | 无 | `GIT_RUNNER_ENVIRONMENT_ID`、`GIT_REPOSITORY_ALLOWLIST`（逗号分隔） |
+| Agent 开关 | `--allowed-root <工作区 rootReference>` 或 `AGENT_ALLOWED_ROOTS` | `--enable-git-builds` 或 `AGENT_ENABLE_GIT_BUILDS`，以及 `AGENT_GIT_CREDENTIAL_DIR` |
+| 凭据 | 不需要 | `credentialRef` 是 Runner 本机 `AGENT_GIT_CREDENTIAL_DIR` 下一个文件的名称；凭据不随请求、结果或日志传输 |
+
+- 分支名、可变引用、非 40 位提交 SHA、白名单外的仓库都在落库前被拒绝；子模块不克隆。
+- Agent 领不到任务时交付不会永远挂着：每次推进都会再把构建交给 Agent，用完尝试次数后运行单以可重试的失败结束，并写明原因。
+- 推送镜像的机器需要自行 `docker login` 到 Harbor：`IMAGE_PUSH_PROVIDER=docker-cli` 时是后端所在主机，`workstation-agent` 时是执行构建的 Agent。平台不向 Agent 下发 Harbor 口令。
+- `DELIVERY_PROGRESS_INTERVAL_MS`（默认 2000）是后端推进交付运行单的间隔。
+
+### 访问
+
+- **办公网**：UAT 的 Ingress 带办公网 CIDR 白名单。配置了 `PLATFORM_ACCESS_AUTHORIZE_URL`（集群内可达的平台鉴权地址，例如 `http://host.docker.internal:3001/api/access/authorize`）之后，Ingress 通过 forward-auth 校验平台会话和 AccessGrant：未登录返回 401，没有授权返回 403。环境创建者自动获得初始 tester 授权，其他测试人员由项目管理员在“交付中心 → UAT 环境”里授权；不配置该地址时只有 CIDR 白名单生效。
+- **公网**：申请、管理员审批（必须 TLS）、10 分钟一次性分享链接和撤销在 API 与页面中已实现并有测试覆盖。**审批不会在集群里创建公网 Ingress 或 TLS 证书**，分享链接指向公网域名下的 `/api/access/public-share/exchange`，这条路径目前也没有路由。也就是说公网入口的集群侧尚未实现，真实环境中的公网访问未验证。公网默认关闭。
+
+### 验收
+
+```bash
+node tools/delivery-uat-smoke.mjs                       # 真实环境；需要真实 Harbor 与 kind
+node tools/delivery-uat-smoke.mjs --with-public-exposure  # 另走一遍公网申请、审批与撤销，需要 E2E_PUBLIC_HOST
+node tools/delivery-uat-smoke.mjs --allow-mock --keep     # 只检查脚本自身：mock provider，不算验收
+```
+
+脚本绑定一台开发机、启动 Agent、登记示例应用 `tools/fixtures/uat-demo` 的工作区，依次交付两个版本和一个必须验证失败的版本，再回滚、停止、启动，并检查谁能访问办公网地址。它会替换项目 UAT 环境正在服务的版本，结束时回滚到原来的版本；UAT 环境是脚本自己创建的，则把它停掉。交付运行单和审计记录保留。默认不开放公网。报告写到 `.runtime/reports/delivery-uat-smoke-latest.json`。
+
+**真实验证范围**
+
+| 项目 | 状态 |
+| --- | --- |
+| 工作区构建 → 推送 → UAT 部署与验证（真实 Harbor + kind） | 未验证：尚未在真实环境执行 |
+| Agent 经 WebSocket 领取并执行真实 `docker build` | 已在本地验证（mock Harbor/K8s，真实 Agent 与 Docker） |
+| 办公网授权判定：未登录 401、无授权 403、创建者 200 | 已在本地验证鉴权接口；经 Ingress 的真实访问未验证 |
+| 回滚、停止/启动 | 已在本地验证 |
+| 旧版本保活、失败版本不替换当前版本 | 需要真实集群，未验证 |
+| Git 构建 | 未验证：需要 Runner、白名单仓库和凭据 |
+| 公网 Exposure | 集群侧入口未实现，未验证 |
+| Codex / ZCode / Claude Code / Kimi Code | 协议测试通过；实机操作未验证 |
 
 ## 可靠性与真实迁移验收
 
@@ -366,6 +456,8 @@ npm run acceptance:real-env-bootstrap
 npm run acceptance:harbor-hosts-bootstrap
 # 真实环境数据库+应用闭环验证（含 Secret + ConfigMap + Job schema 初始化）
 KUBECONFIG=.runtime/kubeconfig-real.yaml npm run workflow:real-closed-loop
+# 编码代理交付与固定 UAT 环境验收（会替换并恢复项目 UAT 的当前版本）
+node tools/delivery-uat-smoke.mjs
 ```
 
 可选环境变量：
@@ -503,6 +595,8 @@ ENABLE_DEMO_USERS=false
 - Harbor 真实推送依赖宿主机 Docker CLI 与登录态，需在联调前完成 `docker login` 与内网连通性校验
 - 监控真实模式暂未接 metrics-server 或 Prometheus
 - 演示账号仅用于显式 demo/test 环境；生产必须使用正式账号、项目授权和会话撤销机制
+- 公网 Exposure 的集群侧入口（公网 Ingress、TLS 证书、分享链接交换路径的路由）尚未实现：审批只改变平台状态，不会真正开放公网访问
+- UAT 验证由后端进程直接探测 Service 的 ClusterIP。在 ClusterIP 不能从宿主机直达的 kind 环境里（本仓库的迁移验证为此使用 `kubectl port-forward`）会验证失败；尚未在真实集群确认
 
 ## 当前验证结论
 
@@ -510,6 +604,7 @@ ENABLE_DEMO_USERS=false
 - 后端 TypeScript 构建已通过：`npm --prefix server run build`
 - 后端 API Jest 已通过：`npm --prefix server test -- --runInBand`
 - 真实环境 readiness 仍需以 `acceptance:real-env-check`、`preflight-real`、`acceptance:real-ready*` 报告为准
+- 编码代理交付与固定 UAT 环境：服务端 Jest、前端构建与 Playwright 通过；真实 Harbor + kind 的端到端验收尚未执行，范围见“编码代理交付与固定 UAT 环境 → 验收”
 
 ## 联调 Checklist
 
