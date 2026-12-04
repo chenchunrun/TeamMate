@@ -15,6 +15,7 @@ import {
   type UatApplicationConfig,
 } from './manifests';
 import { verifyUatVersion, extractVersionConfig } from './verification';
+import { applicationAccessService } from './accessService';
 
 export interface GetOrCreateUatInput {
   projectId: string;
@@ -434,6 +435,7 @@ export async function getOrCreateUat(input: GetOrCreateUatInput): Promise<Applic
   reliableOperationsStore.update((state) => {
     state.applicationEnvironments.push(env);
   });
+  applicationAccessService.createInitialTesterGrant(env, input.user.id);
   return env;
 }
 

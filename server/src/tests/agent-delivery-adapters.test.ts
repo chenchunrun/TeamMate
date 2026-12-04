@@ -9,6 +9,7 @@ const EXPECTED_TOOLS = [
   'workspace_register', 'delivery_create', 'delivery_status', 'delivery_cancel',
   'delivery_retry', 'delivery_rollback',
   'environment_status', 'environment_restart', 'environment_stop', 'environment_start', 'environment_logs',
+  'environment_access_get',
 ];
 
 const DELIVERY_TOOLS = ['delivery_create', 'delivery_status', 'delivery_cancel', 'delivery_retry', 'delivery_rollback'];
@@ -94,6 +95,14 @@ describe('Delivery and environment adapters', () => {
       if (req.url === '/api/application-environments/env-1/logs') {
         return json(res, { projectId: '1', lines: ['log line'] });
       }
+      if (req.url === '/api/access/environments' && req.method === 'GET') {
+        return json(res, {
+          environments: [
+            { id: 'env-1', projectId: '1', status: envStatus, access: 'granted' },
+            { id: 'env-2', projectId: '2', status: 'ready', access: 'denied' },
+          ],
+        });
+      }
 
       return json(res, undefined, 404);
     });
@@ -115,7 +124,7 @@ describe('Delivery and environment adapters', () => {
   it('exposes the controlled workspace, delivery and environment tools', () => {
     const names = toolDefinitions.map((tool) => tool.name);
     expect(names).toEqual(EXPECTED_TOOLS);
-    expect(toolDefinitions.some((tool) => /shell|secret|approve|access/i.test(tool.name))).toBe(false);
+    expect(toolDefinitions.some((tool) => /shell|secret|approve/i.test(tool.name))).toBe(false);
   });
 
   it('maps workspace_register consistently', async () => {
@@ -159,6 +168,18 @@ describe('Delivery and environment adapters', () => {
       expect((await runAgentTool('environment_start', { id: 'env-1' }, options(client))).status).toBe('ready');
       expect((await runAgentTool('environment_logs', { id: 'env-1' }, options(client))).lines).toEqual(['log line']);
     }
+  });
+
+  it('returns only visible environments and access status through environment_access_get', async () => {
+    for (const client of CLIENTS) {
+      const result = await runAgentTool('environment_access_get', {}, options(client));
+      expect(Array.isArray(result.environments)).toBe(true);
+      expect(result.environments.length).toBe(2);
+      expect(result.environments[0].id).toBe('env-1');
+      expect(result.environments[0].access).toBe('granted');
+      expect(result.environments[1].id).toBe('env-2');
+    }
+    expect(requests.filter((request) => request.url === '/api/access/environments')).toHaveLength(CLIENTS.length);
   });
 
   it('rejects unknown clients', async () => {

@@ -22,6 +22,7 @@ export const toolDefinitions = [
   { name: 'environment_stop', description: '停止应用环境', inputSchema: { type: 'object', required: ['id'] } },
   { name: 'environment_start', description: '启动应用环境', inputSchema: { type: 'object', required: ['id'] } },
   { name: 'environment_logs', description: '获取应用环境日志', inputSchema: { type: 'object', required: ['id'] } },
+  { name: 'environment_access_get', description: '获取当前用户可见的应用环境及授权状态', inputSchema: { type: 'object', required: [] } },
 ];
 
 const SECRET_FIELDS = new Set(['token', 'password', 'credential', 'authorization', 'kubeconfig', 'secretvalue', 'secret_value']);

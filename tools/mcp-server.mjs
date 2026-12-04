@@ -49,6 +49,7 @@ const inputShapes = {
   environment_stop: idOnly,
   environment_start: idOnly,
   environment_logs: idOnly,
+  environment_access_get: {},
 };
 
 export function createTeamworkMcpServer() {

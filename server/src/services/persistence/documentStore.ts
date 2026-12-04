@@ -9,6 +9,9 @@ export const DOCUMENT_NAMES = [
   'platform-preflight-history',
   'platform-config-rollback-approvals',
   'platform-config-history',
+  'reliable-operations-state',
+  'api-access-tokens',
+  'application-access-state',
 ] as const;
 
 export type DocumentName = (typeof DOCUMENT_NAMES)[number];
@@ -20,6 +23,9 @@ const LEGACY_FILE_NAMES: Record<DocumentName, string> = {
   'platform-preflight-history': 'platform-preflight-history.json',
   'platform-config-rollback-approvals': 'platform-config-rollback-approvals.json',
   'platform-config-history': 'platform-config-history.json',
+  'reliable-operations-state': 'reliable-operations-state.json',
+  'api-access-tokens': 'api-access-tokens.json',
+  'application-access-state': 'application-access-state.json',
 };
 
 export function legacyFileName(name: DocumentName): string {

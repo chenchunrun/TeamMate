@@ -3,6 +3,10 @@ import { runtimeConfig } from '../../config/platform';
 import type { DeploymentPersistence } from '../../types';
 import type { ApplicationEnvironment } from '../operations/types';
 
+function accessAuthorizeUrl(): string {
+  return process.env.PLATFORM_ACCESS_AUTHORIZE_URL || '';
+}
+
 export interface UatEnvSecretRef {
   envName: string;
   secretName?: string;
@@ -127,10 +131,22 @@ export function buildStableManifest(
     },
   });
 
+  const ingressAnnotations: Record<string, string> = {
+    'kubernetes.io/ingress.class': runtimeConfig.ingressClassName,
+    'nginx.ingress.kubernetes.io/whitelist-source-range': runtimeConfig.officeNetworkCidrs,
+    'teamwork/office-network-only': 'true',
+  };
+  const authorizeUrl = accessAuthorizeUrl();
+  if (authorizeUrl) {
+    ingressAnnotations['nginx.ingress.kubernetes.io/auth-url'] = authorizeUrl;
+    ingressAnnotations['nginx.ingress.kubernetes.io/auth-signin'] = `${authorizeUrl}/signin`;
+    ingressAnnotations['nginx.ingress.kubernetes.io/auth-response-headers'] = 'Authorization';
+  }
+
   documents.push({
     apiVersion: 'networking.k8s.io/v1',
     kind: 'Ingress',
-    metadata: { name: `${name}-ingress`, namespace, labels: candidateLabels },
+    metadata: { name: `${name}-ingress`, namespace, labels: candidateLabels, annotations: ingressAnnotations },
     spec: {
       rules: [
         {

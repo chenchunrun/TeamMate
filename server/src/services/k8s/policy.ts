@@ -20,6 +20,10 @@ const SUPPORTED_KINDS = new Set(['Namespace', 'PersistentVolumeClaim', 'ConfigMa
 const SENSITIVE_ENV = /(PASS(WORD)?|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY)/i;
 const DEFAULT_SECRET_VALUES = new Set(['change-me', 'demo123']);
 
+function accessAuthorizeUrl(): string {
+  return process.env.PLATFORM_ACCESS_AUTHORIZE_URL || '';
+}
+
 function isAllowedIngressHost(host: string): boolean {
   if (host === runtimeConfig.ingressDomain || host.endsWith(`.${runtimeConfig.ingressDomain}`)) return true;
   const parts = host.split('.').map(Number);
@@ -165,6 +169,17 @@ export function validateManifestDocuments(
       const rules = (item as unknown as k8s.V1Ingress).spec?.rules || [];
       for (const host of rules.map((rule) => String(rule.host || '').trim()).filter(Boolean)) {
         if (!isAllowedIngressHost(host)) push(`Ingress host 非办公网域: ${host}`);
+      }
+      const metadata = (item.metadata || {}) as k8s.V1ObjectMeta;
+      const annotations = (metadata.annotations || {}) as Record<string, string>;
+      const userAuthUrl = annotations['nginx.ingress.kubernetes.io/auth-url'];
+      const fixedAuthorizeUrl = accessAuthorizeUrl();
+      if (userAuthUrl !== undefined) {
+        if (!fixedAuthorizeUrl) {
+          push('未配置 PLATFORM_ACCESS_AUTHORIZE_URL，禁止自定义 auth-url');
+        } else if (userAuthUrl !== fixedAuthorizeUrl) {
+          push(`Ingress auth-url 必须与管理员配置的授权地址一致: ${fixedAuthorizeUrl}`);
+        }
       }
     }
 

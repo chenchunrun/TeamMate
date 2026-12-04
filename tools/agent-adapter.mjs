@@ -109,6 +109,8 @@ export async function runAgentTool(toolName, input = {}, rawOptions = {}) {
       return callApi({ ...options, method: 'POST', path: `/api/application-environments/${input.id}/start`, body: {} });
     case 'environment_logs':
       return callApi({ ...options, path: `/api/application-environments/${input.id}/logs` });
+    case 'environment_access_get':
+      return callApi({ ...options, path: '/api/access/environments' });
     default:
       throw new AgentToolError(`Unsupported tool: ${toolName}`, { code: 'invalid_tool' });
   }

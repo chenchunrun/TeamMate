@@ -27,6 +27,7 @@ import migrationRoutes from './routes/migrations';
 import workspaceRoutes from './routes/workspaces';
 import deliveryRoutes from './routes/deliveries';
 import applicationEnvironmentRoutes from './routes/applicationEnvironments';
+import accessRoutes from './routes/access';
 import { harborService } from './services/harbor';
 import { k8sService } from './services/k8s';
 import { monitorService } from './services/monitor';
@@ -236,6 +237,8 @@ authRouter.use('/register', registerLimiter);
 authRouter.use('/refresh', refreshLimiter);
 authRouter.use(authRoutes);
 app.use('/api/auth', authRouter);
+// Office forward-auth authorize endpoint reads its own session before global auth middleware.
+app.use('/api/access', accessRoutes);
 app.use('/api/environments', environmentPublicRoutes);
 app.use('/api/users', authMiddleware, userRoutes);
 app.use('/api/environments', authMiddleware, environmentRoutes);
