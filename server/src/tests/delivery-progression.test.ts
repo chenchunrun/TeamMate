@@ -404,8 +404,16 @@ describe('delivery progression', () => {
     // run throws instead of returning.
     workspaceService.revoke(brokenWorkspace.id, admin());
 
-    await expect(deliveryService.progressPending()).resolves.toBeUndefined();
-
+    // The failure is reported for the one run and holds back nothing else.
+    // (Checked before the spy is restored: restoring clears its record.)
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await expect(deliveryService.progressPending()).resolves.toBeUndefined();
+      expect(errorLog).toHaveBeenCalledTimes(1);
+      expect(String(errorLog.mock.calls[0][0])).toContain(`progression of ${broken.id} failed`);
+    } finally {
+      errorLog.mockRestore();
+    }
     expect(readRun(healthy.id).status).toBe('pushing');
     expect(readRun(broken.id).status).toBe('building');
   });
