@@ -18,7 +18,7 @@ import type {
 import type { PlatformIngressManifestOptions } from './platformIngressManifest';
 import type { PlatformOfficeIngressApplyResult, PlatformOfficeIngressVerifyResult } from './k8s/ingress';
 import { getClusterInfo as getClusterInfoImpl, getRuntimeStatus as getRuntimeStatusImpl, listNamespaces as listNamespacesImpl, listNodes as listNodesImpl, listPodUsageMetrics as listPodUsageMetricsImpl, probePodMetricsApi as probePodMetricsApiImpl } from './k8s/client';
-import { getDeploymentById as getDeploymentByIdImpl, getDeploymentEvents as getDeploymentEventsImpl, getPodLogs as getPodLogsImpl, listDeployments as listDeploymentsImpl, listPods as listPodsImpl, listServices as listServicesImpl } from './k8s/workloads';
+import { getDeploymentById as getDeploymentByIdImpl, getDeploymentEvents as getDeploymentEventsImpl, getPodLogs as getPodLogsImpl, findDeploymentByName as findDeploymentByNameImpl, listDeployments as listDeploymentsImpl, listPods as listPodsImpl, listServices as listServicesImpl } from './k8s/workloads';
 import { applyPlatformOfficeIngress as applyPlatformOfficeIngressImpl, listIngresses as listIngressesImpl, verifyPlatformOfficeIngress as verifyPlatformOfficeIngressImpl } from './k8s/ingress';
 import { createDeployment as createDeploymentImpl } from './k8s/create';
 import { applyDeploymentManifestBundle as applyDeploymentManifestBundleImpl, runDeploymentHealthChecks as runDeploymentHealthChecksImpl, validateDeploymentManifestBundle as validateDeploymentManifestBundleImpl } from './k8s/manifests';
@@ -91,6 +91,10 @@ class K8sService {
 
   async getDeploymentById(id: string): Promise<Deployment | undefined>{
     return getDeploymentByIdImpl(this.ctx, id);
+  }
+
+  async findDeploymentByName(namespace: string, name: string): Promise<Deployment | undefined>{
+    return findDeploymentByNameImpl(this.ctx, namespace, name);
   }
 
   async createDeployment(config: DeploymentConfig, createdBy: string): Promise<Deployment>{

@@ -6,7 +6,7 @@ import { K8sContext } from '../k8s/context';
 import { isNotFoundError } from '../k8s/helpers';
 import { remainingManifest } from '../k8s/manifests';
 import { runtimeConfig } from '../../config/platform';
-import type { AuthUser } from '../../types';
+import type { AuthUser, Deployment } from '../../types';
 import type { ApplicationEnvironment, EnvironmentVersion } from '../operations/types';
 import {
   buildStableManifest,
@@ -117,29 +117,61 @@ function updateVersion(id: string, patch: Partial<EnvironmentVersion>): Environm
 
 async function ensureDeploymentReady(name: string, namespace: string): Promise<void> {
   const ctx = new K8sContext();
-  const deployment = store.getDeployments().find((item) => item.name === name && item.namespace === namespace);
-  if (!deployment) {
-    return;
-  }
   if (ctx.mode === 'mock' || !ctx.appsApi) {
-    store.updateDeployment(deployment.id, {
-      status: 'running',
-      availableReplicas: deployment.replicas,
-    });
+    const deployment = store.getDeployments().find((item) => item.name === name && item.namespace === namespace);
+    if (deployment) {
+      store.updateDeployment(deployment.id, {
+        status: 'running',
+        availableReplicas: deployment.replicas,
+      });
+    }
     return;
   }
-  await k8sService.runDeploymentHealthChecks([deployment.id], {
-    waitForReady: true,
-    timeoutMs: 120_000,
-    intervalMs: 2_000,
-  });
+  await waitForDeploymentReady({ name, namespace }, { find: (ns, n) => k8sService.findDeploymentByName(ns, n) });
+}
+
+/**
+ * Waits until the cluster reports every replica of a workload ready. In real
+ * mode the cluster is the only place the answer is: a manifest import writes no
+ * record in the platform, so nothing there can be asked.
+ */
+export async function waitForDeploymentReady(
+  target: { name: string; namespace: string },
+  dependencies: {
+    find: (namespace: string, name: string) => Promise<Deployment | undefined>;
+    wait?: (ms: number) => Promise<void>;
+    now?: () => number;
+    timeoutMs?: number;
+    intervalMs?: number;
+  }
+): Promise<void> {
+  const wait = dependencies.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = dependencies.now ?? Date.now;
+  const timeoutMs = dependencies.timeoutMs ?? 120_000;
+  const intervalMs = dependencies.intervalMs ?? 2_000;
+  const deadline = now() + timeoutMs;
+  let last: Deployment | undefined;
+  while (now() < deadline) {
+    last = await dependencies.find(target.namespace, target.name);
+    if (last && last.replicas > 0 && last.availableReplicas >= last.replicas) return;
+    await wait(intervalMs);
+  }
+  throw new Error(`Deployment ${target.name} 未在 ${timeoutMs / 1000} 秒内就绪：${last ? `状态 ${last.status}，就绪副本 ${last.availableReplicas}/${last.replicas}` : '不存在'}`);
+}
+
+/**
+ * An environment's workload as the provider knows it. In mock mode the
+ * platform's records stand in for the cluster; behind real providers only the
+ * cluster knows it, since a manifest import writes no record in the platform.
+ */
+async function workload(name: string, namespace: string | undefined): Promise<Deployment | undefined> {
+  return k8sService.findDeploymentByName(namespace || 'default', name);
 }
 
 async function removeCandidateDeployment(environment: ApplicationEnvironment): Promise<void> {
-  const candidateName = `${environment.name}-candidate`;
-  const deployment = store.getDeployments().find((item) => item.name === candidateName && item.namespace === environment.namespace);
-  if (deployment) {
-    await k8sService.deleteDeployment(deployment.id);
+  const candidate = await workload(`${environment.name}-candidate`, environment.namespace);
+  if (candidate) {
+    await k8sService.deleteDeployment(candidate.id);
   }
 }
 
@@ -563,7 +595,7 @@ export async function restartEnvironment(environmentId: string): Promise<Applica
   if (!config) {
     throw new Error(`Missing stored config for version ${version.id}`);
   }
-  const deployment = store.getDeployments().find((item) => item.name === environment.name && item.namespace === environment.namespace);
+  const deployment = await workload(environment.name, environment.namespace);
   if (deployment && deployment.status !== 'stopped') {
     await k8sService.restartDeployment(deployment.id);
   } else {
@@ -585,7 +617,7 @@ export async function restartEnvironment(environmentId: string): Promise<Applica
 }
 
 async function stopDeploymentByName(name: string, namespace: string): Promise<void> {
-  const deployment = store.getDeployments().find((item) => item.name === name && item.namespace === namespace);
+  const deployment = await workload(name, namespace);
   if (deployment) {
     await k8sService.stopDeployment(deployment.id);
   }
