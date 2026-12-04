@@ -29,6 +29,16 @@ function sanitizeName(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/--+/g, '-').replace(/^-|-$/g, '');
 }
 
+/**
+ * The image as deployed. A pushed image is recorded with its tag, or pinned by
+ * its digest; a bare name gets the version's tag.
+ */
+function imageReference(version: { image: string; tag: string }): string {
+  const repository = version.image.split('@')[0];
+  const tagged = version.image.includes('@') || repository.slice(repository.lastIndexOf('/') + 1).includes(':');
+  return tagged ? version.image : `${version.image}:${version.tag}`;
+}
+
 function plainEnvEntries(config: UatApplicationConfig): Array<Record<string, unknown>> {
   const secretEnvNames = new Set((config.envSecrets || []).map((ref) => ref.envName));
   return Object.entries(config.env || {})
@@ -51,7 +61,7 @@ export function buildStableManifest(
   const namespace = environment.namespace || 'default';
   const name = environment.name;
   const host = buildUatHost(environment);
-  const image = `${version.image}:${version.tag}`;
+  const image = imageReference(version);
   const labels = { app: name, 'teamwork/uat': 'true' };
   const candidateLabels = { ...labels, 'teamwork/version': 'stable' };
 
@@ -198,7 +208,7 @@ export function buildCandidateManifest(
   const namespace = environment.namespace || 'default';
   const stableName = environment.name;
   const name = `${stableName}-candidate`;
-  const image = `${version.image}:${version.tag}`;
+  const image = imageReference(version);
   const labels = { app: stableName, 'teamwork/uat': 'true', 'teamwork/version': 'candidate' };
 
   const env = plainEnvEntries(config);
