@@ -379,6 +379,52 @@ describe('delivery service', () => {
     expect(retried.buildOperationId).not.toBe(retryable.buildOperationId);
   });
 
+  // Found by the first real run: the run said only "Push precheck failed", and
+  // finding which check had failed meant reading the code.
+  it('a failed push precheck names the checks that failed', async () => {
+    const p = project();
+    const env = agentEnvironment(admin().id);
+    const refusing = {
+      runPushPrecheck: async (): Promise<ImagePushPrecheckReport> => ({
+        provider: 'docker-cli',
+        checkedAt: new Date().toISOString(),
+        passed: false,
+        checks: [
+          { id: 'source-image', name: '源镜像格式', status: 'passed', detail: '源镜像: v1' },
+          { id: 'target-project', name: 'Harbor 目标项目', status: 'failed', detail: '目标 Harbor 项目不存在' },
+        ],
+      } as ImagePushPrecheckReport),
+      createTask: async (): Promise<ImagePushTask> => {
+        throw new Error('no push after a failed precheck');
+      },
+      getTask: () => undefined,
+    };
+    const deliveryService = new DeliveryService(
+      reliableOperationsStore,
+      operationOrchestrator,
+      new AgentDockerBuildProvider(operationOrchestrator),
+      undefined,
+      refusing as never
+    );
+    operationOrchestrator.setDispatcher(jest.fn().mockResolvedValue(undefined));
+    const workspace = await registerWorkspace(p.id, env.id, deliveryService);
+    const created = await deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: admin() });
+    await completeBuildOperation(operationOrchestrator, created.buildOperationId!, {
+      sourceImage: 'v1',
+      contextDigest: 'sha256:ctx',
+      sourceRevision: 'rev1',
+      dockerfile: 'Dockerfile',
+      builtAt: new Date().toISOString(),
+      logs: ['build ok'],
+    });
+
+    const result = await deliveryService.syncDelivery(created.id);
+
+    expect(result.status).toBe('failed');
+    expect(result.error).toMatchObject({ code: 'push_precheck_failed', retryable: false });
+    expect(result.error?.message).toBe('Push precheck failed: Harbor 目标项目: 目标 Harbor 项目不存在');
+  });
+
   it('retry after a failed push starts a new push instead of stopping at the old task', async () => {
     const p = project();
     const env = agentEnvironment(admin().id);

@@ -523,7 +523,12 @@ export class DeliveryService {
         if (cancelled) return cancelled;
 
         if (!precheck.passed) {
-          return this.failRun(fresh.id, 'push_precheck_failed', 'Push precheck failed', false);
+          // Which check refused: the run is where whoever asked for the delivery looks.
+          const refused = precheck.checks
+            .filter((item) => item.status === 'failed')
+            .map((item) => `${item.name}: ${item.detail}`)
+            .join('; ');
+          return this.failRun(fresh.id, 'push_precheck_failed', refused ? `Push precheck failed: ${refused}` : 'Push precheck failed', false);
         }
 
         const task = await this.pushService.createTask({
