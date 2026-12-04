@@ -185,10 +185,13 @@ node tools/agent-adapter.mjs \
 ```bash
 node tools/delivery-uat-smoke.mjs                       # 真实环境；需要真实 Harbor 与 kind
 node tools/delivery-uat-smoke.mjs --with-public-exposure  # 另走一遍公网申请、审批与撤销，需要 E2E_PUBLIC_HOST
+node tools/delivery-uat-smoke.mjs --without-ingress       # 集群里没有 Ingress 控制器时用：需要办公网地址的步骤标为 SKIP
 node tools/delivery-uat-smoke.mjs --allow-mock --keep     # 只检查脚本自身：mock provider，不算验收
 ```
 
 脚本绑定一台开发机、启动 Agent、登记示例应用 `tools/fixtures/uat-demo` 的工作区，依次交付两个版本和一个必须验证失败的版本，再回滚、停止、启动，并检查谁能访问办公网地址。它会替换项目 UAT 环境正在服务的版本，结束时回滚到原来的版本；UAT 环境是脚本自己创建的，则把它停掉。交付运行单和审计记录保留。默认不开放公网。报告写到 `.runtime/reports/delivery-uat-smoke-latest.json`。
+
+集群里没有 Ingress 控制器时加 `--without-ingress`：经办公网地址访问的那一步标为 SKIP 并写明原因，其余步骤照常执行，报告里注明“经 Ingress 的访问未检查”。它不能与 `--with-public-exposure` 同时使用。
 
 **真实验证范围**
 

@@ -6,18 +6,24 @@
  * Binds a dev machine, starts a workstation agent, registers a workspace over the
  * demo application and delivers it to the project's UAT environment: a first
  * version, a second one, a version that must fail verification, a rollback to the
- * first, then stop and start. It checks who may reach the office address, and only
- * when asked (--with-public-exposure) a public exposure from request to revocation.
+ * first, then stop and start. It checks who may reach the office address (through the
+ * ingress, unless --without-ingress), and only when asked (--with-public-exposure) a
+ * public exposure from request to revocation.
  *
  * What the run does to the project's UAT environment is put back at the end: the
  * version that ran before the run is rolled back to, and an environment the run
  * created itself is stopped. The delivery runs, versions and audit records it
  * produced stay, as records of what happened.
  *
- * Usage: node tools/delivery-uat-smoke.mjs [--with-public-exposure] [--allow-mock] [--keep]
+ * Usage: node tools/delivery-uat-smoke.mjs [--with-public-exposure] [--without-ingress] [--allow-mock] [--keep]
  *
  *   --with-public-exposure  also request, approve (TLS) and revoke a public exposure;
  *                          needs E2E_PUBLIC_HOST. Off by default.
+ *   --without-ingress       the cluster has no ingress controller: the steps that need the
+ *                          office address are reported as skipped, with that reason, and
+ *                          everything else runs. Access through the office ingress is then
+ *                          NOT verified, and the report says so. Cannot be combined with
+ *                          --with-public-exposure, which needs the ingress too.
  *   --allow-mock            let the run continue against mock providers to check the
  *                          script's own plumbing. Such a run is never an acceptance:
  *                          it needs a real cluster, and says so in its report.
@@ -62,7 +68,7 @@ const config = {
 const FINISHED = new Set(['succeeded', 'failed', 'cancelled', 'blocked']);
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 
-const KNOWN_FLAGS = new Set(['--with-public-exposure', '--allow-mock', '--keep', '--help']);
+const KNOWN_FLAGS = new Set(['--with-public-exposure', '--without-ingress', '--allow-mock', '--keep', '--help']);
 const flags = new Set(process.argv.slice(2));
 const unknownFlags = [...flags].filter((flag) => !KNOWN_FLAGS.has(flag));
 
@@ -516,12 +522,17 @@ function describe(error) {
 async function main() {
   if (flags.has('--help') || unknownFlags.length) {
     if (unknownFlags.length) console.error(`Unknown argument(s): ${unknownFlags.join(' ')}\n`);
-    console.log('Usage: node tools/delivery-uat-smoke.mjs [--with-public-exposure] [--allow-mock] [--keep]');
+    console.log('Usage: node tools/delivery-uat-smoke.mjs [--with-public-exposure] [--without-ingress] [--allow-mock] [--keep]');
     return unknownFlags.length ? 2 : 0;
   }
   const withPublicExposure = flags.has('--with-public-exposure');
+  const withoutIngress = flags.has('--without-ingress');
   const allowMock = flags.has('--allow-mock');
   const keep = flags.has('--keep');
+  if (withoutIngress && withPublicExposure) {
+    console.error('--without-ingress cannot be combined with --with-public-exposure: the public exposure is reached through the ingress too.');
+    return 2;
+  }
   // Lower case letters, digits and separators: a name Docker accepts for an image.
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/T/, '-').replace(/\..+/, '');
   facts.runPrefix = `uat-smoke-${stamp}`;
@@ -607,7 +618,7 @@ async function main() {
       return `anonymous: ${anonymous}; creator: 200; ${outsider}`;
     });
 
-    if (!mockRun) {
+    if (!mockRun && !withoutIngress) {
       await check('the office address serves through the ingress', async () => {
         const protocol = facts.platform?.ingressProtocol === 'https' ? 'https' : 'http';
         office.protocol = protocol;
@@ -620,7 +631,11 @@ async function main() {
         return `anonymous ${denied.status}, signed-in creator 200, release ${first.release}`;
       });
     } else {
-      step('the office address serves through the ingress', 'skipped', 'no ingress behind mock providers');
+      // Skipped is not passed: the run goes on, and the report keeps saying this was not looked at.
+      step('the office address serves through the ingress', 'skipped', withoutIngress
+        ? '--without-ingress: no ingress controller in this cluster; access through the office address was NOT checked'
+        : 'no ingress behind mock providers');
+      if (withoutIngress) facts.officeAddress = 'NOT checked: --without-ingress';
     }
 
     const sample = office.reachable
@@ -713,7 +728,11 @@ async function main() {
 
     if (withPublicExposure) await publicExposure({ mockRun, office });
 
-    step('run', 'passed', mockRun ? 'every check that mock providers allow passed; THIS IS NOT AN ACCEPTANCE' : 'every check passed');
+    step('run', 'passed', mockRun
+      ? 'every check that mock providers allow passed; THIS IS NOT AN ACCEPTANCE'
+      : withoutIngress
+        ? 'every check that needs no office address passed; access through the office ingress was NOT checked (--without-ingress)'
+        : 'every check passed');
   } catch (error) {
     failure = describe(error);
     console.error(`[FAIL] run stopped: ${failure}`);
@@ -749,6 +768,7 @@ async function main() {
     await writeReport({ exitCode, mockRun, failure, notes });
     console.log(`report: ${config.reportPath}`);
     if (mockRun) console.log('NOT AN ACCEPTANCE: at least one provider is a mock.');
+    if (!mockRun && withoutIngress) console.log('NOT CHECKED: access through the office ingress (--without-ingress).');
     return exitCode;
   }
 }
