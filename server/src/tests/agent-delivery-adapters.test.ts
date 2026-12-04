@@ -9,7 +9,7 @@ const EXPECTED_TOOLS = [
   'workspace_register', 'delivery_create', 'delivery_status', 'delivery_cancel',
   'delivery_retry', 'delivery_rollback',
   'environment_status', 'environment_restart', 'environment_stop', 'environment_start', 'environment_logs',
-  'environment_access_get',
+  'environment_access_get', 'environment_access_request',
 ];
 
 const DELIVERY_TOOLS = ['delivery_create', 'delivery_status', 'delivery_cancel', 'delivery_retry', 'delivery_rollback'];
@@ -103,6 +103,10 @@ describe('Delivery and environment adapters', () => {
           ],
         });
       }
+      if (req.url === '/api/application-environments/env-1/public-exposure/request' && req.method === 'POST') {
+        const requestBody = body as Record<string, unknown>;
+        return json(res, { id: 'exp-1', environmentId: 'env-1', status: 'pending', publicHost: requestBody.publicHost }, 202);
+      }
 
       return json(res, undefined, 404);
     });
@@ -180,6 +184,20 @@ describe('Delivery and environment adapters', () => {
       expect(result.environments[1].id).toBe('env-2');
     }
     expect(requests.filter((request) => request.url === '/api/access/environments')).toHaveLength(CLIENTS.length);
+  });
+
+  it('submits public exposure requests through environment_access_request', async () => {
+    for (const client of CLIENTS) {
+      const result = await runAgentTool('environment_access_request', {
+        id: 'env-1', publicHost: 'uat-env1.example.com',
+      }, options(client));
+      expect(result.id).toBe('exp-1');
+      expect(result.status).toBe('pending');
+    }
+    const requestCalls = requests.filter((request) => request.url === '/api/application-environments/env-1/public-exposure/request');
+    expect(requestCalls.length).toBe(CLIENTS.length);
+    expect(requestCalls.every((request) => request.method === 'POST')).toBe(true);
+    expect(requestCalls.every((request) => (request.body as Record<string, unknown>).publicHost === 'uat-env1.example.com')).toBe(true);
   });
 
   it('rejects unknown clients', async () => {

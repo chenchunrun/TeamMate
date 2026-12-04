@@ -47,6 +47,7 @@ import { operationOrchestrator } from './services/operations/orchestrator';
 import { authMiddleware, verifyAccessToken } from './middleware/auth';
 
 const app = express();
+app.set('trust proxy', 1);
 validateSecurityConfiguration(process.env);
 const server = createServer(app);
 const wss = new WebSocketServer({ server, maxPayload: 64 * 1024, perMessageDeflate: false });

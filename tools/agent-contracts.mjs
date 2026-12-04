@@ -23,6 +23,7 @@ export const toolDefinitions = [
   { name: 'environment_start', description: '启动应用环境', inputSchema: { type: 'object', required: ['id'] } },
   { name: 'environment_logs', description: '获取应用环境日志', inputSchema: { type: 'object', required: ['id'] } },
   { name: 'environment_access_get', description: '获取当前用户可见的应用环境及授权状态', inputSchema: { type: 'object', required: [] } },
+  { name: 'environment_access_request', description: '为指定应用环境提交公网 Exposure 访问申请', inputSchema: { type: 'object', required: ['id', 'publicHost'] } },
 ];
 
 const SECRET_FIELDS = new Set(['token', 'password', 'credential', 'authorization', 'kubeconfig', 'secretvalue', 'secret_value']);

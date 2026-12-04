@@ -1,8 +1,10 @@
 import { Router, Request, Response } from 'express';
+import jwt from 'jsonwebtoken';
+import rateLimit from 'express-rate-limit';
 import { applicationAccessService } from '../services/applicationEnvironments/accessService';
 import { applicationEnvironmentService } from '../services/applicationEnvironments/service';
 import { accessStore } from '../services/applicationEnvironments/accessStore';
-import { authMiddleware, AuthRequest, requireRole } from '../middleware/auth';
+import { authMiddleware, AuthRequest, requireRole, JWT_SECRET } from '../middleware/auth';
 import { ApiResponse } from '../types';
 import { canAccessProject } from '../services/accessControl';
 import { resolvePublicBaseUrl } from '../services/securityConfig';
@@ -191,5 +193,203 @@ router.post(
     } as ApiResponse);
   }
 );
+
+function publicCookieOptions(maxAgeMs: number): {
+  httpOnly: boolean;
+  sameSite: 'strict';
+  secure: boolean;
+  maxAge: number;
+  path: string;
+} {
+  return {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: Math.floor(maxAgeMs / 1000),
+    path: '/',
+  };
+}
+
+function resolveClientIp(req: Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string') {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || 'unknown';
+}
+
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+
+const publicExchangeBuckets = new Map<string, RateBucket>();
+
+function checkPublicExchangeRateLimit(ip: string, environmentId: string): boolean {
+  const key = `${ip}:${environmentId}`;
+  const now = Date.now();
+  const windowMs = 60 * 1000;
+  const bucket = publicExchangeBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    publicExchangeBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (bucket.count >= 60) {
+    return false;
+  }
+  bucket.count += 1;
+  return true;
+}
+
+const publicShareLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  message: { error: 'Too many requests, please try again later.' },
+});
+
+router.post(
+  '/public-share/links',
+  authMiddleware,
+  requireRole('admin'),
+  (req: AuthRequest, res: Response) => {
+    const { environmentId, host } = req.body || {};
+    if (!environmentId || !host) {
+      return res.status(400).json({
+        success: false,
+        error: 'environmentId and host are required',
+      } as ApiResponse);
+    }
+    try {
+      const environment = applicationEnvironmentService.getEnvironment(environmentId);
+      if (!environment.projectId || !canAccessProject(req.user!, environment.projectId, 'write')) {
+        return res.status(403).json({
+          success: false,
+          error: 'Insufficient permissions',
+        } as ApiResponse);
+      }
+      const exposure = applicationAccessService.findPublicExposureForEnvironment(environmentId);
+      if (!exposure || exposure.status !== 'approved') {
+        return res.status(403).json({
+          success: false,
+          error: 'Public exposure is not approved',
+        } as ApiResponse);
+      }
+      const { token, jti } = applicationAccessService.createShareLink({
+        exposureId: exposure.id,
+        host,
+      });
+      const baseUrl = process.env.PUBLIC_BASE_URL || `${req.protocol}://${host}`;
+      const url = new URL('/api/access/public-share/exchange', baseUrl);
+      url.searchParams.set('token', token);
+      return res.status(201).json({
+        success: true,
+        data: {
+          url: url.toString(),
+          jti,
+          expiresIn: 600,
+        },
+      } as ApiResponse);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to create share link';
+      return res.status(500).json({
+        success: false,
+        error: message,
+      } as ApiResponse);
+    }
+  }
+);
+
+router.get(
+  '/public-share/exchange',
+  publicShareLimiter,
+  (req: Request, res: Response) => {
+    const token = req.query.token;
+    if (typeof token !== 'string' || !token) {
+      return res.status(403).json({
+        success: false,
+        error: 'token is required',
+      } as ApiResponse);
+    }
+    const host = req.headers['x-forwarded-host']
+      || req.headers.host
+      || '';
+    const result = applicationAccessService.exchangeShareToken({
+      token,
+      host: typeof host === 'string' ? host : host[0] || '',
+    });
+    if (!result.authorized) {
+      return res.status(result.status).json({
+        success: false,
+        error: result.reason || 'Access denied',
+      } as ApiResponse);
+    }
+    const ip = resolveClientIp(req);
+    if (!checkPublicExchangeRateLimit(ip, result.environmentId!)) {
+      return res.status(429).json({
+        success: false,
+        error: 'Too many requests for this environment',
+      } as ApiResponse);
+    }
+    const cookieName = applicationAccessService.publicCookieName(result.environmentId!);
+    const cookieToken = jwt.sign(
+      {
+        type: 'share',
+        env: result.environmentId,
+        host: typeof host === 'string' ? host.split(':')[0].toLowerCase() : host[0]?.split(':')[0].toLowerCase(),
+      },
+      JWT_SECRET,
+      {
+        algorithm: 'HS256',
+        expiresIn: result.cookieMaxAgeMs! / 1000,
+        issuer: 'teamwork-api',
+        audience: 'teamwork-uat-share',
+      }
+    );
+    res.cookie(cookieName, cookieToken, publicCookieOptions(result.cookieMaxAgeMs!));
+    return res.redirect(302, '/');
+  }
+);
+
+router.post('/public/authorize', (req: Request, res: Response) => {
+  const host = req.headers['x-forwarded-host']
+    || req.headers.host
+    || '';
+  const hostValue = typeof host === 'string' ? host : host[0] || '';
+  const cookies = req.cookies || {};
+
+  const environment = applicationAccessService.getEnvironmentByPublicHost(hostValue);
+  if (!environment) {
+    return res.status(403).json({
+      success: false,
+      error: 'unknown environment',
+    } as ApiResponse);
+  }
+  const cookieName = applicationAccessService.publicCookieName(environment.id);
+  const cookieValue = cookies[cookieName];
+  if (typeof cookieValue !== 'string') {
+    return res.status(403).json({
+      success: false,
+      error: 'missing credentials',
+    } as ApiResponse);
+  }
+  const result = applicationAccessService.authorizePublic({
+    host: hostValue,
+    cookieName,
+    cookieValue,
+  });
+  if (!result.authorized) {
+    return res.status(result.status).json({
+      success: false,
+      error: result.reason || 'Access denied',
+    } as ApiResponse);
+  }
+  return res.status(200).json({
+    success: true,
+    data: {
+      environmentId: result.environmentId,
+      access: 'granted',
+    },
+  } as ApiResponse);
+});
 
 export default router;

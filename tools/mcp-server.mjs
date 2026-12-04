@@ -50,6 +50,10 @@ const inputShapes = {
   environment_start: idOnly,
   environment_logs: idOnly,
   environment_access_get: {},
+  environment_access_request: {
+    id: z.string().min(1),
+    publicHost: z.string().min(1),
+  },
 };
 
 export function createTeamworkMcpServer() {
