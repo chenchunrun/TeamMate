@@ -448,6 +448,103 @@ describe('delivery progression', () => {
     expect(readRun(created.id).pushTaskId).toBeUndefined();
   });
 
+  it('a cancel during a precheck that then refuses or throws is kept', async () => {
+    const p = project(['1']);
+    const env = agentEnvironment(admin().id);
+    const pushes: unknown[] = [];
+    // One precheck for each of two deliveries: the first answers with a refusal,
+    // the second throws after the wait.
+    const answers: Array<() => Promise<ImagePushPrecheckReport>> = [];
+    const slowPrecheck = {
+      runPushPrecheck: async (input: Parameters<typeof imagePushService.runPushPrecheck>[0]) => {
+        const answer = answers.shift()!;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return answer();
+      },
+      createTask: (input: Parameters<typeof imagePushService.createTask>[0]) => {
+        pushes.push(input);
+        return imagePushService.createTask(input);
+      },
+      getTask: (id: string) => imagePushService.getTask(id),
+    };
+    const { deliveryService, orchestrator } = harness({ pushService: slowPrecheck });
+    const workspace = registerWorkspace(p.id, env.id);
+    const refusals = [
+      async () => ({ provider: 'mock' as const, checkedAt: new Date().toISOString(), passed: false, checks: [] }),
+      async () => { throw new Error('docker is not installed'); },
+    ];
+
+    for (const [index, refuse] of refusals.entries()) {
+      const created = await deliveryService.createDelivery({
+        workspaceId: workspace.id,
+        config: uatConfig({ replicas: index + 1 }),
+        user: admin(),
+      });
+      await completeBuildOperation(orchestrator, created.buildOperationId!, buildResult());
+
+      answers.push(refuse);
+      const inFlight = deliveryService.progressDelivery(created.id);
+      await until(() => readRun(created.id).status === 'pushing');
+      await deliveryService.cancelDelivery(created.id, admin());
+
+      // The precheck's outcome arrives after the cancel and does not replace it.
+      expect((await inFlight)!.status).toBe('cancelled');
+      expect(readRun(created.id)).toMatchObject({ status: 'cancelled', stage: 'complete' });
+      expect(readRun(created.id).error).toBeUndefined();
+      expect(readRun(created.id).pushTaskId).toBeUndefined();
+      expect(store.getNotifications().filter((item) => item.targetResourceId === created.id).map((item) => item.title))
+        .toEqual(['交付已取消']);
+    }
+    expect(pushes).toHaveLength(0);
+  });
+
+  it('a cancel during a rollback apply is kept', async () => {
+    const p = project(['1']);
+    const env = agentEnvironment(admin().id);
+    // Nothing holds the first delivery; a rollback is held only once a wait is set.
+    let hold: Promise<void> | undefined;
+    let failApply = false;
+    const armed = {
+      ...applicationEnvironmentService,
+      applyAndVerifyVersion: async (input: Parameters<typeof applicationEnvironmentService.applyAndVerifyVersion>[0]) => {
+        if (hold) await hold;
+        if (failApply) throw new Error('the cluster refused the deployment');
+        return applicationEnvironmentService.applyAndVerifyVersion(input);
+      },
+    };
+    const { deliveryService, orchestrator } = harness({ envService: armed });
+    const workspace = registerWorkspace(p.id, env.id);
+    const created = await deliveryService.createDelivery({ workspaceId: workspace.id, config: uatConfig(), user: admin() });
+    await completeBuildOperation(orchestrator, created.buildOperationId!, buildResult());
+    await deliveryService.progressPending();
+    await waitForPushTask(readRun(created.id).pushTaskId!, 'succeeded');
+    expect((await settle(deliveryService, created.id)).status).toBe('succeeded');
+
+    // The newest rollback run of the delivery; none exists before a rollback starts.
+    const rollbackOf = () => reliableOperationsStore.read().deliveryRuns
+      .filter((run) => run.rollbackOfDeliveryId === created.id).at(-1);
+
+    for (const outcome of ['applies', 'fails'] as const) {
+      const gate = deferred();
+      hold = gate.promise;
+      failApply = outcome === 'fails';
+
+      const inFlight = deliveryService.rollbackDelivery(created.id, admin());
+      await until(() => rollbackOf()?.status === 'verifying');
+      const rollbackId = rollbackOf()!.id;
+      await deliveryService.cancelDelivery(rollbackId, admin());
+
+      hold = undefined;
+      gate.release();
+      // The apply's outcome arrives after the cancel and does not replace it.
+      expect((await inFlight).status).toBe('cancelled');
+      expect(readRun(rollbackId)).toMatchObject({ status: 'cancelled', rollbackOfDeliveryId: created.id });
+      expect(readRun(rollbackId).error).toBeUndefined();
+      expect(store.getNotifications().filter((item) => item.targetResourceId === rollbackId).map((item) => item.title))
+        .toEqual(['交付已取消']);
+    }
+  });
+
   it('resumes non terminal deliveries after a restart without duplicate operations', async () => {
     const p = project(['1']);
     const env = agentEnvironment(admin().id);

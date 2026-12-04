@@ -52,5 +52,10 @@ describe('log redaction', () => {
     // A single line longer than the budget is cut to its end.
     const huge = ['x'.repeat(10_000)];
     expect(limitLogLines(huge, 10, 300)).toEqual(['x'.repeat(300)]);
+
+    // A surrogate pair is never cut in half, whichever side of one the budget lands on.
+    const emoji = `x${'😀'.repeat(200)}`;
+    expect(limitLogLines([emoji], 5, 100)).toEqual(['😀'.repeat(25)]);
+    expect(limitLogLines([emoji], 5, 99)).toEqual(['😀'.repeat(24)]);
   });
 });

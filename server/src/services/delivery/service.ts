@@ -402,10 +402,15 @@ export class DeliveryService {
         config,
         user,
       });
+      // A cancel that arrived while the environment was being applied stands.
+      const cancelled = this.currentIfFinished(rollbackRun.id);
+      if (cancelled) return cancelled;
       const succeeded = this.updateRun(rollbackRun.id, { status: 'succeeded', stage: 'complete', completedAt: nowIso() });
       this.emitNotification(succeeded, 'delivery_rollback', '交付已回滚', `已回滚到已验证版本 ${version.tag}`, 'warning');
       return this.toResult(succeeded);
     } catch (error) {
+      const cancelled = this.currentIfFinished(rollbackRun.id);
+      if (cancelled) return cancelled;
       const failed = this.updateRun(rollbackRun.id, {
         status: 'failed',
         stage: 'complete',
@@ -493,13 +498,14 @@ export class DeliveryService {
           targetTag,
         });
 
+        // A cancel that arrived during the precheck stands, whatever the precheck
+        // found: the image is not pushed and no failure is reported.
+        const cancelled = this.currentIfFinished(fresh.id);
+        if (cancelled) return cancelled;
+
         if (!precheck.passed) {
           return this.failRun(fresh.id, 'push_precheck_failed', 'Push precheck failed', false);
         }
-
-        // A cancel that arrived during the precheck stands: the image is not pushed.
-        const cancelled = this.currentIfFinished(fresh.id);
-        if (cancelled) return cancelled;
 
         const task = await this.pushService.createTask({
           sourceImage,
@@ -521,6 +527,8 @@ export class DeliveryService {
         });
         return this.toResult(updated);
       } catch (error) {
+        const finished = this.currentIfFinished(run.id);
+        if (finished) return finished;
         const message = error instanceof Error ? error.message : 'Push start failed';
         return this.failRun(run.id, 'push_start_failed', message, true);
       } finally {
