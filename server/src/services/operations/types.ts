@@ -190,6 +190,8 @@ export interface DeliveryRun {
   config?: Record<string, unknown>;
   source?: DeliverySource;
   build?: DeliveryBuildInfo;
+  /** Set when the run redeploys the version of an earlier delivery instead of building. */
+  rollbackOfDeliveryId?: string;
   error?: { code: string; message: string; retryable: boolean };
 }
 

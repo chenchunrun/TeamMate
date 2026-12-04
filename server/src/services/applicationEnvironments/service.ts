@@ -190,6 +190,16 @@ function recordAppliedResources(
   });
 }
 
+/**
+ * Records that the version's deployment became ready. It is what tells the
+ * delivery timeline where deploying ends and verifying begins.
+ */
+function recordDeployed(versionId: string): void {
+  updateVersion(versionId, {
+    target: { ...readVersion(versionId).target, deployedAt: nowIso() },
+  });
+}
+
 function ownership(environment: ApplicationEnvironment, version: EnvironmentVersion) {
   return {
     applicationEnvironmentId: environment.id,
@@ -377,6 +387,7 @@ async function promoteToVerified(
   const stableManifest = buildStableManifest(environment, version, config);
   await applyManifest(environment, version, config, user, stableManifest);
   await ensureDeploymentReady(environment.name, environment.namespace || 'default');
+  recordDeployed(version.id);
 
   const stableVerify = await verifyUatVersion(environment, version, config, previousVersion);
   if (!stableVerify.passed) {
@@ -487,6 +498,7 @@ export async function applyAndVerifyVersion(
       const result = await applyManifest(environment, version, input.config, input.user, manifest);
       recordAppliedResources(version.id, result.applied);
       await ensureDeploymentReady(environment.name, environment.namespace || 'default');
+      recordDeployed(version.id);
       const verify = await verifyUatVersion(environment, version, input.config, undefined);
       if (!verify.passed) {
         return handleVerificationFailure(environment, version, undefined, verify, input.user);
@@ -508,6 +520,7 @@ export async function applyAndVerifyVersion(
     const result = await applyManifest(environment, version, input.config, input.user, candidateManifest);
     recordAppliedResources(version.id, result.applied);
     await ensureDeploymentReady(`${environment.name}-candidate`, environment.namespace || 'default');
+    recordDeployed(version.id);
     const verify = await verifyUatVersion(environment, version, input.config, previousVersion, undefined, true);
     if (!verify.passed) {
       return handleVerificationFailure(environment, version, previousVersion, verify, input.user);

@@ -114,7 +114,7 @@ router.get(
     }
 
     try {
-      const delivery = deliveryService.getDelivery(req.params.id, req.user);
+      const delivery = deliveryService.getDeliveryDetail(req.params.id, req.user);
       if (!delivery) {
         return res.status(404).json({
           success: false,

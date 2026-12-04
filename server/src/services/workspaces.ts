@@ -2,7 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { ReliableOperationsStore, reliableOperationsStore } from './operations/store';
 import { store } from './store';
 import { canAccessProject, canAccessEnvironment } from './accessControl';
-import { assertApiTokenProject } from '../middleware/auth';
+import { canReachProject } from '../middleware/auth';
 import type { AuthUser } from '../types';
 import type { Workspace } from './operations/types';
 
@@ -60,10 +60,7 @@ export class WorkspaceService {
   constructor(private readonly operationsStore: ReliableOperationsStore = reliableOperationsStore) {}
 
   private requireProjectAccess(user: AuthUser, projectId: string, action: 'read' | 'write'): void {
-    if (!assertApiTokenProject(user, projectId)) {
-      throw Object.assign(new Error('Project access denied'), { statusCode: 403 });
-    }
-    if (!canAccessProject(user, projectId, action)) {
+    if (!canReachProject(user, projectId, action)) {
       throw Object.assign(new Error('Project access denied'), { statusCode: 403 });
     }
   }
@@ -119,6 +116,17 @@ export class WorkspaceService {
     if (!workspace || workspace.revokedAt) return null;
     this.requireProjectAccess(user, workspace.projectId, 'read');
     return toDelivery(workspace);
+  }
+
+  /**
+   * Active workspaces of the projects the caller may read, optionally narrowed
+   * to one project. The same access decision as reading a single workspace.
+   */
+  list(user: AuthUser, projectId?: string): PublicWorkspace[] {
+    return this.operationsStore.read().workspaces
+      .filter((workspace) => !workspace.revokedAt && (!projectId || workspace.projectId === projectId))
+      .filter((workspace) => canReachProject(user, workspace.projectId, 'read'))
+      .map(toPublic);
   }
 
   revoke(id: string, user: AuthUser): RevokeResult {

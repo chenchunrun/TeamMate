@@ -4,6 +4,7 @@ import { AuthRequest, authMiddleware, requireScope, requireRole } from '../middl
 import { applicationEnvironmentService } from '../services/applicationEnvironments/service';
 import { applicationAccessService } from '../services/applicationEnvironments/accessService';
 import { canAccessProject } from '../services/accessControl';
+import { redactLogLines, redactSecretFields as redactForTransport } from '../services/logRedaction';
 import { store } from '../services/store';
 import { ApiResponse } from '../types';
 
@@ -24,27 +25,6 @@ function assertProjectAccess(user: AuthRequest['user'], projectId: string | unde
   if (!requireProjectAccess(user, projectId, action)) {
     throw new ProjectAccessError();
   }
-}
-
-const SECRET_KEY_PATTERN = /\w*(?:password|passwd|pwd|token|secret|apikey|api_key|access_key|private_key|auth|credential|kubeconfig)\w*/i;
-
-function redactForTransport(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redactForTransport);
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
-      key,
-      SECRET_KEY_PATTERN.test(key) ? '[REDACTED]' : redactForTransport(item),
-    ]));
-  }
-  return value;
-}
-
-function redactLogLines(lines: string[]): string[] {
-  const secretPattern = /\b\w*(?:password|passwd|pwd|token|secret|apikey|api_key|access_key|private_key|auth)\w*\s*[=:]\s*\S+/gi;
-  const urlCredentialPattern = /(https?:\/\/)[^:]+:[^@]+@/gi;
-  return lines.map((line) => line
-    .replace(secretPattern, (match) => `${match.split('=')[0] || match.split(':')[0] || 'value'}=[REDACTED]`)
-    .replace(urlCredentialPattern, '$1[REDACTED]@'));
 }
 
 function readEnvironmentWithAccess(req: AuthRequest, id: string, action: 'read' | 'write') {

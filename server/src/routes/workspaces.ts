@@ -1,5 +1,5 @@
 import { Router, Response } from 'express';
-import { body, param, validationResult } from 'express-validator';
+import { body, param, query, validationResult } from 'express-validator';
 import { AuthRequest, authMiddleware, requireScope } from '../middleware/auth';
 import { workspaceService } from '../services/workspaces';
 import { ApiResponse } from '../types';
@@ -43,6 +43,39 @@ router.post(
         ? (error as { statusCode: number }).statusCode
         : 500;
       const message = error instanceof Error ? error.message : 'Failed to register workspace';
+      return res.status(status).json({
+        success: false,
+        error: message,
+      } as ApiResponse);
+    }
+  }
+);
+
+router.get(
+  '/',
+  authMiddleware,
+  requireScope('environment:read'),
+  [query('projectId').optional().isString()],
+  (req: AuthRequest, res: Response) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        success: false,
+        error: errors.array()[0].msg,
+      } as ApiResponse);
+    }
+
+    try {
+      const workspaces = workspaceService.list(req.user!, req.query.projectId as string | undefined);
+      return res.json({
+        success: true,
+        data: workspaces,
+      } as ApiResponse);
+    } catch (error) {
+      const status = error && typeof error === 'object' && 'statusCode' in error
+        ? (error as { statusCode: number }).statusCode
+        : 500;
+      const message = error instanceof Error ? error.message : 'Failed to list workspaces';
       return res.status(status).json({
         success: false,
         error: message,

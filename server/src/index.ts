@@ -42,6 +42,7 @@ import type { AuthUser } from './types';
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
 import { agentGateway } from './services/agentGateway';
+import { deliveryService } from './services/delivery/service';
 import { operationOrchestrator } from './services/operations/orchestrator';
 
 import { authMiddleware, verifyAccessToken } from './middleware/auth';
@@ -55,7 +56,10 @@ const wss = new WebSocketServer({ server, maxPayload: 64 * 1024, perMessageDefla
 const PORT = process.env.PORT || 3001;
 const HOST = process.env.HOST || '0.0.0.0';
 const ENVIRONMENT_STATUS_SWEEP_INTERVAL_MS = 60 * 1000;
+// How often deliveries that are not finished are moved along by themselves.
+const DELIVERY_PROGRESS_INTERVAL_MS = Number(process.env.DELIVERY_PROGRESS_INTERVAL_MS) || 2000;
 let environmentStatusSweepTimer: NodeJS.Timeout | undefined;
+let deliveryProgressTimer: NodeJS.Timeout | undefined;
 
 function isAllowedCorsOrigin(origin: string | undefined) {
   const isProduction = process.env.NODE_ENV === 'production';
@@ -484,6 +488,10 @@ export async function shutdownServer() {
     clearInterval(environmentStatusSweepTimer);
     environmentStatusSweepTimer = undefined;
   }
+  if (deliveryProgressTimer) {
+    clearInterval(deliveryProgressTimer);
+    deliveryProgressTimer = undefined;
+  }
 
   clients.forEach((client) => {
     try {
@@ -518,9 +526,16 @@ if (process.env.NODE_ENV !== 'test') {
     }
   }, ENVIRONMENT_STATUS_SWEEP_INTERVAL_MS);
 
+  deliveryProgressTimer = setInterval(() => {
+    void deliveryService.progressPending();
+  }, DELIVERY_PROGRESS_INTERVAL_MS);
+
   server.listen(Number(PORT), HOST, () => {
     void operationOrchestrator.recoverOperations()
       .then(() => imagePushService.restoreOperations())
+      // Deliveries that were not finished when the process stopped continue
+      // from the stage their persisted state shows.
+      .then(() => deliveryService.progressPending())
       .catch((error) => {
         console.error(`[operations] startup recovery failed: ${error instanceof Error ? error.message : String(error)}`);
       });

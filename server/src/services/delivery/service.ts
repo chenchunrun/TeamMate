@@ -5,8 +5,7 @@ import { OperationOrchestrator, operationOrchestrator } from '../operations/orch
 import { applicationEnvironmentService } from '../applicationEnvironments/service';
 import { imagePushService } from '../imagePush';
 import { store } from '../store';
-import { assertApiTokenProject } from '../../middleware/auth';
-import { canAccessProject } from '../accessControl';
+import { canReachProject } from '../../middleware/auth';
 import { runtimeConfig } from '../../config/platform';
 import type { DeliveryBuildInfo, DeliveryRun, DeliverySource } from '../operations/types';
 import type { AuthUser, ImagePushPrecheckReport, ImagePushTask } from '../../types';
@@ -14,7 +13,9 @@ import type { WorkspaceForDelivery } from '../workspaces';
 import type { UatApplicationConfig } from '../applicationEnvironments/manifests';
 import { AgentDockerBuildProvider } from './agentDocker';
 import { assertGitRunAllowed, GitBuildError, GitBuildProvider, normalizeGitBuild } from './gitRunner';
-import type { BuildProvider, CreateDeliveryInput, DeliveryResult } from './types';
+import { imageView, logGroupsOf, sourceView, stageViews } from './readModel';
+import { isTerminalDeliveryStatus } from './types';
+import type { BuildProvider, CreateDeliveryInput, DeliveryDetailView, DeliveryResult } from './types';
 
 interface PushService {
   runPushPrecheck(input: {
@@ -43,10 +44,6 @@ export class DeliveryError extends Error {
 
 function nowIso(): string {
   return new Date().toISOString();
-}
-
-function isTerminal(status: string): boolean {
-  return status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'blocked';
 }
 
 function stableStringify(value: unknown): string {
@@ -80,10 +77,7 @@ function readWorkspace(store: ReliableOperationsStore, id: string): WorkspaceFor
 }
 
 function requireProjectAccess(user: AuthUser, projectId: string, action: 'read' | 'write'): void {
-  if (!assertApiTokenProject(user, projectId)) {
-    throw new DeliveryError('Project access denied', 403);
-  }
-  if (!canAccessProject(user, projectId, action)) {
+  if (!canReachProject(user, projectId, action)) {
     throw new DeliveryError('Project access denied', 403);
   }
 }
@@ -92,6 +86,13 @@ export class DeliveryService {
   private readonly buildProvider: BuildProvider;
   private readonly gitBuildProvider: BuildProvider;
   private readonly pushLocks = new Map<string, Promise<DeliveryResult>>();
+  private readonly verifyLocks = new Map<string, Promise<DeliveryResult>>();
+  private readonly progressionInFlight = new Set<string>();
+  private scheduleProgression: (id: string) => void = (id) => {
+    void this.progressDelivery(id).catch((error) => {
+      console.error(`[delivery] progression of ${id} failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  };
 
   constructor(
     private readonly operationsStore: ReliableOperationsStore = reliableOperationsStore,
@@ -198,7 +199,10 @@ export class DeliveryService {
   ): Promise<DeliveryResult> {
     try {
       const buildOperation = await this.buildProviderFor(run).start(run, workspace, user);
-      return this.toResult(this.updateRun(run.id, { buildOperationId: buildOperation.id }));
+      const started = this.updateRun(run.id, { buildOperationId: buildOperation.id });
+      // The run and its operation are persisted; moving it along is not the caller's wait.
+      this.scheduleProgression(run.id);
+      return this.toResult(started);
     } catch (error) {
       const policyRejected = error instanceof GitBuildError;
       const message = error instanceof Error ? error.message : 'Build provider failed to start';
@@ -222,7 +226,7 @@ export class DeliveryService {
     if (user) {
       requireProjectAccess(user, run.projectId || '', 'write');
     }
-    if (isTerminal(run.status)) return this.toResult(run);
+    if (isTerminalDeliveryStatus(run.status)) return this.toResult(run);
 
     if (run.status === 'building' || run.stage === 'build') {
       return this.handleBuildStage(run);
@@ -237,6 +241,43 @@ export class DeliveryService {
     return this.toResult(run);
   }
 
+  /** Replaces what happens after a run is persisted; tests pass their own scheduler. */
+  setProgressionScheduler(scheduler: (id: string) => void): void {
+    this.scheduleProgression = scheduler;
+  }
+
+  /**
+   * Moves one delivery along by its current stage. While a progression of the
+   * run is under way another one is skipped, never queued, so the same run is
+   * never advanced twice at once.
+   */
+  async progressDelivery(id: string): Promise<DeliveryResult | undefined> {
+    if (this.progressionInFlight.has(id)) return undefined;
+    const run = readRun(this.operationsStore, id);
+    if (isTerminalDeliveryStatus(run.status)) return this.toResult(run);
+    this.progressionInFlight.add(id);
+    try {
+      return await this.syncDelivery(id);
+    } finally {
+      this.progressionInFlight.delete(id);
+    }
+  }
+
+  /** Moves every delivery that is not finished along, one after another. */
+  async progressPending(): Promise<void> {
+    const pending = this.operationsStore.read().deliveryRuns.filter((run) => !isTerminalDeliveryStatus(run.status));
+    for (const run of pending) {
+      try {
+        await this.progressDelivery(run.id);
+      } catch (error) {
+        // One delivery that cannot be advanced must not hold back the others.
+        console.error(
+          `[delivery] progression of ${run.id} failed: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
+  }
+
   getDelivery(id: string, user?: AuthUser): DeliveryResult | undefined {
     const run = this.operationsStore.read().deliveryRuns.find((item) => item.id === id);
     if (!run) return undefined;
@@ -246,19 +287,27 @@ export class DeliveryService {
     return this.toResult(run);
   }
 
+  /** The delivery with its stage timeline and redacted logs. Reading never advances it. */
+  getDeliveryDetail(id: string, user?: AuthUser): DeliveryDetailView | undefined {
+    const run = this.operationsStore.read().deliveryRuns.find((item) => item.id === id);
+    if (!run) return undefined;
+    if (user) {
+      requireProjectAccess(user, run.projectId || '', 'read');
+    }
+    const records = this.recordsOf(run);
+    return {
+      ...this.toResult(run),
+      stages: stageViews({ run, ...records }),
+      logs: logGroupsOf({ build: records.build, pushTask: records.pushTask, pushOperationId: run.pushOperationId }),
+    };
+  }
+
   listDeliveries(workspaceId?: string, user?: AuthUser): DeliveryResult[] {
     return this.operationsStore
       .read()
       .deliveryRuns.filter((item) => {
         if (workspaceId && item.workspaceId !== workspaceId) return false;
-        if (user && item.projectId) {
-          try {
-            requireProjectAccess(user, item.projectId, 'read');
-            return true;
-          } catch {
-            return false;
-          }
-        }
+        if (user && item.projectId) return canReachProject(user, item.projectId, 'read');
         return true;
       })
       .map((item) => this.toResult(item));
@@ -267,7 +316,7 @@ export class DeliveryService {
   cancelDelivery(id: string, user: AuthUser): DeliveryResult {
     const run = readRun(this.operationsStore, id);
     requireProjectAccess(user, run.projectId || '', 'write');
-    if (isTerminal(run.status)) {
+    if (isTerminalDeliveryStatus(run.status)) {
       throw new DeliveryError('Delivery is already terminal', 409);
     }
 
@@ -335,6 +384,7 @@ export class DeliveryService {
       status: 'verifying',
       stage: 'verify',
       requestHash: run.requestHash,
+      rollbackOfDeliveryId: run.id,
       createdBy: user.id,
       createdAt: nowIso(),
       updatedAt: nowIso(),
@@ -507,7 +557,24 @@ export class DeliveryService {
     return this.toResult(run);
   }
 
-  private async startVerify(run: DeliveryRun): Promise<DeliveryResult> {
+  private startVerify(run: DeliveryRun): Promise<DeliveryResult> {
+    return this.verifyOneAtATime(run, () => this.createVersionAndVerify(run));
+  }
+
+  /**
+   * Runs the verify step of one run at a time. A second caller, such as the
+   * public sync while a background progression is busy, joins the one under
+   * way instead of creating a second candidate version or applying twice.
+   */
+  private verifyOneAtATime(run: DeliveryRun, step: () => Promise<DeliveryResult>): Promise<DeliveryResult> {
+    const existing = this.verifyLocks.get(run.id);
+    if (existing) return existing;
+    const progression = step().finally(() => this.verifyLocks.delete(run.id));
+    this.verifyLocks.set(run.id, progression);
+    return progression;
+  }
+
+  private async createVersionAndVerify(run: DeliveryRun): Promise<DeliveryResult> {
     const workspace = readWorkspace(this.operationsStore, run.workspaceId);
     const project = store.getTeamProjectById(workspace.projectId);
     if (!project) {
@@ -558,7 +625,7 @@ export class DeliveryService {
     }
 
     // Verification was interrupted before completion; resume apply and verify.
-    return this.applyAndVerify(run, run.environmentId, run.versionId);
+    return this.verifyOneAtATime(run, () => this.applyAndVerify(run, run.environmentId, run.versionId));
   }
 
   private async applyAndVerify(run: DeliveryRun, environmentId: string, versionId: string): Promise<DeliveryResult> {
@@ -604,11 +671,35 @@ export class DeliveryService {
   }
 
   private toResult(run: DeliveryRun): DeliveryResult {
-    const env = this.operationsStore
-      .read()
-      .applicationEnvironments.find((item) => item.id === run.environmentId || item.projectId === run.projectId);
-    const url = env?.officeHost ? `http://${env.officeHost}` : undefined;
-    return { ...run, url };
+    const state = this.operationsStore.read();
+    const fields = { ...run };
+    const version = run.versionId
+      ? state.environmentVersions.find((item) => item.id === run.versionId)
+      : undefined;
+    const env = state.applicationEnvironments.find(
+      (item) => item.id === run.environmentId || item.projectId === run.projectId
+    );
+    const duration = Date.parse(run.completedAt || nowIso()) - Date.parse(run.createdAt);
+    return {
+      ...fields,
+      // After the spread on purpose: the public view replaces the persisted
+      // source, which names a credential store.
+      source: sourceView(run, state),
+      url: env?.officeHost ? `http://${env.officeHost}` : undefined,
+      buildProvider: run.build?.provider,
+      image: version ? imageView(version) : undefined,
+      durationMs: Number.isFinite(duration) ? Math.max(0, duration) : undefined,
+    };
+  }
+
+  private recordsOf(run: DeliveryRun) {
+    return {
+      build: run.buildOperationId ? this.orchestrator.getOperation(run.buildOperationId) : undefined,
+      pushTask: run.pushTaskId ? this.pushService.getTask(run.pushTaskId) : undefined,
+      version: run.versionId
+        ? this.operationsStore.read().environmentVersions.find((item) => item.id === run.versionId)
+        : undefined,
+    };
   }
 
   private findIdempotencyRecord(scope: string, key: string) {

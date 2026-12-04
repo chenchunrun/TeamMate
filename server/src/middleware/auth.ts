@@ -145,6 +145,15 @@ export const requireScope = (scope: ApiTokenScope) => {
   };
 };
 
+/**
+ * Whether a user or an API token may act on a project. A project-scoped token
+ * stays inside its own projects; the user's role and membership decide the rest.
+ * This is the one decision behind every project access check.
+ */
+export function canReachProject(user: AuthUser, projectId: string, action: 'read' | 'write'): boolean {
+  return assertApiTokenProject(user, projectId) && canAccessProject(user, projectId, action);
+}
+
 export function assertApiTokenProject(user: AuthUser, projectId: string): boolean {
   const tokenProjectIds = user.apiToken?.projectIds;
   if (!tokenProjectIds || tokenProjectIds.length === 0) {

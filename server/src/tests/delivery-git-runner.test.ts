@@ -245,12 +245,8 @@ describe('git-runner build provider', () => {
     });
 
     expect(created.status).toBe('building');
-    expect(created.source).toEqual({
-      kind: 'git',
-      repository: ALLOWED_REPOSITORY,
-      commitSha: FULL_COMMIT_SHA,
-      credentialRef: 'team-app-readonly',
-    });
+    // The response names the repository and the commit, never the credential store entry.
+    expect(created.source).toEqual({ kind: 'git', repository: ALLOWED_REPOSITORY, commitSha: FULL_COMMIT_SHA });
     expect(created.build).toEqual({ provider: 'git-runner', dockerfile: 'Dockerfile' });
 
     const operation = orchestrator.getOperation(created.buildOperationId!)!;
@@ -270,7 +266,13 @@ describe('git-runner build provider', () => {
     // The request carries the credential's store name and nothing that could be its value.
     const persisted = reliableOperationsStore.read().deliveryRuns.find((run) => run.id === created.id)!;
     expect(JSON.stringify(persisted)).not.toMatch(/token123|builder@/);
-    expect(persisted.source).toEqual(created.source);
+    expect(persisted.source).toEqual({
+      kind: 'git',
+      repository: ALLOWED_REPOSITORY,
+      commitSha: FULL_COMMIT_SHA,
+      credentialRef: 'team-app-readonly',
+    });
+    expect(JSON.stringify(created)).not.toContain('team-app-readonly');
 
     // A nested Dockerfile and a build stage travel to the runner unchanged.
     const nested = await deliveryService.createDelivery({
@@ -412,7 +414,11 @@ describe('git-runner build provider', () => {
       user: admin(),
     });
     expect(workspaceRun.status).toBe('building');
-    expect(workspaceRun.source).toEqual({ kind: 'workspace', workspaceId: workspace.id, environmentId: env.id });
+    expect(workspaceRun.source).toEqual({
+      kind: 'workspace',
+      workspaceId: workspace.id,
+      workspaceName: 'git-delivery-workspace',
+    });
     const buildOperation = orchestrator.getOperation(workspaceRun.buildOperationId!);
     expect(buildOperation?.type).toBe('image.build');
     expect(buildOperation?.environmentId).toBe(env.id);
@@ -432,7 +438,7 @@ describe('git-runner build provider', () => {
       tag: 'v1',
       idempotencyKey: 'workspace-shape',
     });
-    expect(created.source).toEqual({ kind: 'workspace', workspaceId: workspace.id, environmentId: env.id });
+    expect(created.source).toEqual({ kind: 'workspace', workspaceId: workspace.id, workspaceName: 'git-delivery-workspace' });
     expect(created.build).toEqual({ provider: 'agent-docker', dockerfile: 'Dockerfile' });
 
     // A run created before runs carried source and build, together with the
@@ -472,6 +478,8 @@ describe('git-runner build provider', () => {
       idempotencyKey: 'legacy-key',
     });
     expect(replayed.id).toBe('legacy-run');
+    // A run recorded before sources existed is shown without one, not with an invented one.
+    expect(replayed.source).toBeUndefined();
     expect(reliableOperationsStore.read().deliveryRuns).toHaveLength(2);
   });
 
