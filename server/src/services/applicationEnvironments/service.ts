@@ -508,7 +508,11 @@ export async function applyAndVerifyVersion(
 
     const fullCandidateManifest = buildCandidateManifest(environment, version, input.config);
     let candidateManifest = fullCandidateManifest;
-    const previousApplied = (version.target?.applied || []) as Array<{
+    // A verified version's candidate was removed when it was promoted, so what its
+    // record lists as applied no longer exists: a return to that version applies
+    // the whole candidate again. A candidate still in progress keeps its record,
+    // which is how an interrupted apply resumes with what is left.
+    const previousApplied = (version.status === 'verified' ? [] : version.target?.applied || []) as Array<{
       kind: string;
       namespace: string;
       name: string;

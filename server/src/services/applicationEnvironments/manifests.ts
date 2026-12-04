@@ -55,13 +55,10 @@ export function buildStableManifest(
   const labels = { app: name, 'teamwork/uat': 'true' };
   const candidateLabels = { ...labels, 'teamwork/version': 'stable' };
 
+  // No Namespace document: the environment lives in a namespace the project
+  // already holds, and importing one is an admin's act on this platform. A
+  // developer who delivers must not be stopped by it.
   const documents: Array<Record<string, unknown>> = [];
-
-  documents.push({
-    apiVersion: 'v1',
-    kind: 'Namespace',
-    metadata: { name: namespace, labels: { 'teamwork/managed-by': 'teamwork-platform' } },
-  });
 
   if (config.persistence?.enabled) {
     documents.push({

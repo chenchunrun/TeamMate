@@ -7,6 +7,7 @@ import { applicationEnvironmentService } from '../services/applicationEnvironmen
 import { applicationAccessService } from '../services/applicationEnvironments/accessService';
 import { accessStore } from '../services/applicationEnvironments/accessStore';
 import { validateManifestDocuments } from '../services/k8s/policy';
+import YAML from 'yaml';
 import { buildStableManifest } from '../services/applicationEnvironments/manifests';
 import { runtimeConfig } from '../config/platform';
 import type { AuthUser } from '../types';
@@ -285,6 +286,28 @@ describe('Ingress forward-auth configuration', () => {
     expect(manifest).toContain('nginx.ingress.kubernetes.io/auth-signin');
     expect(manifest).toContain(`${fixedAuthorizeUrl.replace(/\/authorize$/, '/signin')}`);
     expect(manifest).not.toContain('/authorize/signin');
+  });
+
+  // Found by the real-environment smoke: the first delivery of a developer failed at
+  // deploy, because the manifest carried a Namespace and only admins may import one.
+  it('applies into a namespace the project already holds instead of importing one', () => {
+    const p = project();
+    const environment = {
+      id: 'env-namespace',
+      projectId: p.id,
+      key: 'uat' as const,
+      namespace: p.namespaces[0],
+      name: 'uat-namespace',
+      officeHost: `uat-namespace.${runtimeConfig.ingressDomain}`,
+      status: 'ready',
+      createdBy: '1',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const manifest = buildStableManifest(environment, { image: 'registry.example.com/app', tag: 'v1' }, uatConfig());
+    const kinds = YAML.parseAllDocuments(manifest).map((document) => document.getIn(['kind']));
+    expect(kinds).toEqual(expect.arrayContaining(['Deployment', 'Service', 'Ingress']));
+    expect(kinds).not.toContain('Namespace');
   });
 
   it('redirects unauthenticated browser traffic to the platform login UI safely', async () => {
