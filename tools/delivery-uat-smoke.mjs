@@ -349,7 +349,7 @@ async function preflight({ allowMock, withPublicExposure }) {
     };
     facts.providers = modes;
     facts.platform = runtime?.platform;
-    mockRun = Object.values(modes).some((mode) => mode !== 'real');
+    mockRun = !isRealProviders(modes);
     if (mockRun && !allowMock) {
       throw new SmokeFailure(`providers are ${JSON.stringify(modes)}: this is not a real environment. Pass --allow-mock only to check the script itself.`);
     }
@@ -513,6 +513,18 @@ async function authorizeDecision({ as, host, cookie = '', kind = 'office' }) {
   const path = kind === 'public' ? '/access/public/authorize' : '/access/authorize';
   const result = await call(path, { method: 'POST', as, headers, retryAuth: false });
   return result.status;
+}
+
+/** The provider names that stand for the real thing. Any other name makes the run no acceptance. */
+const REAL_PROVIDERS = {
+  harbor: ['real'],
+  k8s: ['real'],
+  imagePush: ['docker-cli', 'workstation-agent'],
+};
+
+/** Whether every provider the platform reports stands for the real thing. */
+function isRealProviders(modes) {
+  return Object.entries(REAL_PROVIDERS).every(([name, real]) => real.includes(modes[name]));
 }
 
 function describe(error) {
@@ -768,7 +780,7 @@ async function main() {
     await writeReport({ exitCode, mockRun, failure, notes });
     console.log(`report: ${config.reportPath}`);
     if (mockRun) console.log('NOT AN ACCEPTANCE: at least one provider is a mock.');
-    if (!mockRun && withoutIngress) console.log('NOT CHECKED: access through the office ingress (--without-ingress).');
+    if (facts.officeAddress) console.log('NOT CHECKED: access through the office ingress (--without-ingress).');
     return exitCode;
   }
 }
