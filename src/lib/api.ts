@@ -23,6 +23,10 @@ import type {
   DeploymentManifestValidationResult,
   DeploymentHealthCheckReport,
   Deployment,
+  CreateDeliveryPayload,
+  DeliveryDetail,
+  DeliveryRun,
+  DeliveryWorkspace,
   DeploymentEnvSecretRef,
   HarborAccessCheckResult,
   HarborAccessReport,
@@ -1314,6 +1318,41 @@ export const api = {
 
   getHarborDiagnostics() {
     return request<HarborDiagnostics>('/harbor/diagnostics');
+  },
+
+  getWorkspaces(projectId?: string) {
+    const query = projectId ? new URLSearchParams({ projectId }).toString() : '';
+    return request<DeliveryWorkspace[]>(`/workspaces${query ? `?${query}` : ''}`);
+  },
+
+  getDeliveries(workspaceId?: string) {
+    const query = workspaceId ? new URLSearchParams({ workspaceId }).toString() : '';
+    return request<DeliveryRun[]>(`/deliveries${query ? `?${query}` : ''}`);
+  },
+
+  // The key makes a repeated submission replay the same run instead of creating another.
+  createDelivery(payload: CreateDeliveryPayload, idempotencyKey: string) {
+    return request<DeliveryRun>('/deliveries', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getDelivery(id: string) {
+    return request<DeliveryDetail>(`/deliveries/${id}`);
+  },
+
+  cancelDelivery(id: string) {
+    return request<DeliveryRun>(`/deliveries/${id}/cancel`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  retryDelivery(id: string) {
+    return request<DeliveryRun>(`/deliveries/${id}/retry`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  rollbackDelivery(id: string) {
+    return request<DeliveryRun>(`/deliveries/${id}/rollback`, { method: 'POST', body: JSON.stringify({}) });
   },
 };
 
