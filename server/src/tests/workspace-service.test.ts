@@ -1,11 +1,15 @@
 import request from 'supertest';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import { WorkspaceService, workspaceService } from '../services/workspaces';
 import { ReliableOperationsStore } from '../services/operations/store';
 import { store } from '../services/store';
 import { apiTokenService } from '../services/apiTokens';
 import type { Workspace } from '../services/operations/types';
 import type { AuthUser } from '../types';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 function memoryPersistence(initial: string | null = null) {
   let raw = initial;
@@ -199,7 +203,7 @@ describe('workspace service', () => {
 
 describe('workspace routes', () => {
   async function adminLogin(): Promise<string> {
-    const response = await request(app)
+    const response = await request(testServer)
       .post('/api/auth/login')
       .send({ email: 'zhangsan@company.com', password: 'demo123' });
     expect(response.status).toBe(200);
@@ -214,7 +218,7 @@ describe('workspace routes', () => {
       ipAddress: '127.0.0.1',
     });
 
-    const registerResponse = await request(app)
+    const registerResponse = await request(testServer)
       .post('/api/workspaces/register')
       .set('Authorization', `Bearer ${token}`)
       .send({
@@ -229,14 +233,14 @@ describe('workspace routes', () => {
     expect(registerResponse.body.data.name).toBe('http-workspace');
 
     const workspaceId = registerResponse.body.data.id;
-    const getResponse = await request(app)
+    const getResponse = await request(testServer)
       .get(`/api/workspaces/${workspaceId}`)
       .set('Authorization', `Bearer ${token}`);
 
     expect(getResponse.status).toBe(200);
     expect(getResponse.body.data).not.toHaveProperty('rootReference');
 
-    const deleteResponse = await request(app)
+    const deleteResponse = await request(testServer)
       .delete(`/api/workspaces/${workspaceId}`)
       .set('Authorization', `Bearer ${token}`);
 
@@ -256,7 +260,7 @@ describe('workspace routes', () => {
       ipAddress: '127.0.0.1',
     });
 
-    const response = await request(app)
+    const response = await request(testServer)
       .post('/api/workspaces/register')
       .set('Authorization', `Bearer ${scopedToken.token}`)
       .send({
@@ -277,7 +281,7 @@ describe('workspace routes', () => {
       ipAddress: '127.0.0.1',
     });
 
-    const registerResponse = await request(app)
+    const registerResponse = await request(testServer)
       .post('/api/workspaces/register')
       .set('Authorization', `Bearer ${token}`)
       .send({
@@ -289,13 +293,13 @@ describe('workspace routes', () => {
 
     const workspaceId = registerResponse.body.data.id;
 
-    const firstRevoke = await request(app)
+    const firstRevoke = await request(testServer)
       .delete(`/api/workspaces/${workspaceId}`)
       .set('Authorization', `Bearer ${token}`);
     expect(firstRevoke.status).toBe(200);
     expect(firstRevoke.body.message).toBe('Workspace revoked');
 
-    const secondRevoke = await request(app)
+    const secondRevoke = await request(testServer)
       .delete(`/api/workspaces/${workspaceId}`)
       .set('Authorization', `Bearer ${token}`);
     expect(secondRevoke.status).toBe(200);

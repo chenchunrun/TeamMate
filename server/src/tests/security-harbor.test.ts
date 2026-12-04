@@ -1,10 +1,14 @@
 import request from 'supertest';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import { store } from '../services/store';
 import { harborService } from '../services/harbor';
 import { imagePushService } from '../services/imagePush';
 import { validateSecurityConfiguration } from '../services/securityConfig';
 import { reliableOperationsStore } from '../services/operations/store';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 const validProduction = {
   NODE_ENV: 'production',
@@ -29,9 +33,9 @@ describe('Harbor and transport security', () => {
 
   it('returns 502 when Harbor permission synchronization fails', async () => {
     jest.spyOn(harborService, 'ensureProjectMember').mockRejectedValue(new Error('Harbor unavailable'));
-    const login = await request(app).post('/api/auth/login').send({ email: 'zhangsan@company.com', password: 'demo123' });
+    const login = await request(testServer).post('/api/auth/login').send({ email: 'zhangsan@company.com', password: 'demo123' });
 
-    const response = await request(app)
+    const response = await request(testServer)
       .put('/api/permissions/users/3/role')
       .set('Authorization', `Bearer ${login.body.data.token}`)
       .send({ role: 'viewer' });
@@ -41,11 +45,11 @@ describe('Harbor and transport security', () => {
   });
 
   it('derives binding endpoints from PUBLIC_BASE_URL instead of Host', async () => {
-    const login = await request(app).post('/api/auth/login').send({ email: 'zhangsan@company.com', password: 'demo123' });
+    const login = await request(testServer).post('/api/auth/login').send({ email: 'zhangsan@company.com', password: 'demo123' });
     const previous = process.env.PUBLIC_BASE_URL;
     process.env.PUBLIC_BASE_URL = 'https://platform.example.com';
     try {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/environments/binding-package')
         .set('Authorization', `Bearer ${login.body.data.token}`)
         .set('Host', 'attacker.example.com')

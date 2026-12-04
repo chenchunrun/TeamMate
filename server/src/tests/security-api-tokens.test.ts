@@ -1,8 +1,12 @@
 import request from 'supertest';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 async function adminLogin() {
-  const response = await request(app)
+  const response = await request(testServer)
     .post('/api/auth/login')
     .send({ email: 'zhangsan@company.com', password: 'demo123' });
   expect(response.status).toBe(200);
@@ -10,7 +14,7 @@ async function adminLogin() {
 }
 
 async function createToken(adminToken: string, name: string) {
-  const response = await request(app)
+  const response = await request(testServer)
     .post('/api/auth/api-tokens')
     .set('Authorization', `Bearer ${adminToken}`)
     .send({ name, expiresInDays: 90 });
@@ -26,13 +30,13 @@ describe('persistent API tokens', () => {
     const adminToken = await adminLogin();
     const created = await createToken(adminToken, 'codex-integration');
 
-    const me = await request(app)
+    const me = await request(testServer)
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${created.token}`);
     expect(me.status).toBe(200);
     expect(me.body.data.email).toBe('zhangsan@company.com');
 
-    const listed = await request(app)
+    const listed = await request(testServer)
       .get('/api/auth/api-tokens')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(listed.status).toBe(200);
@@ -40,7 +44,7 @@ describe('persistent API tokens', () => {
     expect(JSON.stringify(listed.body.data)).not.toContain(created.token);
     expect(JSON.stringify(listed.body.data)).not.toContain('tokenHash');
 
-    await request(app)
+    await request(testServer)
       .delete(`/api/auth/api-tokens/${created.id}`)
       .set('Authorization', `Bearer ${adminToken}`);
   });
@@ -49,12 +53,12 @@ describe('persistent API tokens', () => {
     const adminToken = await adminLogin();
     const created = await createToken(adminToken, 'revoked-codex');
 
-    const revoked = await request(app)
+    const revoked = await request(testServer)
       .delete(`/api/auth/api-tokens/${created.id}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(revoked.status).toBe(200);
 
-    const me = await request(app)
+    const me = await request(testServer)
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${created.token}`);
     expect(me.status).toBe(401);
@@ -65,12 +69,12 @@ describe('persistent API tokens', () => {
     const created = await createToken(adminToken, 'expired-codex');
     const now = Date.now();
     jest.spyOn(Date, 'now').mockReturnValue(now + 91 * 24 * 60 * 60 * 1000);
-    const me = await request(app)
+    const me = await request(testServer)
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${created.token}`);
     expect(me.status).toBe(401);
     jest.restoreAllMocks();
-    await request(app)
+    await request(testServer)
       .delete(`/api/auth/api-tokens/${created.id}`)
       .set('Authorization', `Bearer ${adminToken}`);
   });

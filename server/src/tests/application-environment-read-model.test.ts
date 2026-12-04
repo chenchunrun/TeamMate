@@ -1,6 +1,7 @@
 import request from 'supertest';
 import bcrypt from 'bcryptjs';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import { store } from '../services/store';
 import { reliableOperationsStore } from '../services/operations/store';
 import { applicationEnvironmentService } from '../services/applicationEnvironments/service';
@@ -13,12 +14,15 @@ import { grantEffectiveStatus, publicExposureState, urlsView } from '../services
 import type { AuthUser, K8sPodSummary } from '../types';
 import type { ApplicationEnvironment, EnvironmentVersion } from '../services/operations/types';
 
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
+
 function admin(): AuthUser {
   return store.getUserById('1')!;
 }
 
 async function login(email: string, password = 'demo123'): Promise<string> {
-  const response = await request(app).post('/api/auth/login').send({ email, password });
+  const response = await request(testServer).post('/api/auth/login').send({ email, password });
   expect(response.status).toBe(200);
   return response.body.data.token as string;
 }
@@ -103,7 +107,7 @@ function pod(name: string, deployment: string, status: string): K8sPodSummary {
 }
 
 async function detail(id: string, token: string) {
-  const response = await request(app).get(`/api/application-environments/${id}`).set('Authorization', `Bearer ${token}`);
+  const response = await request(testServer).get(`/api/application-environments/${id}`).set('Authorization', `Bearer ${token}`);
   expect(response.status).toBe(200);
   return response;
 }
@@ -223,7 +227,7 @@ describe('application environment read model', () => {
       versions.push({ ...oldest, id: 'v0', tag: 'v0', createdAt: '2026-11-01T00:00:00.000Z' });
     });
 
-    const response = await request(app)
+    const response = await request(testServer)
       .get(`/api/application-environments/${environment.id}/versions`)
       .set('Authorization', `Bearer ${token}`);
     expect(response.status).toBe(200);
@@ -251,7 +255,7 @@ describe('application environment read model', () => {
     const p = project(['1']);
     const environment = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
 
-    const response = await request(app)
+    const response = await request(testServer)
       .get(`/api/application-environments/${environment.id}/versions`)
       .set('Authorization', `Bearer ${token}`);
     expect(response.status).toBe(200);
@@ -275,7 +279,7 @@ describe('application environment read model', () => {
     })!;
     applicationAccessService.revoke(revoked.id, '1');
 
-    const asAdmin = await request(app)
+    const asAdmin = await request(testServer)
       .get(`/api/application-environments/${environment.id}/access`)
       .set('Authorization', `Bearer ${await login('zhangsan@company.com')}`);
     expect(asAdmin.status).toBe(200);
@@ -307,7 +311,7 @@ describe('application environment read model', () => {
     expect(grants.map((grant) => grant.userId)).toEqual([revokedUser.id, expiredUser.id, '2', '1']);
 
     // A developer of the project may manage and holds a tester grant.
-    const asDeveloper = await request(app)
+    const asDeveloper = await request(testServer)
       .get(`/api/application-environments/${environment.id}/access`)
       .set('Authorization', `Bearer ${await login('lisi@company.com')}`);
     expect(asDeveloper.body.data.canManage).toBe(true);
@@ -316,7 +320,7 @@ describe('application environment read model', () => {
     // A viewer of the project may read but not manage, and has no grant.
     const member = await getViewer();
     store.addUserToTeamProject(environment.projectId!, member.id);
-    const asViewer = await request(app)
+    const asViewer = await request(testServer)
       .get(`/api/application-environments/${environment.id}/access`)
       .set('Authorization', `Bearer ${(await getViewer()).token}`);
     expect(asViewer.status).toBe(200);
@@ -332,7 +336,7 @@ describe('application environment read model', () => {
     });
     store.addUserToTeamProject(environment.projectId!, member.id);
     const accessPath = `/api/application-environments/${environment.id}/access`;
-    const asMember = async () => (await request(app).get(accessPath)
+    const asMember = async () => (await request(testServer).get(accessPath)
       .set('Authorization', `Bearer ${await login('rm-granted-member@company.com')}`)).body.data.callerAccess;
 
     expect(await asMember()).toEqual({ access: 'denied' });
@@ -358,11 +362,11 @@ describe('application environment read model', () => {
     // The viewer reads canManage false and is refused by the write route.
     const viewer = await getViewer();
     store.addUserToTeamProject(environment.projectId!, viewer.id);
-    const asViewer = await request(app)
+    const asViewer = await request(testServer)
       .get(`/api/application-environments/${environment.id}/access`)
       .set('Authorization', `Bearer ${viewer.token}`);
     expect(asViewer.body.data.canManage).toBe(false);
-    const refused = await request(app)
+    const refused = await request(testServer)
       .post('/api/access/grants')
       .set('Authorization', `Bearer ${viewer.token}`)
       .send({ environmentId: environment.id, userId: target.id, role: 'tester' });
@@ -370,11 +374,11 @@ describe('application environment read model', () => {
 
     // The developer reads canManage true and the same request is accepted.
     const developer = await login('lisi@company.com');
-    const asDeveloper = await request(app)
+    const asDeveloper = await request(testServer)
       .get(`/api/application-environments/${environment.id}/access`)
       .set('Authorization', `Bearer ${developer}`);
     expect(asDeveloper.body.data.canManage).toBe(true);
-    const accepted = await request(app)
+    const accepted = await request(testServer)
       .post('/api/access/grants')
       .set('Authorization', `Bearer ${developer}`)
       .send({ environmentId: environment.id, userId: target.id, role: 'tester' });
@@ -390,9 +394,9 @@ describe('application environment read model', () => {
     const held = applicationAccessService.grant({ environmentId: environment.id, userId: '2', role: 'viewer', grantedBy: '1' })!;
     const grantsBefore = accessStore.listForEnvironment(environment.id).length;
     const body = { environmentId: environment.id, userId: target.id, role: 'tester' };
-    const created = await request(app).post('/api/access/grants').set('Authorization', `Bearer ${outside}`).send(body);
+    const created = await request(testServer).post('/api/access/grants').set('Authorization', `Bearer ${outside}`).send(body);
     expect(created.status).toBe(403);
-    const revoked = await request(app)
+    const revoked = await request(testServer)
       .post(`/api/access/grants/${held.id}/revoke`)
       .set('Authorization', `Bearer ${outside}`)
       .send(body);
@@ -417,13 +421,13 @@ describe('application environment read model', () => {
       password: await bcrypt.hash('demo123', 10), role: 'developer',
     });
     const outsider = await login('rm-outsider@company.com');
-    const reference = await request(app)
+    const reference = await request(testServer)
       .get(`/api/application-environments/${environment.id}`)
       .set('Authorization', `Bearer ${outsider}`);
     expect(reference.status).toBe(404);
 
     for (const path of ['versions', 'access']) {
-      const response = await request(app)
+      const response = await request(testServer)
         .get(`/api/application-environments/${environment.id}/${path}`)
         .set('Authorization', `Bearer ${outsider}`);
       expect(response.status).toBe(404);
@@ -435,11 +439,11 @@ describe('application environment read model', () => {
       userId: '1', name: 'read-model-operate-only', scopes: ['environment:operate'], projectIds: [environment.projectId!],
     }).token;
     for (const path of ['', '/versions', '/access']) {
-      const response = await request(app)
+      const response = await request(testServer)
         .get(`/api/application-environments/${environment.id}${path}`)
         .set('Authorization', `Bearer ${operateOnly}`);
       expect(response.status).toBe(403);
-      const anonymous = await request(app).get(`/api/application-environments/${environment.id}${path}`);
+      const anonymous = await request(testServer).get(`/api/application-environments/${environment.id}${path}`);
       expect(anonymous.status).toBe(401);
     }
 
@@ -451,7 +455,7 @@ describe('application environment read model', () => {
       exposures: publicExposureStore.list(),
     });
     for (const path of ['', '/versions', '/access']) {
-      const response = await request(app)
+      const response = await request(testServer)
         .get(`/api/application-environments/${environment.id}${path}`)
         .set('Authorization', `Bearer ${token}`);
       expect(response.status).toBe(200);
@@ -467,7 +471,7 @@ describe('application environment read model', () => {
     const token = await login('zhangsan@company.com');
     const { environment } = await uatWithVersions(['1']);
     const accessPath = `/api/application-environments/${environment.id}/access`;
-    const exposureOf = async () => (await request(app).get(accessPath).set('Authorization', `Bearer ${token}`)).body.data.publicExposure;
+    const exposureOf = async () => (await request(testServer).get(accessPath).set('Authorization', `Bearer ${token}`)).body.data.publicExposure;
     const adminName = store.getUserById('1')!.name;
 
     // No request has been made.
@@ -519,7 +523,7 @@ describe('application environment read model', () => {
     }).token;
     const realNow = Date.now;
     const spy = jest.spyOn(Date, 'now').mockReturnValue(realNow.call(Date) + 2 * 24 * 60 * 60 * 1000);
-    const expiredView = await request(app).get(accessPath).set('Authorization', `Bearer ${later}`);
+    const expiredView = await request(testServer).get(accessPath).set('Authorization', `Bearer ${later}`);
     expect(expiredView.body.data.publicExposure).toMatchObject({ state: 'expired' });
     const expiredDetail = await detail(environment.id, later);
     expect(expiredDetail.body.data.urls).toEqual({ office: `http://${environment.officeHost}` });
@@ -559,7 +563,7 @@ describe('application environment read model', () => {
     const target = store.createUser({ name: 'Grant Target', email: 'rm-grant-target@company.com', role: 'viewer' });
     const deleted = store.createUser({ name: 'Deleted Target', email: 'rm-deleted-target@company.com', role: 'viewer' });
     store.deleteUser(deleted.id);
-    const create = (body: Record<string, unknown>) => request(app)
+    const create = (body: Record<string, unknown>) => request(testServer)
       .post('/api/access/grants')
       .set('Authorization', `Bearer ${token}`)
       .send(body);

@@ -11,9 +11,13 @@ import { DeliveryService, deliveryService } from '../services/delivery/service';
 import { AgentDockerBuildProvider } from '../services/delivery/agentDocker';
 import type { BuildProvider } from '../services/delivery/types';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import type { AuthUser, ImagePushPrecheckReport, ImagePushTask } from '../types';
 import type { UatApplicationConfig } from '../services/applicationEnvironments/manifests';
 import type { Operation, DeliveryRun } from '../services/operations/types';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 function memoryPersistence(initial: string | null = null) {
   let raw = initial;
@@ -158,7 +162,7 @@ async function failBuildOperation(
 }
 
 async function adminLogin(): Promise<string> {
-  const response = await request(app).post('/api/auth/login').send({ email: 'zhangsan@company.com', password: 'demo123' });
+  const response = await request(testServer).post('/api/auth/login').send({ email: 'zhangsan@company.com', password: 'demo123' });
   expect(response.status).toBe(200);
   return response.body.data.token as string;
 }
@@ -174,7 +178,7 @@ async function viewerLogin(): Promise<string> {
       role: 'viewer',
     });
   }
-  const response = await request(app).post('/api/auth/login').send({ email: 'viewer@company.com', password: 'demo123' });
+  const response = await request(testServer).post('/api/auth/login').send({ email: 'viewer@company.com', password: 'demo123' });
   expect(response.status).toBe(200);
   return response.body.data.token as string;
 }
@@ -760,14 +764,14 @@ describe('delivery routes', () => {
       idempotencyKey: 'route-list-delivery',
     });
 
-    const listResponse = await request(app)
+    const listResponse = await request(testServer)
       .get('/api/deliveries')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(listResponse.status).toBe(200);
     expect(listResponse.body.data).toHaveLength(1);
 
     const viewerToken = await viewerLogin();
-    const viewerListResponse = await request(app)
+    const viewerListResponse = await request(testServer)
       .get('/api/deliveries')
       .set('Authorization', `Bearer ${viewerToken}`);
     expect(viewerListResponse.status).toBe(200);
@@ -788,7 +792,7 @@ describe('delivery routes', () => {
       idempotencyKey: 'route-get-delivery',
     });
 
-    const getResponse = await request(app)
+    const getResponse = await request(testServer)
       .get(`/api/deliveries/${created.id}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(getResponse.status).toBe(200);
@@ -802,7 +806,7 @@ describe('delivery routes', () => {
       scopes: ['environment:read'],
       projectIds: [otherP.id],
     });
-    const crossProjectResponse = await request(app)
+    const crossProjectResponse = await request(testServer)
       .get(`/api/deliveries/${created.id}`)
       .set('Authorization', `Bearer ${scopedToken.token}`);
     expect(crossProjectResponse.status).toBe(404);
@@ -813,7 +817,7 @@ describe('delivery routes', () => {
     const failure = Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
     const createDelivery = jest.spyOn(deliveryService, 'createDelivery').mockRejectedValue(failure);
     try {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/deliveries')
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ workspaceId: 'ws-any', config: uatConfig() });
@@ -838,13 +842,13 @@ describe('delivery routes', () => {
       idempotencyKey: 'route-sync-delivery',
     });
 
-    const syncResponse = await request(app)
+    const syncResponse = await request(testServer)
       .post(`/api/deliveries/${created.id}/sync`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(syncResponse.status).toBe(200);
 
     const viewerToken = await viewerLogin();
-    const viewerSyncResponse = await request(app)
+    const viewerSyncResponse = await request(testServer)
       .post(`/api/deliveries/${created.id}/sync`)
       .set('Authorization', `Bearer ${viewerToken}`);
     expect(viewerSyncResponse.status).toBe(403);

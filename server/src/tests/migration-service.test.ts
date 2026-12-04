@@ -1,9 +1,13 @@
 import request from 'supertest';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import { store } from '../services/store';
 import { operationOrchestrator } from '../services/operations/orchestrator';
 import { migrationService } from '../services/migrations/service';
 import { k8sService } from '../services/k8s';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 describe('migration service and API', () => {
   let adminToken = '';
@@ -17,7 +21,7 @@ describe('migration service and API', () => {
       ['lisi@company.com', (value: string) => { developerToken = value; }],
       ['zhaoliu@company.com', (value: string) => { viewerToken = value; }],
     ] as const) {
-      const login = await request(app).post('/api/auth/login').send({ email, password: 'demo123' });
+      const login = await request(testServer).post('/api/auth/login').send({ email, password: 'demo123' });
       assign(login.body.data.token);
     }
   });
@@ -28,7 +32,7 @@ describe('migration service and API', () => {
   });
 
   async function createMigration(environmentId: string, idempotencyKey?: string) {
-    return request(app)
+    return request(testServer)
       .post('/api/migrations')
       .set('Authorization', `Bearer ${adminToken}`)
       .set('Idempotency-Key', idempotencyKey || `migration-${Date.now()}-${Math.random()}`)
@@ -75,7 +79,7 @@ describe('migration service and API', () => {
     const runId = created.body.data.id;
 
     await completeInventory(runId);
-    const detail = await request(app)
+    const detail = await request(testServer)
       .get(`/api/migrations/${runId}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(detail.status).toBe(200);
@@ -86,7 +90,7 @@ describe('migration service and API', () => {
 
     const admin = store.getUserById('1')!;
     await expect(migrationService.startMigration(runId, admin)).rejects.toThrow('not ready');
-    const confirmed = await request(app)
+    const confirmed = await request(testServer)
       .post(`/api/migrations/${runId}/plan/confirm`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(confirmed.status).toBe(200);
@@ -104,13 +108,13 @@ describe('migration service and API', () => {
     }]);
     jest.spyOn(k8sService, 'listIngresses').mockResolvedValue([]);
     jest.spyOn(global, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
-    const started = await request(app)
+    const started = await request(testServer)
       .post(`/api/migrations/${runId}/start`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(started.status).toBe(200);
     expect(started.body.data.status).toBe('awaiting_cutover');
 
-    const rolledBack = await request(app)
+    const rolledBack = await request(testServer)
       .post(`/api/migrations/${runId}/rollback`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(rolledBack.status).toBe(200);
@@ -128,7 +132,7 @@ describe('migration service and API', () => {
     const created = await createMigration(environment.id, `migration-conflict-${environment.id}`);
     expect(created.status).toBe(201);
 
-    const conflict = await request(app)
+    const conflict = await request(testServer)
       .post('/api/migrations')
       .set('Authorization', `Bearer ${adminToken}`)
       .set('Idempotency-Key', `migration-conflict-${environment.id}`)
@@ -138,11 +142,11 @@ describe('migration service and API', () => {
       });
     expect(conflict.status).toBe(409);
 
-    const cancelled = await request(app)
+    const cancelled = await request(testServer)
       .post(`/api/migrations/${created.body.data.id}/cancel`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(cancelled.status).toBe(200);
-    const repeated = await request(app)
+    const repeated = await request(testServer)
       .post(`/api/migrations/${created.body.data.id}/cancel`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(repeated.status).toBe(400);
@@ -162,14 +166,14 @@ describe('migration service and API', () => {
       userId: '4', deviceName: `viewer-env-${Date.now()}`, ipAddress: '10.0.0.33', associatedTools: [],
     });
 
-    const nonOwner = await request(app)
+    const nonOwner = await request(testServer)
       .post('/api/migrations')
       .set('Authorization', `Bearer ${developerToken}`)
       .send({
         name: 'non-owner', projectId: '1', environmentId: adminEnvironment.id,
         namespace: 'production', sourceReference: 'demo',
       });
-    const viewer = await request(app)
+    const viewer = await request(testServer)
       .post('/api/migrations')
       .set('Authorization', `Bearer ${viewerToken}`)
       .send({

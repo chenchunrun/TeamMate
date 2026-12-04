@@ -21,10 +21,14 @@ import {
 } from '../../../tools/agent-protocol.mjs';
 import { GIT_BUILD_CAPABILITY } from '../services/agentRegistry';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import type { BuildProvider } from '../services/delivery/types';
 import type { AuthUser } from '../types';
 import type { UatApplicationConfig } from '../services/applicationEnvironments/manifests';
 import type { Operation, DeliveryRun } from '../services/operations/types';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 const RUNNER_ENVIRONMENT_ID = 'git-runner-env-1';
 const ALLOWED_REPOSITORY = 'https://git.company.local/team/app.git';
@@ -205,7 +209,7 @@ function legacyWorkspaceRequestHash(input: Record<string, unknown>): string {
 }
 
 async function adminLogin(): Promise<string> {
-  const response = await request(app).post('/api/auth/login').send({ email: 'zhangsan@company.com', password: 'demo123' });
+  const response = await request(testServer).post('/api/auth/login').send({ email: 'zhangsan@company.com', password: 'demo123' });
   expect(response.status).toBe(200);
   return response.body.data.token as string;
 }
@@ -687,7 +691,7 @@ describe('delivery API git source errors', () => {
     const workspace = registerWorkspace(p.id, env.id);
     const token = await adminLogin();
     const before = persistedState();
-    const create = (source: Record<string, unknown>) => request(app)
+    const create = (source: Record<string, unknown>) => request(testServer)
       .post('/api/deliveries')
       .set('Authorization', `Bearer ${token}`)
       .send({ workspaceId: workspace.id, config: uatConfig(), source });

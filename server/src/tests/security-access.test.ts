@@ -3,6 +3,7 @@ import { join } from 'path';
 import { spawnSync } from 'child_process';
 import request from 'supertest';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import { store } from '../services/store';
 import type { AuthUser, Deployment, Image } from '../types';
 import {
@@ -12,6 +13,9 @@ import {
   resolveDeploymentProject,
   resolveImageProject,
 } from '../services/accessControl';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 function authUser(id: string): AuthUser {
   const user = store.getUserById(id)!;
@@ -155,7 +159,7 @@ describe('HTTP resource authorization', () => {
       ['zhaoliu@company.com', (value: string) => { viewerToken = value; }],
     ] as const;
     for (const [email, assign] of credentials) {
-      const login = await request(app).post('/api/auth/login').send({ email, password: 'demo123' });
+      const login = await request(testServer).post('/api/auth/login').send({ email, password: 'demo123' });
       assign(login.body.data.token);
     }
   });
@@ -165,10 +169,10 @@ describe('HTTP resource authorization', () => {
       name: 'HTTP isolated', harborProjectId: 'http-isolated', members: ['2'], namespaces: ['http-isolated'],
     });
 
-    const list = await request(app)
+    const list = await request(testServer)
       .get('/api/permissions/projects')
       .set('Authorization', `Bearer ${viewerToken}`);
-    const detail = await request(app)
+    const detail = await request(testServer)
       .get(`/api/permissions/projects/${project.id}`)
       .set('Authorization', `Bearer ${viewerToken}`);
 
@@ -177,7 +181,7 @@ describe('HTTP resource authorization', () => {
   });
 
   it('filters images to projects visible to the viewer', async () => {
-    const response = await request(app)
+    const response = await request(testServer)
       .get('/api/images')
       .set('Authorization', `Bearer ${viewerToken}`);
 
@@ -188,9 +192,9 @@ describe('HTTP resource authorization', () => {
 
   it('rejects viewer audit, notification and arbitrary activity writes', async () => {
     const responses = await Promise.all([
-      request(app).get('/api/deployments/audit-export-tasks').set('Authorization', `Bearer ${viewerToken}`),
-      request(app).post('/api/monitor/notifications/clear').set('Authorization', `Bearer ${viewerToken}`).send({}),
-      request(app).post('/api/monitor/activities').set('Authorization', `Bearer ${viewerToken}`).send({
+      request(testServer).get('/api/deployments/audit-export-tasks').set('Authorization', `Bearer ${viewerToken}`),
+      request(testServer).post('/api/monitor/notifications/clear').set('Authorization', `Bearer ${viewerToken}`).send({}),
+      request(testServer).post('/api/monitor/activities').set('Authorization', `Bearer ${viewerToken}`).send({
         action: '删除部署', resource: '部署', resourceId: 'forged', details: 'forged', type: 'warning',
       }),
     ]);
@@ -203,10 +207,10 @@ describe('HTTP resource authorization', () => {
       userId: '2', deviceName: 'http-owner', ipAddress: '10.0.0.10', associatedTools: [],
     });
 
-    const guide = await request(app)
+    const guide = await request(testServer)
       .get(`/api/environments/${environment.id}/heartbeat-guide`)
       .set('Authorization', `Bearer ${viewerToken}`);
-    const updated = await request(app)
+    const updated = await request(testServer)
       .put(`/api/environments/${environment.id}`)
       .set('Authorization', `Bearer ${otherDeveloperToken}`)
       .send({ deviceName: 'stolen' });
@@ -219,12 +223,12 @@ describe('HTTP resource authorization', () => {
     const environment = store.createDevEnvironment({
       userId: '2', deviceName: 'diagnostic-owner', ipAddress: '10.0.0.11', associatedTools: [],
     });
-    const guide = await request(app)
+    const guide = await request(testServer)
       .get(`/api/environments/${environment.id}/heartbeat-guide`)
       .set('Authorization', `Bearer ${developerToken}`);
     const secret = guide.body.data.token;
 
-    const diagnostics = await request(app)
+    const diagnostics = await request(testServer)
       .post(`/api/environments/${environment.id}/heartbeat-diagnostics`)
       .set('Authorization', `Bearer ${developerToken}`);
 
@@ -240,15 +244,15 @@ describe('HTTP resource authorization', () => {
       image: 'registry.example.com/legacy/app:v1', env: {}, createdBy: '1',
     });
 
-    const adminList = await request(app).get('/api/deployments').set('Authorization', `Bearer ${adminToken}`);
-    const developerList = await request(app).get('/api/deployments').set('Authorization', `Bearer ${developerToken}`);
+    const adminList = await request(testServer).get('/api/deployments').set('Authorization', `Bearer ${adminToken}`);
+    const developerList = await request(testServer).get('/api/deployments').set('Authorization', `Bearer ${developerToken}`);
 
     expect(adminList.body.data.some((item: Deployment) => item.id === deployment.id)).toBe(true);
     expect(developerList.body.data.some((item: Deployment) => item.id === deployment.id)).toBe(false);
   });
 
   it('never returns password hashes from role management', async () => {
-    const response = await request(app)
+    const response = await request(testServer)
       .put('/api/permissions/users/4/role')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ role: 'viewer' });

@@ -6,9 +6,13 @@ process.env.LIGHTWEIGHT_DELIVERY_MODE = 'true';
 process.env.IMAGE_PUSH_REQUEST_PERSIST = 'false';
 
 import { app, server, shutdownServer } from '../index';
+import { loopbackServer } from './loopbackServer';
 import { store } from '../services/store';
 import { agentRegistry, AGENT_PROTOCOL_VERSION } from '../services/agentRegistry';
 import { operationOrchestrator } from '../services/operations/orchestrator';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 type Message = {
   type?: string;
@@ -58,7 +62,7 @@ describe('reliable Agent gateway', () => {
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Missing test server address');
     url = `ws://127.0.0.1:${address.port}`;
-    const login = await request(app).post('/api/auth/login').send({ email: 'zhangsan@company.com', password: 'demo123' });
+    const login = await request(testServer).post('/api/auth/login').send({ email: 'zhangsan@company.com', password: 'demo123' });
     adminToken = login.body.data.token;
   });
 
@@ -119,7 +123,7 @@ describe('reliable Agent gateway', () => {
     });
 
     const assignedPromise = waitMessage(zcode.ws, (value) => value.type === 'operation_assigned');
-    const push = await request(app)
+    const push = await request(testServer)
       .post('/api/images/push-requests')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
@@ -166,7 +170,7 @@ describe('reliable Agent gateway', () => {
 
     let task;
     for (let attempt = 0; attempt < 50; attempt += 1) {
-      task = await request(app)
+      task = await request(testServer)
         .get(`/api/images/push-tasks/${push.body.data.taskId}`)
         .set('Authorization', `Bearer ${adminToken}`);
       if (task.body.data.status === 'succeeded') break;
@@ -196,7 +200,7 @@ describe('reliable Agent gateway', () => {
     });
     let agent = await connectAgent(environment.id, 'codex');
     const assignedPromise = waitMessage(agent.ws, (value) => value.type === 'operation_assigned');
-    const push = await request(app)
+    const push = await request(testServer)
       .post('/api/images/push-requests')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
@@ -223,7 +227,7 @@ describe('reliable Agent gateway', () => {
 
     let task;
     for (let attempt = 0; attempt < 30; attempt += 1) {
-      task = await request(app)
+      task = await request(testServer)
         .get(`/api/images/push-tasks/${push.body.data.taskId}`)
         .set('Authorization', `Bearer ${adminToken}`);
       if (task.body.data.status === 'succeeded') break;
@@ -237,7 +241,7 @@ describe('reliable Agent gateway', () => {
       userId: '1', deviceName: `no-capability-${Date.now()}`, ipAddress: '10.0.0.22', associatedTools: [],
     });
     await connectAgent(environment.id, 'zcode', undefined, []);
-    const push = await request(app)
+    const push = await request(testServer)
       .post('/api/images/push-requests')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
@@ -247,7 +251,7 @@ describe('reliable Agent gateway', () => {
 
     let task;
     for (let attempt = 0; attempt < 30; attempt += 1) {
-      task = await request(app)
+      task = await request(testServer)
         .get(`/api/images/push-tasks/${push.body.data.taskId}`)
         .set('Authorization', `Bearer ${adminToken}`);
       if (task.body.data.status === 'failed') break;

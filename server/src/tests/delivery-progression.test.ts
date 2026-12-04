@@ -9,10 +9,14 @@ import { DeliveryService } from '../services/delivery/service';
 import { AgentDockerBuildProvider } from '../services/delivery/agentDocker';
 import { workspaceService } from '../services/workspaces';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import type { BuildProvider } from '../services/delivery/types';
 import type { AuthUser, ImagePushPrecheckReport, ImagePushTask } from '../types';
 import type { UatApplicationConfig } from '../services/applicationEnvironments/manifests';
 import type { Operation, DeliveryRun } from '../services/operations/types';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 function memoryPersistence(initial: string | null = null) {
   let raw = initial;
@@ -187,7 +191,7 @@ function deferred() {
 }
 
 async function adminLogin(): Promise<string> {
-  const response = await request(app).post('/api/auth/login').send({ email: 'zhangsan@company.com', password: 'demo123' });
+  const response = await request(testServer).post('/api/auth/login').send({ email: 'zhangsan@company.com', password: 'demo123' });
   expect(response.status).toBe(200);
   return response.body.data.token as string;
 }
@@ -798,7 +802,7 @@ describe('delivery detail read model', () => {
     expect(JSON.stringify(reliableOperationsStore.read())).toBe(before);
 
     const token = await adminLogin();
-    const response = await request(app).get(`/api/deliveries/${created.id}`).set('Authorization', `Bearer ${token}`);
+    const response = await request(testServer).get(`/api/deliveries/${created.id}`).set('Authorization', `Bearer ${token}`);
     expect(response.status).toBe(200);
     expect(response.body.data.stages.map((stage: { name: string }) => stage.name)).toEqual(['build', 'push', 'deploy', 'verify']);
     expect(response.body.data.logs[0].lines).toEqual(['build ok']);
@@ -879,7 +883,7 @@ describe('workspace list', () => {
     expect(workspaceService.list(admin(), theirs.id).map((workspace) => workspace.id)).toEqual([hidden.id]);
     expect(workspaceService.list(admin(), mine.id).map((workspace) => workspace.id)).toEqual([visible.id]);
 
-    const response = await request(app).get('/api/workspaces').set('Authorization', `Bearer ${adminToken}`);
+    const response = await request(testServer).get('/api/workspaces').set('Authorization', `Bearer ${adminToken}`);
     expect(response.status).toBe(200);
     expect(response.body.data.map((workspace: { id: string }) => workspace.id).sort()).toEqual([visible.id, hidden.id].sort());
     expect(JSON.stringify(response.body)).not.toContain('rootReference');
@@ -892,11 +896,11 @@ describe('workspace list', () => {
       scopes: ['environment:read'],
       projectIds: [theirs.id],
     });
-    const scopedResponse = await request(app).get('/api/workspaces').set('Authorization', `Bearer ${scoped.token}`);
+    const scopedResponse = await request(testServer).get('/api/workspaces').set('Authorization', `Bearer ${scoped.token}`);
     expect(scopedResponse.body.data.map((workspace: { id: string }) => workspace.id)).toEqual([hidden.id]);
 
     // The project filter reaches the route.
-    const filtered = await request(app).get('/api/workspaces').query({ projectId: mine.id }).set('Authorization', `Bearer ${adminToken}`);
+    const filtered = await request(testServer).get('/api/workspaces').query({ projectId: mine.id }).set('Authorization', `Bearer ${adminToken}`);
     expect(filtered.body.data.map((workspace: { id: string }) => workspace.id)).toEqual([visible.id]);
   });
 });

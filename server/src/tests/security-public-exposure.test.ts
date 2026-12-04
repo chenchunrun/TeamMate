@@ -1,6 +1,7 @@
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import { store } from '../services/store';
 import { accessStore } from '../services/applicationEnvironments/accessStore';
 import { applicationEnvironmentService } from '../services/applicationEnvironments/service';
@@ -8,6 +9,9 @@ import { publicExposureStore } from '../services/applicationEnvironments/publicE
 import { JWT_SECRET } from '../middleware/auth';
 import type { AuthUser } from '../types';
 import type { UatApplicationConfig } from '../services/applicationEnvironments/manifests';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 function authUser(id: string): AuthUser {
   const user = store.getUserById(id)!;
@@ -22,7 +26,7 @@ function authUser(id: string): AuthUser {
 }
 
 async function loginToken(email: string): Promise<string> {
-  const response = await request(app).post('/api/auth/login').send({ email, password: 'demo123' });
+  const response = await request(testServer).post('/api/auth/login').send({ email, password: 'demo123' });
   return response.body.data.token;
 }
 
@@ -72,11 +76,11 @@ describe('Public exposure approval and one-time share credentials', () => {
   });
 
   async function requestAndApprove(environmentId: string, publicHost: string, token: string) {
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${environmentId}/public-exposure/request`)
       .set('Authorization', `Bearer ${token}`)
       .send({ publicHost });
-    const approveResponse = await request(app)
+    const approveResponse = await request(testServer)
       .post(`/api/application-environments/${environmentId}/public-exposure/approve`)
       .set('Authorization', `Bearer ${token}`)
       .send({ tls: true });
@@ -90,20 +94,20 @@ describe('Public exposure approval and one-time share credentials', () => {
     const publicHost = `public-${environment.name}.example.com`;
     const adminToken = await loginToken('zhangsan@company.com');
 
-    const requestResponse = await request(app)
+    const requestResponse = await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/request`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ publicHost });
     expect(requestResponse.status).toBe(202);
     expect(requestResponse.body.data.status).toBe('pending');
 
-    const beforeApproval = await request(app)
+    const beforeApproval = await request(testServer)
       .post('/api/access/public/authorize')
       .set('Host', publicHost)
       .send();
     expect(beforeApproval.status).toBe(403);
 
-    const approveResponse = await request(app)
+    const approveResponse = await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/approve`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ tls: true });
@@ -111,7 +115,7 @@ describe('Public exposure approval and one-time share credentials', () => {
     expect(approveResponse.body.data.status).toBe('approved');
     expect(approveResponse.body.data.tls).toBe(true);
 
-    const linkResponse = await request(app)
+    const linkResponse = await request(testServer)
       .post('/api/access/public-share/links')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ environmentId: environment.id, host: publicHost });
@@ -119,7 +123,7 @@ describe('Public exposure approval and one-time share credentials', () => {
     const token = new URL(linkResponse.body.data.url).searchParams.get('token');
     expect(token).toBeTruthy();
 
-    const exchangeResponse = await request(app)
+    const exchangeResponse = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', publicHost)
       .query({ token })
@@ -129,7 +133,7 @@ describe('Public exposure approval and one-time share credentials', () => {
 
     const cookieHeader = (exchangeResponse.headers['set-cookie'] as unknown as string[])[0];
     expect(cookieHeader.startsWith(`twk_pe_${environment.id}=`)).toBe(true);
-    const authorizedResponse = await request(app)
+    const authorizedResponse = await request(testServer)
       .post('/api/access/public/authorize')
       .set('Host', publicHost)
       .set('Cookie', cookieHeader)
@@ -138,7 +142,7 @@ describe('Public exposure approval and one-time share credentials', () => {
     expect(authorizedResponse.body.data.environmentId).toBe(environment.id);
     expect(authorizedResponse.body.data.access).toBe('granted');
 
-    const wrongHostResponse = await request(app)
+    const wrongHostResponse = await request(testServer)
       .post('/api/access/public/authorize')
       .set('Host', 'other-host.example.com')
       .set('Cookie', cookieHeader)
@@ -155,7 +159,7 @@ describe('Public exposure approval and one-time share credentials', () => {
 
     await requestAndApprove(environment.id, publicHost, adminToken);
 
-    const linkResponse = await request(app)
+    const linkResponse = await request(testServer)
       .post('/api/access/public-share/links')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ environmentId: environment.id, host: publicHost });
@@ -168,7 +172,7 @@ describe('Public exposure approval and one-time share credentials', () => {
     expect(decoded.iss).toBe('teamwork-api');
     expect(decoded.exp! - decoded.iat!).toBeLessThanOrEqual(600);
 
-    const exchangeResponse = await request(app)
+    const exchangeResponse = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', publicHost)
       .query({ token })
@@ -188,7 +192,7 @@ describe('Public exposure approval and one-time share credentials', () => {
     expect(maxAgeSeconds).toBeLessThanOrEqual(4 * 60 * 60);
     expect(maxAgeSeconds).toBeGreaterThanOrEqual(4 * 60 * 60 - 10);
 
-    const replayResponse = await request(app)
+    const replayResponse = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', publicHost)
       .query({ token })
@@ -222,33 +226,33 @@ describe('Public exposure approval and one-time share credentials', () => {
       { algorithm: 'HS256', expiresIn: '10m', issuer: 'teamwork-api', audience: 'teamwork-uat-share' }
     );
 
-    const expiredResponse = await request(app)
+    const expiredResponse = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', publicHost)
       .query({ token: expiredToken })
       .send();
     expect(expiredResponse.status).toBe(403);
 
-    const linkResponse = await request(app)
+    const linkResponse = await request(testServer)
       .post('/api/access/public-share/links')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ environmentId: environment.id, host: publicHost });
     const url = new URL(linkResponse.body.data.url);
     const token = url.searchParams.get('token')!;
 
-    const wrongHostResponse = await request(app)
+    const wrongHostResponse = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', 'evil.example.com')
       .query({ token })
       .send();
     expect(wrongHostResponse.status).toBe(403);
 
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/revoke`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send();
 
-    const revokedResponse = await request(app)
+    const revokedResponse = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', publicHost)
       .query({ token })
@@ -268,28 +272,28 @@ describe('Public exposure approval and one-time share credentials', () => {
 
     await requestAndApprove(env1.id, publicHost1, adminToken);
 
-    const linkResponse = await request(app)
+    const linkResponse = await request(testServer)
       .post('/api/access/public-share/links')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ environmentId: env1.id, host: publicHost1 });
     const url = new URL(linkResponse.body.data.url);
     const token = url.searchParams.get('token')!;
 
-    const exchangeResponse = await request(app)
+    const exchangeResponse = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', publicHost1)
       .query({ token })
       .send();
     const cookieHeader = (exchangeResponse.headers['set-cookie'] as unknown as string[])[0];
 
-    const crossEnvResponse = await request(app)
+    const crossEnvResponse = await request(testServer)
       .post('/api/access/public/authorize')
       .set('Host', publicHost2)
       .set('Cookie', cookieHeader)
       .send();
     expect(crossEnvResponse.status).toBe(403);
 
-    const managementResponse = await request(app)
+    const managementResponse = await request(testServer)
       .get('/api/users/me')
       .set('Cookie', cookieHeader)
       .send();
@@ -305,7 +309,7 @@ describe('Public exposure approval and one-time share credentials', () => {
 
     await requestAndApprove(environment.id, publicHost, adminToken);
 
-    const linkResponse = await request(app)
+    const linkResponse = await request(testServer)
       .post('/api/access/public-share/links')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ environmentId: environment.id, host: publicHost });
@@ -314,7 +318,7 @@ describe('Public exposure approval and one-time share credentials', () => {
 
     let lastStatus = 200;
     for (let i = 0; i < 65; i += 1) {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/access/public-share/exchange')
         .set('Host', publicHost)
         .set('X-Forwarded-For', '10.20.30.40')
@@ -336,24 +340,24 @@ describe('Public exposure approval and one-time share credentials', () => {
     const beforeLogs = store.getActivityLogs(1000, { resource: 'public-exposure', resourceId: environment.id });
 
     const noScopeToken = await loginToken('lisi@company.com');
-    const noScopeResponse = await request(app)
+    const noScopeResponse = await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/request`)
       .set('Authorization', `Bearer ${noScopeToken}`)
       .send({ publicHost });
     expect(noScopeResponse.status).toBe(403);
 
-    const requestResponse = await request(app)
+    const requestResponse = await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/request`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ publicHost });
     expect(requestResponse.status).toBe(202);
 
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/approve`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ tls: true });
 
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/revoke`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send();
@@ -374,45 +378,45 @@ describe('Public exposure approval and one-time share credentials', () => {
 
     await requestAndApprove(environment.id, publicHost, adminToken);
 
-    const linkResponse = await request(app)
+    const linkResponse = await request(testServer)
       .post('/api/access/public-share/links')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ environmentId: environment.id, host: publicHost });
     const url = new URL(linkResponse.body.data.url);
     const token = url.searchParams.get('token')!;
 
-    const exchangeResponse = await request(app)
+    const exchangeResponse = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', publicHost)
       .query({ token })
       .send();
     const cookieHeader = (exchangeResponse.headers['set-cookie'] as unknown as string[])[0];
 
-    const authorizedBefore = await request(app)
+    const authorizedBefore = await request(testServer)
       .post('/api/access/public/authorize')
       .set('Host', publicHost)
       .set('Cookie', cookieHeader)
       .send();
     expect(authorizedBefore.status).toBe(200);
 
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/revoke`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send();
 
-    const revokedCookie = await request(app)
+    const revokedCookie = await request(testServer)
       .post('/api/access/public/authorize')
       .set('Host', publicHost)
       .set('Cookie', cookieHeader)
       .send();
     expect(revokedCookie.status).toBe(403);
 
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/approve`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ tls: true });
 
-    const stillRevoked = await request(app)
+    const stillRevoked = await request(testServer)
       .post('/api/access/public/authorize')
       .set('Host', publicHost)
       .set('Cookie', cookieHeader)
@@ -427,27 +431,27 @@ describe('Public exposure approval and one-time share credentials', () => {
     const publicHost = `public-${environment.name}.example.com`;
     const adminToken = await loginToken('zhangsan@company.com');
 
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/request`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ publicHost });
-    const firstApprove = await request(app)
+    const firstApprove = await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/approve`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ tls: true });
     const firstExposureId = firstApprove.body.data.id;
 
-    const linkResponse = await request(app)
+    const linkResponse = await request(testServer)
       .post('/api/access/public-share/links')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ environmentId: environment.id, host: publicHost });
     const firstToken = new URL(linkResponse.body.data.url).searchParams.get('token')!;
 
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/request`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ publicHost });
-    const secondApprove = await request(app)
+    const secondApprove = await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/approve`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ tls: true });
@@ -457,7 +461,7 @@ describe('Public exposure approval and one-time share credentials', () => {
     const firstExposure = publicExposureStore.getById(firstExposureId);
     expect(firstExposure?.status).toBe('revoked');
 
-    const replayFirstToken = await request(app)
+    const replayFirstToken = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', publicHost)
       .query({ token: firstToken })
@@ -473,23 +477,23 @@ describe('Public exposure approval and one-time share credentials', () => {
     const { environment: env2 } = await createVerifiedUat({ projectId: p2.id, user: admin });
     const adminToken = await loginToken('zhangsan@company.com');
 
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${env1.id}/public-exposure/request`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ publicHost: `public-${env1.name}.example.com` });
-    const approve1 = await request(app)
+    const approve1 = await request(testServer)
       .post(`/api/application-environments/${env1.id}/public-exposure/approve`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ tls: true });
     const foreignExposureId = approve1.body.data.id;
 
-    const mismatchedApprove = await request(app)
+    const mismatchedApprove = await request(testServer)
       .post(`/api/application-environments/${env2.id}/public-exposure/approve`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ exposureId: foreignExposureId, tls: true });
     expect(mismatchedApprove.status).toBe(403);
 
-    const mismatchedRevoke = await request(app)
+    const mismatchedRevoke = await request(testServer)
       .post(`/api/application-environments/${env2.id}/public-exposure/revoke`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ exposureId: foreignExposureId });
@@ -505,20 +509,20 @@ describe('Public exposure approval and one-time share credentials', () => {
 
     await requestAndApprove(environment.id, publicHost, adminToken);
 
-    const linkResponse = await request(app)
+    const linkResponse = await request(testServer)
       .post('/api/access/public-share/links')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ environmentId: environment.id, host: publicHost });
     const token = new URL(linkResponse.body.data.url).searchParams.get('token')!;
 
-    const portMismatch = await request(app)
+    const portMismatch = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', `${publicHost}:8080`)
       .query({ token })
       .send();
     expect(portMismatch.status).toBe(403);
 
-    const exchangeResponse = await request(app)
+    const exchangeResponse = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', publicHost)
       .query({ token })
@@ -526,7 +530,7 @@ describe('Public exposure approval and one-time share credentials', () => {
     expect(exchangeResponse.status).toBe(302);
     const cookieHeader = (exchangeResponse.headers['set-cookie'] as unknown as string[])[0];
 
-    const authorizePortMismatch = await request(app)
+    const authorizePortMismatch = await request(testServer)
       .post('/api/access/public/authorize')
       .set('Host', `${publicHost}:8080`)
       .set('Cookie', cookieHeader)
@@ -540,20 +544,20 @@ describe('Public exposure approval and one-time share credentials', () => {
     const { environment } = await createVerifiedUat({ projectId: p.id, user: admin });
     const adminToken = await loginToken('zhangsan@company.com');
 
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/request`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ publicHost: 'Example.com' });
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/approve`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ tls: true });
 
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/request`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ publicHost: 'example.com' });
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${environment.id}/public-exposure/approve`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ tls: true });
@@ -577,51 +581,51 @@ describe('Public exposure approval and one-time share credentials', () => {
     await requestAndApprove(env1.id, publicHost1, adminToken);
     await requestAndApprove(env2.id, publicHost2, adminToken);
 
-    const link1First = await request(app)
+    const link1First = await request(testServer)
       .post('/api/access/public-share/links')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ environmentId: env1.id, host: publicHost1 });
     const token1First = new URL(link1First.body.data.url).searchParams.get('token')!;
 
-    const link2 = await request(app)
+    const link2 = await request(testServer)
       .post('/api/access/public-share/links')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ environmentId: env2.id, host: publicHost2 });
     const token2 = new URL(link2.body.data.url).searchParams.get('token')!;
 
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${env1.id}/public-exposure/request`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ publicHost: publicHost1 });
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${env1.id}/public-exposure/approve`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ tls: true });
 
-    const supersededToken = await request(app)
+    const supersededToken = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', publicHost1)
       .query({ token: token1First })
       .send();
     expect(supersededToken.status).toBe(403);
 
-    const otherStillUsable = await request(app)
+    const otherStillUsable = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', publicHost2)
       .query({ token: token2 })
       .send();
     expect(otherStillUsable.status).toBe(302);
 
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${env1.id}/public-exposure/revoke`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send();
-    await request(app)
+    await request(testServer)
       .post(`/api/application-environments/${env1.id}/public-exposure/approve`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ tls: true });
 
-    const stillInvalidAfterReapproval = await request(app)
+    const stillInvalidAfterReapproval = await request(testServer)
       .get('/api/access/public-share/exchange')
       .set('Host', publicHost1)
       .query({ token: token1First })

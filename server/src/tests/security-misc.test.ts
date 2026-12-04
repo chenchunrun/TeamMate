@@ -1,9 +1,13 @@
 import request from 'supertest';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import { toSafeCsv } from '../services/csv';
 import { readinessCache } from '../services/readinessCache';
 import { imagePushService } from '../services/imagePush';
 import { assertDemoUsersAllowed } from '../services/store';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 describe('security utility boundaries', () => {
   afterEach(() => jest.restoreAllMocks());
@@ -45,8 +49,8 @@ describe('security utility boundaries', () => {
 
   it('does not run expensive image self-checks on every readiness request', async () => {
     const check = jest.spyOn(imagePushService, 'runSelfCheck');
-    const first = await request(app).get('/ready');
-    const second = await request(app).get('/ready');
+    const first = await request(testServer).get('/ready');
+    const second = await request(testServer).get('/ready');
 
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);

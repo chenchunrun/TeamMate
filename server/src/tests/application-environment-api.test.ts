@@ -1,11 +1,15 @@
 import request from 'supertest';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import { store } from '../services/store';
 import { reliableOperationsStore } from '../services/operations/store';
 import { applicationEnvironmentService } from '../services/applicationEnvironments/service';
 import { apiTokenService } from '../services/apiTokens';
 import { operationOrchestrator } from '../services/operations/orchestrator';
 import { k8sService } from '../services/k8s';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 describe('application environment API', () => {
   let adminToken = '';
@@ -19,7 +23,7 @@ describe('application environment API', () => {
       ['zhangsan@company.com', (value: string) => { adminToken = value; }],
       ['lisi@company.com', (value: string) => { developerToken = value; }],
     ] as const) {
-      const login = await request(app).post('/api/auth/login').send({ email, password: 'demo123' });
+      const login = await request(testServer).post('/api/auth/login').send({ email, password: 'demo123' });
       assign(login.body.data.token);
     }
 
@@ -83,12 +87,12 @@ describe('application environment API', () => {
       userId: '1', deviceName: `workstation-${Date.now()}`, ipAddress: '10.0.0.40', associatedTools: [],
     });
 
-    const workstation = await request(app)
+    const workstation = await request(testServer)
       .get(`/api/environments/${workstationEnv.id}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(workstation.status).toBe(200);
 
-    const application = await request(app)
+    const application = await request(testServer)
       .get(`/api/application-environments/${workstationEnv.id}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(application.status).toBe(404);
@@ -106,12 +110,12 @@ describe('application environment API', () => {
       user: store.getUserById('1')!,
     });
 
-    const developer = await request(app)
+    const developer = await request(testServer)
       .get(`/api/application-environments/${env.id}`)
       .set('Authorization', `Bearer ${developerToken}`);
     expect(developer.status).toBe(404);
 
-    const admin = await request(app)
+    const admin = await request(testServer)
       .get(`/api/application-environments/${env.id}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(admin.status).toBe(200);
@@ -133,7 +137,7 @@ describe('application environment API', () => {
       }
     });
 
-    const status = await request(app)
+    const status = await request(testServer)
       .get(`/api/application-environments/${env.id}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(status.status).toBe(200);
@@ -145,13 +149,13 @@ describe('application environment API', () => {
 
   it('allows read access with environment:read scope', async () => {
     const env = await createUatEnvironment();
-    const status = await request(app)
+    const status = await request(testServer)
       .get(`/api/application-environments/${env.id}`)
       .set('Authorization', `Bearer ${readScopedToken}`);
     expect(status.status).toBe(200);
     expect(status.body.data.id).toBe(env.id);
 
-    const logs = await request(app)
+    const logs = await request(testServer)
       .get(`/api/application-environments/${env.id}/logs`)
       .set('Authorization', `Bearer ${readScopedToken}`);
     expect(logs.status).toBe(200);
@@ -160,17 +164,17 @@ describe('application environment API', () => {
   it('blocks restart/stop/start without environment:operate scope', async () => {
     const env = await createUatEnvironment();
 
-    const restart = await request(app)
+    const restart = await request(testServer)
       .post(`/api/application-environments/${env.id}/restart`)
       .set('Authorization', `Bearer ${readScopedToken}`);
     expect(restart.status).toBe(403);
 
-    const stop = await request(app)
+    const stop = await request(testServer)
       .post(`/api/application-environments/${env.id}/stop`)
       .set('Authorization', `Bearer ${readScopedToken}`);
     expect(stop.status).toBe(403);
 
-    const start = await request(app)
+    const start = await request(testServer)
       .post(`/api/application-environments/${env.id}/start`)
       .set('Authorization', `Bearer ${readScopedToken}`);
     expect(start.status).toBe(403);
@@ -187,23 +191,23 @@ describe('application environment API', () => {
       podName: 'demo-pod', namespace: 'default', tailLines: 200, content: 'password=super-secret\nnormal log line', fetchedAt: new Date().toISOString(),
     });
 
-    const restart = await request(app)
+    const restart = await request(testServer)
       .post(`/api/application-environments/${env.id}/restart`)
       .set('Authorization', `Bearer ${operateScopedToken}`);
     expect(restart.status).toBe(200);
 
-    const stop = await request(app)
+    const stop = await request(testServer)
       .post(`/api/application-environments/${env.id}/stop`)
       .set('Authorization', `Bearer ${operateScopedToken}`);
     expect(stop.status).toBe(200);
     expect(stop.body.data.status).toBe('stopped');
 
-    const start = await request(app)
+    const start = await request(testServer)
       .post(`/api/application-environments/${env.id}/start`)
       .set('Authorization', `Bearer ${operateScopedToken}`);
     expect(start.status).toBe(200);
 
-    const logs = await request(app)
+    const logs = await request(testServer)
       .get(`/api/application-environments/${env.id}/logs`)
       .set('Authorization', `Bearer ${readScopedToken}`);
     expect(logs.status).toBe(200);
@@ -212,7 +216,7 @@ describe('application environment API', () => {
   });
 
   it('returns 404 for missing application environments', async () => {
-    const missing = await request(app)
+    const missing = await request(testServer)
       .get('/api/application-environments/missing-id')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(missing.status).toBe(404);
@@ -236,17 +240,17 @@ describe('application environment API', () => {
       if (e) e.status = 'ready';
     });
 
-    const restart = await request(app)
+    const restart = await request(testServer)
       .post(`/api/application-environments/${env.id}/restart`)
       .set('Authorization', `Bearer ${operateScopedToken}`);
     expect(restart.status).toBe(404);
 
-    const stop = await request(app)
+    const stop = await request(testServer)
       .post(`/api/application-environments/${env.id}/stop`)
       .set('Authorization', `Bearer ${operateScopedToken}`);
     expect(stop.status).toBe(404);
 
-    const start = await request(app)
+    const start = await request(testServer)
       .post(`/api/application-environments/${env.id}/start`)
       .set('Authorization', `Bearer ${operateScopedToken}`);
     expect(start.status).toBe(404);

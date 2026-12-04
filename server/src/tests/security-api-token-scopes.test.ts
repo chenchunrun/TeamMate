@@ -1,10 +1,14 @@
 import request from 'supertest';
 import express from 'express';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import { apiTokenService } from '../services/apiTokens';
 import { store } from '../services/store';
 import { authMiddleware, requireScope, AuthRequest, assertApiTokenProject } from '../middleware/auth';
 import { writeDbDocument } from '../services/persistence/documentStore';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 const testApp = express();
 testApp.use(express.json());
@@ -30,12 +34,15 @@ function resetTokens() {
 }
 
 async function adminLogin() {
-  const response = await request(app)
+  const response = await request(testServer)
     .post('/api/auth/login')
     .send({ email: 'zhangsan@company.com', password: 'demo123' });
   expect(response.status).toBe(200);
   return response.body.data.token as string;
 }
+
+// One server for the routes under test, bound to the loopback address only.
+const testAppServer = loopbackServer(testApp);
 
 describe('scoped API token authorization', () => {
   beforeAll(resetTokens);
@@ -56,12 +63,12 @@ describe('scoped API token authorization', () => {
       projectIds: ['1'],
     });
 
-    const missingScope = await request(testApp)
+    const missingScope = await request(testAppServer)
       .get('/test/require-workspace')
       .set('Authorization', `Bearer ${wrongScopeToken.token}`);
     expect(missingScope.status).toBe(403);
 
-    const outOfProject = await request(testApp)
+    const outOfProject = await request(testAppServer)
       .get('/test/project/2')
       .set('Authorization', `Bearer ${outOfProjectToken.token}`);
     expect(outOfProject.status).toBe(403);
@@ -75,14 +82,14 @@ describe('scoped API token authorization', () => {
       projectIds: ['1'],
     });
 
-    const before = await request(testApp)
+    const before = await request(testAppServer)
       .get('/test/project/1')
       .set('Authorization', `Bearer ${scopedToken.token}`);
     expect(before.status).toBe(200);
 
     store.removeUserFromTeamProject('1', '2');
 
-    const after = await request(testApp)
+    const after = await request(testAppServer)
       .get('/test/project/1')
       .set('Authorization', `Bearer ${scopedToken.token}`);
     expect(after.status).toBe(403);
@@ -96,17 +103,17 @@ describe('scoped API token authorization', () => {
       name: 'legacy-admin',
     });
 
-    const scopedRoute = await request(testApp)
+    const scopedRoute = await request(testAppServer)
       .get('/test/require-workspace')
       .set('Authorization', `Bearer ${legacyToken.token}`);
     expect(scopedRoute.status).toBe(200);
 
-    const projectRoute = await request(testApp)
+    const projectRoute = await request(testAppServer)
       .get('/test/project/1')
       .set('Authorization', `Bearer ${legacyToken.token}`);
     expect(projectRoute.status).toBe(200);
 
-    const adminList = await request(app)
+    const adminList = await request(testServer)
       .get('/api/auth/api-tokens')
       .set('Authorization', `Bearer ${legacyToken.token}`);
     expect(adminList.status).toBe(200);
@@ -114,13 +121,13 @@ describe('scoped API token authorization', () => {
 
   it('lists tokens without returning tokenHash, raw token or secrets', async () => {
     const adminToken = await adminLogin();
-    const created = await request(app)
+    const created = await request(testServer)
       .post('/api/auth/api-tokens')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ name: 'list-secrets-check', scopes: ['workspace:write'], projectIds: ['1'] });
     expect(created.status).toBe(201);
 
-    const listed = await request(app)
+    const listed = await request(testServer)
       .get('/api/auth/api-tokens')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(listed.status).toBe(200);

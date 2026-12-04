@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import { store } from '../services/store';
 import { reliableOperationsStore } from '../services/operations/store';
 import { applicationEnvironmentService } from '../services/applicationEnvironments/service';
@@ -10,6 +11,9 @@ import { buildStableManifest } from '../services/applicationEnvironments/manifes
 import { runtimeConfig } from '../config/platform';
 import type { AuthUser } from '../types';
 import type { UatApplicationConfig } from '../services/applicationEnvironments/manifests';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 function authUser(id: string): AuthUser {
   const user = store.getUserById(id)!;
@@ -24,7 +28,7 @@ function authUser(id: string): AuthUser {
 }
 
 async function loginToken(email: string): Promise<string> {
-  const response = await request(app).post('/api/auth/login').send({ email, password: 'demo123' });
+  const response = await request(testServer).post('/api/auth/login').send({ email, password: 'demo123' });
   return response.body.data.token;
 }
 
@@ -108,7 +112,7 @@ describe('Application environment access grants', () => {
 
     // Calling authorize should backfill a tester grant for the creator.
     const token = await loginToken('zhangsan@company.com');
-    const response = await request(app)
+    const response = await request(testServer)
       .post('/api/access/authorize')
       .set('Authorization', `Bearer ${token}`)
       .set('Host', environment.officeHost!)
@@ -126,20 +130,20 @@ describe('Application environment access grants', () => {
     const { environment } = await createVerifiedUat({ projectId: p.id, user });
 
     const token = await loginToken('zhangsan@company.com');
-    const authorized = await request(app)
+    const authorized = await request(testServer)
       .post('/api/access/authorize')
       .set('Authorization', `Bearer ${token}`)
       .set('Host', environment.officeHost!)
       .send();
     expect(authorized.status).toBe(200);
 
-    const noAuth = await request(app)
+    const noAuth = await request(testServer)
       .post('/api/access/authorize')
       .set('Host', environment.officeHost!)
       .send();
     expect(noAuth.status).toBe(401);
 
-    const badToken = await request(app)
+    const badToken = await request(testServer)
       .post('/api/access/authorize')
       .set('Authorization', 'Bearer invalid-token')
       .set('Host', environment.officeHost!)
@@ -156,7 +160,7 @@ describe('Application environment access grants', () => {
     const otherToken = await loginToken('lisi@company.com');
 
     // Missing grant for another user.
-    const missing = await request(app)
+    const missing = await request(testServer)
       .post('/api/access/authorize')
       .set('Authorization', `Bearer ${otherToken}`)
       .set('Host', environment.officeHost!)
@@ -171,7 +175,7 @@ describe('Application environment access grants', () => {
       grantedBy: admin.id,
       expiresAt: new Date(Date.now() - 1000).toISOString(),
     });
-    const expired = await request(app)
+    const expired = await request(testServer)
       .post('/api/access/authorize')
       .set('Authorization', `Bearer ${otherToken}`)
       .set('Host', environment.officeHost!)
@@ -180,7 +184,7 @@ describe('Application environment access grants', () => {
 
     // Renew, then revoke.
     applicationAccessService.revoke(grant.id, admin.id);
-    const revoked = await request(app)
+    const revoked = await request(testServer)
       .post('/api/access/authorize')
       .set('Authorization', `Bearer ${otherToken}`)
       .set('Host', environment.officeHost!)
@@ -196,7 +200,7 @@ describe('Application environment access grants', () => {
       role: 'tester',
       grantedBy: admin.id,
     });
-    const cross = await request(app)
+    const cross = await request(testServer)
       .post('/api/access/authorize')
       .set('Authorization', `Bearer ${otherToken}`)
       .set('Host', environment.officeHost!)
@@ -210,7 +214,7 @@ describe('Application environment access grants', () => {
     const { environment } = await createVerifiedUat({ projectId: p.id, user });
 
     const token = await loginToken('zhangsan@company.com');
-    const response = await request(app)
+    const response = await request(testServer)
       .post('/api/access/authorize')
       .set('Authorization', `Bearer ${token}`)
       .set('Host', environment.officeHost!)
@@ -284,16 +288,16 @@ describe('Ingress forward-auth configuration', () => {
   });
 
   it('redirects unauthenticated browser traffic to the platform login UI safely', async () => {
-    const signin = await request(app).get('/api/access/signin');
+    const signin = await request(testServer).get('/api/access/signin');
     expect(signin.status).toBe(302);
     expect(signin.headers.location).toMatch(/\/login$/);
 
-    const withInternalReturn = await request(app).get('/api/access/signin?rd=/uat/app/path');
+    const withInternalReturn = await request(testServer).get('/api/access/signin?rd=/uat/app/path');
     expect(withInternalReturn.status).toBe(302);
     expect(withInternalReturn.headers.location).toContain('/login');
     expect(withInternalReturn.headers.location).toContain('rd=%2Fuat%2Fapp%2Fpath');
 
-    const withExternalReturn = await request(app).get('/api/access/signin?rd=https://evil.example.com/');
+    const withExternalReturn = await request(testServer).get('/api/access/signin?rd=https://evil.example.com/');
     expect(withExternalReturn.status).toBe(302);
     expect(withExternalReturn.headers.location).toMatch(/\/login$/);
     expect(withExternalReturn.headers.location).not.toContain('evil.example.com');
