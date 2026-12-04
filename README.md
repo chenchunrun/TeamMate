@@ -197,11 +197,11 @@ node tools/delivery-uat-smoke.mjs --allow-mock --keep     # 只检查脚本自�
 
 | 项目 | 状态 |
 | --- | --- |
-| 工作区构建 → 推送 → UAT 部署与验证（真实 Harbor + kind） | 未验证：尚未在真实环境执行 |
-| Agent 经 WebSocket 领取并执行真实 `docker build` | 已在本地验证（mock Harbor/K8s，真实 Agent 与 Docker） |
-| 办公网授权判定：未登录 401、无授权 403、创建者 200 | 已在本地验证鉴权接口；经 Ingress 的真实访问未验证 |
-| 回滚、停止/启动 | 已在本地验证 |
-| 旧版本保活、失败版本不替换当前版本 | 需要真实集群，未验证 |
+| 工作区构建 → 推送 → UAT 部署与验证（真实 Harbor + kind） | 2026-12-05 在真实 Harbor + kind 上通过（`--without-ingress`：20 步通过，1 步跳过） |
+| Agent 经 WebSocket 领取并执行真实 `docker build` | 已在真实环境验证（真实 Harbor + kind，真实 Agent 与 Docker） |
+| 办公网授权判定：未登录 401、无授权 403、创建者 200 | 已在真实环境验证鉴权接口；经 Ingress 的真实访问未验证：该集群没有 Ingress 控制器 |
+| 回滚、停止/启动 | 已在真实环境验证：回滚后当前版本恢复；停止会把集群里的副本数缩到 0（运行结束时核对），启动后经端口转发的验证通过。没有经办公网地址访问 |
+| 旧版本保活、失败版本不替换当前版本 | 失败版本不替换当前版本已在真实集群验证（坏版本在 verify 阶段失败，当前版本不变，环境转为 `degraded`）；滚动更新期间的保活需要办公网地址，未验证 |
 | Git 构建 | 未验证：需要 Runner、白名单仓库和凭据 |
 | 公网 Exposure | 集群侧入口未实现，未验证 |
 | Codex / ZCode / Claude Code / Kimi Code | 协议测试通过；实机操作未验证 |
@@ -600,7 +600,8 @@ ENABLE_DEMO_USERS=false
 - 监控真实模式暂未接 metrics-server 或 Prometheus
 - 演示账号仅用于显式 demo/test 环境；生产必须使用正式账号、项目授权和会话撤销机制
 - 公网 Exposure 的集群侧入口（公网 Ingress、TLS 证书、分享链接交换路径的路由）尚未实现：审批只改变平台状态，不会真正开放公网访问
-- UAT 验证的 HTTP / TCP 探测在后端配置了 `KUBECONFIG` 时经 `kubectl port-forward` 访问 Service（后端在集群外，不能直达 ClusterIP），与迁移验证的做法相同；没有 `KUBECONFIG` 时直接探测目标地址。这条路径尚未在真实集群确认，确认前真实环境需要后端所在机器有可用的 `kubectl`
+- UAT 验证的 HTTP / TCP 探测在后端配置了 `KUBECONFIG` 时经 `kubectl port-forward` 访问 Service（后端在集群外，不能直达 ClusterIP），与迁移验证的做法相同；没有 `KUBECONFIG` 时直接探测目标地址。这条路径已在真实 kind 集群确认（2026-12-05）；真实环境需要后端所在机器有可用的 `kubectl`
+- UAT 清单不带就绪探针：环境“就绪”只表示容器已经启动，应用是否可用以随后的验证探测为准。因此启动很慢的应用在稳定版滚动更新期间可能短暂接到流量，启动后立刻退出的应用要到验证时才会被判失败
 
 ## 当前验证结论
 
@@ -608,7 +609,7 @@ ENABLE_DEMO_USERS=false
 - 后端 TypeScript 构建已通过：`npm --prefix server run build`
 - 后端 API Jest 已通过：`npm --prefix server test -- --runInBand`
 - 真实环境 readiness 仍需以 `acceptance:real-env-check`、`preflight-real`、`acceptance:real-ready*` 报告为准
-- 编码代理交付与固定 UAT 环境：服务端 Jest、前端构建与 Playwright 通过；真实 Harbor + kind 的端到端验收尚未执行，范围见“编码代理交付与固定 UAT 环境 → 验收”
+- 编码代理交付与固定 UAT 环境：服务端 Jest、前端构建与 Playwright 通过；2026-12-05 在真实 Harbor + kind 上以 `--without-ingress` 通过端到端冒烟，经办公网地址的访问、Git 构建、公网 Exposure 和厂商客户端仍未验证，范围见“编码代理交付与固定 UAT 环境 → 验收”
 
 ## 联调 Checklist
 
