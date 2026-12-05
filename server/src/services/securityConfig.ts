@@ -28,3 +28,15 @@ export function resolvePublicBaseUrl(req: Request): string {
 export function resolveApiBaseUrl(req: Request): string {
   return `${resolvePublicBaseUrl(req)}/api`;
 }
+
+/**
+ * Which `X-Forwarded-*` headers to believe. None unless the operator names a
+ * proxy: an API reached directly then limits by the connection's address, which
+ * a caller cannot choose. Behind a reverse proxy or an ingress, `TRUST_PROXY`
+ * is a count of hops ("1") or the addresses to trust.
+ */
+export function trustProxySetting(value: string | undefined): boolean | number | string {
+  const setting = (value ?? '').trim();
+  if (!setting) return false;
+  return /^\d+$/.test(setting) ? Number(setting) : setting;
+}

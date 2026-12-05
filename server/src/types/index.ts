@@ -1014,6 +1014,10 @@ export interface ApiResponse<T = any> {
   data?: T;
   error?: string;
   message?: string;
+  /** Stable machine-readable reason of a refusal, when the service gives one. */
+  code?: string;
+  /** Whether sending the same request again can succeed. */
+  retryable?: boolean;
 }
 
 export interface PaginatedResponse<T> {
@@ -1056,6 +1060,14 @@ export interface ActivityLog {
 }
 
 // Auth Types
+export type ApiTokenScope = 'workspace:write' | 'delivery:write' | 'environment:read' | 'environment:operate' | 'access:request';
+
+export interface ApiTokenMetadata {
+  scopes?: ApiTokenScope[];
+  projectIds?: string[];
+  clientType?: string;
+}
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -1063,6 +1075,7 @@ export interface AuthUser {
   role: string;
   sessionVersion: number;
   avatar?: string;
+  apiToken?: ApiTokenMetadata;
 }
 
 export interface LoginRequest {

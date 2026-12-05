@@ -1,10 +1,14 @@
 import request from 'supertest';
 import { app } from '../index';
+import { loopbackServer } from './loopbackServer';
 import { store } from '../services/store';
 import { imagePushService } from '../services/imagePush';
 
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
+
 async function login(email: string) {
-  const response = await request(app).post('/api/auth/login').send({ email, password: 'demo123' });
+  const response = await request(testServer).post('/api/auth/login').send({ email, password: 'demo123' });
   return response.body.data.token as string;
 }
 
@@ -20,7 +24,7 @@ describe('remaining resource authorization boundaries', () => {
 
   it('limits Harbor access reports to visible projects', async () => {
     store.createTeamProject({ name: 'hidden-members', harborProjectId: 'hidden-members', members: ['2'] });
-    const response = await request(app)
+    const response = await request(testServer)
       .get('/api/permissions/harbor-access')
       .set('Authorization', `Bearer ${viewerToken}`);
 
@@ -38,7 +42,7 @@ describe('remaining resource authorization boundaries', () => {
       image: 'harbor.example.com/audit-isolated/app:v1', env: {}, createdBy: '3',
     });
 
-    const response = await request(app)
+    const response = await request(testServer)
       .post(`/api/deployments/${deployment.id}/audit-export-tasks`)
       .set('Authorization', `Bearer ${developerToken}`)
       .send({ range: 'all', template: 'detailed' });
@@ -52,7 +56,7 @@ describe('remaining resource authorization boundaries', () => {
       targetName: 'hidden-task', targetTag: 'v1', requestedByUserId: '1', requestedByName: '张三',
     });
 
-    const response = await request(app)
+    const response = await request(testServer)
       .get('/api/images/push-tasks')
       .set('Authorization', `Bearer ${viewerToken}`);
 
@@ -60,17 +64,17 @@ describe('remaining resource authorization boundaries', () => {
     expect(response.body.data.some((item: { id: string }) => item.id === task.id)).toBe(false);
     expect(response.body.data.every((item: { targetProject: string }) => item.targetProject === '1')).toBe(true);
 
-    const detail = await request(app)
+    const detail = await request(testServer)
       .get(`/api/images/push-tasks/${task.id}`)
       .set('Authorization', `Bearer ${viewerToken}`);
     expect(detail.status).toBe(403);
   });
 
   it('rejects namespace access outside visible projects', async () => {
-    const forbidden = await request(app)
+    const forbidden = await request(testServer)
       .get('/api/k8s/namespaces/kube-system/pods')
       .set('Authorization', `Bearer ${developerToken}`);
-    const allowed = await request(app)
+    const allowed = await request(testServer)
       .get('/api/k8s/namespaces/ai-platform/pods')
       .set('Authorization', `Bearer ${developerToken}`);
 
@@ -99,10 +103,10 @@ describe('remaining resource authorization boundaries', () => {
       details: 'visible restart', type: 'warning',
     });
 
-    const notifications = await request(app)
+    const notifications = await request(testServer)
       .get('/api/monitor/notifications')
       .set('Authorization', `Bearer ${developerToken}`);
-    const audits = await request(app)
+    const audits = await request(testServer)
       .get('/api/monitor/ops-audits?limit=100')
       .set('Authorization', `Bearer ${developerToken}`);
 
@@ -113,7 +117,7 @@ describe('remaining resource authorization boundaries', () => {
   });
 
   it('prevents developers from clearing global notifications', async () => {
-    const response = await request(app)
+    const response = await request(testServer)
       .post('/api/monitor/notifications/clear')
       .set('Authorization', `Bearer ${developerToken}`)
       .send({});
@@ -121,8 +125,8 @@ describe('remaining resource authorization boundaries', () => {
   });
 
   it('requires authentication for platform routes', async () => {
-    const runtime = await request(app).get('/api/platform/runtime');
-    const network = await request(app).get('/api/platform/network-closure');
+    const runtime = await request(testServer).get('/api/platform/runtime');
+    const network = await request(testServer).get('/api/platform/network-closure');
     expect(runtime.status).toBe(401);
     expect(network.status).toBe(401);
   });

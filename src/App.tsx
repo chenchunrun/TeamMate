@@ -36,6 +36,9 @@ const PlatformSettings = lazy(() =>
     default: module.PlatformSettings,
   }))
 );
+const DeliveryCenter = lazy(() =>
+  import('@/components/delivery/DeliveryCenter').then((module) => ({ default: module.DeliveryCenter }))
+);
 
 // Particle Background Component
 function ParticleBackground() {
@@ -159,6 +162,8 @@ function MainContent() {
         return <ImageManager />;
       case 'deployments':
         return <DeploymentManager />;
+      case 'delivery':
+        return <DeliveryCenter />;
       case 'monitor':
         return <MonitorModule />;
       case 'permissions':

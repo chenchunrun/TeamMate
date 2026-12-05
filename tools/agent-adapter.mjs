@@ -67,6 +67,59 @@ export async function runAgentTool(toolName, input = {}, rawOptions = {}) {
       return callApi({ ...options, method: 'POST', path: `/api/migrations/${input.id}/retry`, body: {} });
     case 'migration_rollback':
       return callApi({ ...options, method: 'POST', path: `/api/migrations/${input.id}/rollback`, body: {} });
+    case 'workspace_register':
+      return callApi({
+        ...options,
+        method: 'POST',
+        path: '/api/workspaces/register',
+        body: {
+          projectId: input.projectId,
+          environmentId: input.environmentId,
+          name: input.name,
+          rootReference: input.rootReference,
+          defaultDockerfile: input.defaultDockerfile,
+        },
+      });
+    case 'delivery_create':
+      return callApi({
+        ...options,
+        method: 'POST',
+        path: '/api/deliveries',
+        body: {
+          workspaceId: input.workspaceId,
+          config: input.config,
+          tag: input.tag,
+          // Optional pinned-git source; workspace deliveries stay unchanged.
+          ...(input.source !== undefined ? { source: input.source } : {}),
+        },
+      });
+    case 'delivery_status':
+      return callApi({ ...options, path: `/api/deliveries/${input.id}` });
+    case 'delivery_cancel':
+      return callApi({ ...options, method: 'POST', path: `/api/deliveries/${input.id}/cancel`, body: {} });
+    case 'delivery_retry':
+      return callApi({ ...options, method: 'POST', path: `/api/deliveries/${input.id}/retry`, body: {} });
+    case 'delivery_rollback':
+      return callApi({ ...options, method: 'POST', path: `/api/deliveries/${input.id}/rollback`, body: {} });
+    case 'environment_status':
+      return callApi({ ...options, path: `/api/application-environments/${input.id}` });
+    case 'environment_restart':
+      return callApi({ ...options, method: 'POST', path: `/api/application-environments/${input.id}/restart`, body: {} });
+    case 'environment_stop':
+      return callApi({ ...options, method: 'POST', path: `/api/application-environments/${input.id}/stop`, body: {} });
+    case 'environment_start':
+      return callApi({ ...options, method: 'POST', path: `/api/application-environments/${input.id}/start`, body: {} });
+    case 'environment_logs':
+      return callApi({ ...options, path: `/api/application-environments/${input.id}/logs` });
+    case 'environment_access_get':
+      return callApi({ ...options, path: '/api/access/environments' });
+    case 'environment_access_request':
+      return callApi({
+        ...options,
+        method: 'POST',
+        path: `/api/application-environments/${input.id}/public-exposure/request`,
+        body: { publicHost: input.publicHost },
+      });
     default:
       throw new AgentToolError(`Unsupported tool: ${toolName}`, { code: 'invalid_tool' });
   }

@@ -1,7 +1,8 @@
 import { createConnection } from 'net';
-import { spawn } from 'child_process';
 import { k8sService } from '../k8s';
 import { K8sContext } from '../k8s/context';
+import { fetchThroughPortForward } from '../k8s/portForwardProbe';
+import type { PortForwardTarget } from '../k8s/portForwardProbe';
 import { operationOrchestrator } from '../operations/orchestrator';
 import { reliableOperationsStore } from '../operations/store';
 import type { MigrationRun } from '../operations/types';
@@ -20,11 +21,7 @@ export interface MigrationVerificationDependencies {
   listIngresses: (namespace: string) => Promise<K8sIngressSummary[]>;
   readPersistentVolumeClaim: (namespace: string, name: string) => Promise<{ status?: { phase?: string } }>;
   readJob: (namespace: string, name: string) => Promise<{ status?: { succeeded?: number } }>;
-  probeHttp: (input: {
-    url: string;
-    expectedStatus: number;
-    portForward?: { namespace: string; service: string; port: number };
-  }) => Promise<{ status: number }>;
+  probeHttp: (input: { url: string; expectedStatus: number; portForward?: PortForwardTarget }) => Promise<{ status: number }>;
   probeTcp: (input: { host: string; port: number }) => Promise<boolean>;
 }
 
@@ -40,42 +37,11 @@ async function fetchStatus(url: string): Promise<{ status: number }> {
   return { status: response.status };
 }
 
-async function defaultProbeHttp(input: {
-  url: string;
-  expectedStatus: number;
-  portForward?: { namespace: string; service: string; port: number };
-}): Promise<{ status: number }> {
+async function defaultProbeHttp(input: { url: string; expectedStatus: number; portForward?: PortForwardTarget }): Promise<{ status: number }> {
   if (!input.portForward || defaultContext.mode !== 'real' || !process.env.KUBECONFIG) {
     return fetchStatus(input.url);
   }
-  const localPort = 18080 + Math.floor(Math.random() * 1000);
-  const child = spawn('kubectl', [
-    '--kubeconfig', process.env.KUBECONFIG,
-    '--namespace', input.portForward.namespace,
-    '--address', '127.0.0.1',
-    'port-forward', `service/${input.portForward.service}`,
-    `${localPort}:${input.portForward.port}`,
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
-  let stderr = '';
-  child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
-  try {
-    const url = new URL(input.url);
-    url.hostname = '127.0.0.1';
-    url.port = String(localPort);
-    const deadline = Date.now() + 15_000;
-    let lastError: unknown;
-    while (Date.now() < deadline) {
-      try {
-        return await fetchStatus(url.toString());
-      } catch (error) {
-        lastError = error;
-        await new Promise((resolve) => setTimeout(resolve, 150));
-      }
-    }
-    throw new Error(`Port-forward probe failed: ${lastError instanceof Error ? lastError.message : 'unknown'}; ${stderr.trim() || 'no kubectl stderr'}`);
-  } finally {
-    child.kill('SIGTERM');
-  }
+  return fetchThroughPortForward(input.url, input.portForward, fetchStatus);
 }
 
 async function defaultProbeTcp(input: { host: string; port: number }): Promise<boolean> {

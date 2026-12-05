@@ -23,6 +23,17 @@ import type {
   DeploymentManifestValidationResult,
   DeploymentHealthCheckReport,
   Deployment,
+  AccessEnvironment,
+  AccessRole,
+  ApplicationEnvironmentDetail,
+  CreateDeliveryPayload,
+  DeliveryDetail,
+  DeliveryRun,
+  DeliveryWorkspace,
+  EnvironmentAccess,
+  EnvironmentVersionView,
+  PublicExposureView,
+  ShareLink,
   DeploymentEnvSecretRef,
   HarborAccessCheckResult,
   HarborAccessReport,
@@ -1314,6 +1325,109 @@ export const api = {
 
   getHarborDiagnostics() {
     return request<HarborDiagnostics>('/harbor/diagnostics');
+  },
+
+  getWorkspaces(projectId?: string) {
+    const query = projectId ? new URLSearchParams({ projectId }).toString() : '';
+    return request<DeliveryWorkspace[]>(`/workspaces${query ? `?${query}` : ''}`);
+  },
+
+  getDeliveries(workspaceId?: string) {
+    const query = workspaceId ? new URLSearchParams({ workspaceId }).toString() : '';
+    return request<DeliveryRun[]>(`/deliveries${query ? `?${query}` : ''}`);
+  },
+
+  // The key makes a repeated submission replay the same run instead of creating another.
+  createDelivery(payload: CreateDeliveryPayload, idempotencyKey: string) {
+    return request<DeliveryRun>('/deliveries', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getDelivery(id: string) {
+    return request<DeliveryDetail>(`/deliveries/${id}`);
+  },
+
+  cancelDelivery(id: string) {
+    return request<DeliveryRun>(`/deliveries/${id}/cancel`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  retryDelivery(id: string) {
+    return request<DeliveryRun>(`/deliveries/${id}/retry`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  rollbackDelivery(id: string) {
+    return request<DeliveryRun>(`/deliveries/${id}/rollback`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  // Application environments: the project's fixed UAT environment and who may reach it.
+  getAccessEnvironments() {
+    // The route answers the list under an `environments` key.
+    return request<{ environments: AccessEnvironment[] }>('/access/environments').then((result) => result.environments);
+  },
+
+  getApplicationEnvironment(id: string) {
+    return request<ApplicationEnvironmentDetail>(`/application-environments/${id}`);
+  },
+
+  getEnvironmentVersions(id: string) {
+    return request<{ versions: EnvironmentVersionView[] }>(`/application-environments/${id}/versions`);
+  },
+
+  getEnvironmentLogs(id: string) {
+    return request<{ projectId: string; lines: string[] }>(`/application-environments/${id}/logs`);
+  },
+
+  restartEnvironment(id: string) {
+    return request<ApplicationEnvironmentDetail>(`/application-environments/${id}/restart`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  stopEnvironment(id: string) {
+    return request<ApplicationEnvironmentDetail>(`/application-environments/${id}/stop`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  startEnvironment(id: string) {
+    return request<ApplicationEnvironmentDetail>(`/application-environments/${id}/start`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  getEnvironmentAccess(id: string) {
+    return request<EnvironmentAccess>(`/application-environments/${id}/access`);
+  },
+
+  createAccessGrant(payload: { environmentId: string; userId: string; role: AccessRole; expiresAt?: string }) {
+    return request<{ id: string; role: AccessRole; status: string; expiresAt?: string }>(`/access/grants`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  revokeAccessGrant(id: string) {
+    return request<{ id: string; status: string; revokedAt?: string }>(`/access/grants/${id}/revoke`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  requestPublicExposure(environmentId: string, publicHost: string) {
+    return request<PublicExposureView>(`/application-environments/${environmentId}/public-exposure/request`, {
+      method: 'POST',
+      body: JSON.stringify({ publicHost }),
+    });
+  },
+
+  // Public exposure is approved with TLS or not at all.
+  approvePublicExposure(environmentId: string) {
+    return request<PublicExposureView>(`/application-environments/${environmentId}/public-exposure/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ tls: true }),
+    });
+  },
+
+  revokePublicExposure(environmentId: string) {
+    return request<PublicExposureView>(`/application-environments/${environmentId}/public-exposure/revoke`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  createShareLink(environmentId: string, host: string) {
+    return request<ShareLink>('/access/public-share/links', { method: 'POST', body: JSON.stringify({ environmentId, host }) });
   },
 };
 

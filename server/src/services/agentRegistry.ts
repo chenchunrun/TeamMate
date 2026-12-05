@@ -4,6 +4,13 @@ import type { AgentClientType, AgentRuntimeRecord, BindingSessionRecord } from '
 
 export const AGENT_PROTOCOL_VERSION = 'teamwork.agent.v1';
 
+/**
+ * Builds from pinned git commits run on a dedicated runner agent. The capability
+ * is opt-in: only agent processes started with the git build flag advertise it,
+ * and only environments whose record carries it can receive the operations.
+ */
+export const GIT_BUILD_CAPABILITY = 'image.build.git';
+
 export interface AgentCredentialOptions {
   protocolVersion?: string;
   clientType?: string;
@@ -28,7 +35,7 @@ function matchesHash(token: string, expectedHash: string): boolean {
 }
 
 function normalizeClientType(value: string | undefined): AgentClientType {
-  if (value === 'codex' || value === 'zcode' || value === 'kimi-code') return value;
+  if (value === 'codex' || value === 'zcode' || value === 'claude-code' || value === 'kimi-code') return value;
   if (value === 'kimi') return 'kimi-code';
   return 'generic';
 }

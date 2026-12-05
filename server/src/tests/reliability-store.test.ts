@@ -20,6 +20,10 @@ describe('reliable operations store', () => {
       operations: [],
       migrationRuns: [],
       idempotencyRecords: [],
+      workspaces: [],
+      applicationEnvironments: [],
+      environmentVersions: [],
+      deliveryRuns: [],
     });
   });
 

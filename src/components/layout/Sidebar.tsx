@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Brain,
+  PackageCheck,
 } from 'lucide-react';
 
 interface NavItem {
@@ -26,6 +27,7 @@ const navItems: NavItem[] = [
   { id: 'environment', label: '开发环境', icon: Laptop },
   { id: 'images', label: '镜像管理', icon: Container },
   { id: 'deployments', label: '应用部署', icon: Rocket },
+  { id: 'delivery', label: '交付中心', icon: PackageCheck },
   { id: 'monitor', label: '运维监控', icon: Activity },
   { id: 'permissions', label: '权限管理', icon: Users },
   { id: 'platform', label: '平台配置', icon: ServerCog },

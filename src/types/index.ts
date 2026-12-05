@@ -1396,3 +1396,212 @@ export interface MigrationRun {
   createdAt: string;
   updatedAt: string;
 }
+
+// Delivery types: what the Delivery API returns. A run is read from persisted
+// records; its source is the server's public view and never names a credential store.
+export type DeliveryStatus =
+  | 'building'
+  | 'pushing'
+  | 'verifying'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+  | 'blocked';
+
+export interface DeliveryErrorInfo {
+  code: string;
+  message: string;
+  retryable: boolean;
+}
+
+export type DeliverySourceView =
+  | { kind: 'workspace'; workspaceId: string; workspaceName?: string }
+  | { kind: 'git'; repository: string; commitSha: string };
+
+export interface DeliveryRun {
+  id: string;
+  workspaceId: string;
+  environmentId: string;
+  versionId: string;
+  projectId?: string;
+  status: DeliveryStatus;
+  stage?: string;
+  tag?: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+  /** Set when this run redeploys the version of an earlier delivery instead of building. */
+  rollbackOfDeliveryId?: string;
+  error?: DeliveryErrorInfo;
+  source?: DeliverySourceView;
+  /** The stable office address of the project's UAT environment. */
+  url?: string;
+  buildProvider?: 'agent-docker' | 'git-runner';
+  image?: { repository?: string; tag?: string; digest?: string };
+  durationMs?: number;
+}
+
+export type DeliveryStageName = 'build' | 'push' | 'deploy' | 'verify';
+
+export type DeliveryStageStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped';
+
+/** One stage of the timeline. A time or an error is present only when a record holds it. */
+export interface DeliveryStageView {
+  name: DeliveryStageName;
+  status: DeliveryStageStatus;
+  startedAt?: string;
+  completedAt?: string;
+  error?: DeliveryErrorInfo;
+}
+
+/** The redacted output of one operation, already bounded by the server. */
+export interface DeliveryLogGroup {
+  stage: DeliveryStageName;
+  operationId?: string;
+  lines: string[];
+}
+
+export interface DeliveryDetail extends DeliveryRun {
+  stages: DeliveryStageView[];
+  logs: DeliveryLogGroup[];
+}
+
+/** A managed workspace as the list endpoint returns it: never the host path. */
+export interface DeliveryWorkspace {
+  id: string;
+  projectId: string;
+  environmentId: string;
+  name: string;
+  defaultDockerfile: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  revokedAt?: string;
+}
+
+/** Building from a managed git repository at a pinned commit. */
+export interface GitSourceInput {
+  kind: 'git';
+  repository: string;
+  commitSha: string;
+  /** A name the runner resolves locally; the credential itself never passes through the platform. */
+  credentialRef?: string;
+  dockerfile?: string;
+  target?: string;
+}
+
+export interface DeliveryConfigInput {
+  appName: string;
+  port: number;
+  replicas: number;
+  healthPath: string;
+  protocol: 'http' | 'tcp';
+  env?: Record<string, string>;
+}
+
+export interface CreateDeliveryPayload {
+  workspaceId: string;
+  config: DeliveryConfigInput;
+  tag?: string;
+  source?: GitSourceInput;
+}
+
+// Application environment types: the project's fixed UAT environment and who may reach it.
+/** An environment as the access list returns it, with the caller's own access. */
+export interface AccessEnvironment {
+  id: string;
+  projectId?: string;
+  name: string;
+  officeHost?: string;
+  status?: string;
+  access: 'granted' | 'denied';
+}
+
+export type ApplicationEnvironmentStatus = 'updating' | 'ready' | 'degraded' | 'stopped' | 'blocked';
+
+/** The fields of a version a reader may see; never the stored deployment config. */
+export interface EnvironmentVersionView {
+  id: string;
+  tag: string;
+  image: string;
+  imageDigest?: string;
+  sourceRevision?: string;
+  status: string;
+  deliveryId?: string;
+  createdAt: string;
+  verifiedAt?: string;
+}
+
+export type EnvironmentRuntimeView =
+  | {
+      expectedReplicas?: number;
+      readyReplicas: number;
+      pods: Array<{ name: string; status: string; restarts: number }>;
+    }
+  | { unavailable: true; reason: string };
+
+export interface ApplicationEnvironmentDetail {
+  id: string;
+  projectId?: string;
+  key?: 'uat';
+  name: string;
+  namespace?: string;
+  status?: string;
+  currentVersionId?: string;
+  desiredVersionId?: string;
+  officeHost?: string;
+  createdAt: string;
+  updatedAt: string;
+  currentVersion?: EnvironmentVersionView;
+  desiredVersion?: EnvironmentVersionView;
+  runtime: EnvironmentRuntimeView;
+  urls: { office?: string; public?: string };
+}
+
+export type AccessRole = 'tester' | 'viewer';
+
+export interface AccessGrantView {
+  id: string;
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  role: AccessRole;
+  status: 'active' | 'revoked' | 'expired';
+  /** What the grant means now: a grant still `active` on record but past its time is expired. */
+  effectiveStatus: 'active' | 'expired' | 'revoked';
+  createdAt: string;
+  expiresAt?: string;
+  revokedAt?: string;
+}
+
+export type PublicExposureState = 'pending' | 'active' | 'expired' | 'revoked';
+
+/** The latest exposure request of an environment, without any token or cookie material. */
+export interface PublicExposureView {
+  id: string;
+  state: PublicExposureState;
+  publicHost: string;
+  tls: boolean;
+  requestedAt: string;
+  requestedByName?: string;
+  approvedAt?: string;
+  approvedByName?: string;
+  revokedAt?: string;
+  revokedByName?: string;
+  expiresAt?: string;
+}
+
+export interface EnvironmentAccess {
+  canManage: boolean;
+  callerAccess: { access: 'denied' } | { access: 'granted'; role: AccessRole; expiresAt?: string };
+  grants: AccessGrantView[];
+  publicExposure: PublicExposureView | null;
+}
+
+/** A signed share link. It is shown once and kept nowhere on the client. */
+export interface ShareLink {
+  url: string;
+  jti: string;
+  expiresIn: number;
+}

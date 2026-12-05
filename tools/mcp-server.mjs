@@ -28,6 +28,41 @@ const inputShapes = {
   migration_status: idOnly,
   migration_retry: idOnly,
   migration_rollback: idOnly,
+  workspace_register: {
+    projectId: z.string().min(1),
+    environmentId: z.string().min(1),
+    name: z.string().min(1),
+    rootReference: z.string().min(1),
+    defaultDockerfile: z.string().optional(),
+  },
+  delivery_create: {
+    workspaceId: z.string().min(1),
+    config: z.record(z.any()),
+    tag: z.string().optional(),
+    source: z.object({
+      kind: z.literal('git'),
+      repository: z.string().min(1),
+      commitSha: z.string().regex(/^[0-9a-f]{40}$/, 'commitSha must be a full 40-character git commit SHA'),
+      // A store name the runner resolves locally; never a credential value.
+      credentialRef: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/).optional(),
+      dockerfile: z.string().min(1).optional(),
+      target: z.string().min(1).optional(),
+    }).optional(),
+  },
+  delivery_status: idOnly,
+  delivery_cancel: idOnly,
+  delivery_retry: idOnly,
+  delivery_rollback: idOnly,
+  environment_status: idOnly,
+  environment_restart: idOnly,
+  environment_stop: idOnly,
+  environment_start: idOnly,
+  environment_logs: idOnly,
+  environment_access_get: {},
+  environment_access_request: {
+    id: z.string().min(1),
+    publicHost: z.string().min(1),
+  },
 };
 
 export function createTeamworkMcpServer() {

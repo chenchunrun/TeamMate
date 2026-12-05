@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-export const AGENT_CLIENTS = ['codex', 'zcode', 'kimi-code', 'generic'];
+export const AGENT_CLIENTS = ['codex', 'zcode', 'claude-code', 'kimi-code', 'generic'];
 
 export const toolDefinitions = [
   { name: 'migration_inventory', description: '只读盘点 Docker 应用并创建迁移运行单', inputSchema: { type: 'object', required: ['projectId', 'environmentId', 'namespace', 'sourceReference'] } },
@@ -11,6 +11,19 @@ export const toolDefinitions = [
   { name: 'migration_status', description: '查询迁移或 Operation 当前状态', inputSchema: { type: 'object', required: ['id'] } },
   { name: 'migration_retry', description: '在策略允许时恢复失败的迁移', inputSchema: { type: 'object', required: ['id'] } },
   { name: 'migration_rollback', description: '提交管理员迁移回滚操作', inputSchema: { type: 'object', required: ['id'] } },
+  { name: 'workspace_register', description: '注册工作区以用于交付流水线', inputSchema: { type: 'object', required: ['projectId', 'environmentId', 'name', 'rootReference'] } },
+  { name: 'delivery_create', description: '为工作区创建新的交付运行；可选 source.kind=git 从白名单仓库的完整提交 SHA 构建', inputSchema: { type: 'object', required: ['workspaceId', 'config'] } },
+  { name: 'delivery_status', description: '查询交付运行当前状态', inputSchema: { type: 'object', required: ['id'] } },
+  { name: 'delivery_cancel', description: '取消进行中的交付运行', inputSchema: { type: 'object', required: ['id'] } },
+  { name: 'delivery_retry', description: '在策略允许时重试失败的交付运行', inputSchema: { type: 'object', required: ['id'] } },
+  { name: 'delivery_rollback', description: '将交付回滚到上一个已验证版本', inputSchema: { type: 'object', required: ['id'] } },
+  { name: 'environment_status', description: '查询应用环境当前状态', inputSchema: { type: 'object', required: ['id'] } },
+  { name: 'environment_restart', description: '重启应用环境到已验证版本', inputSchema: { type: 'object', required: ['id'] } },
+  { name: 'environment_stop', description: '停止应用环境', inputSchema: { type: 'object', required: ['id'] } },
+  { name: 'environment_start', description: '启动应用环境', inputSchema: { type: 'object', required: ['id'] } },
+  { name: 'environment_logs', description: '获取应用环境日志', inputSchema: { type: 'object', required: ['id'] } },
+  { name: 'environment_access_get', description: '获取当前用户可见的应用环境及授权状态', inputSchema: { type: 'object', required: [] } },
+  { name: 'environment_access_request', description: '为指定应用环境提交公网 Exposure 访问申请', inputSchema: { type: 'object', required: ['id', 'publicHost'] } },
 ];
 
 const SECRET_FIELDS = new Set(['token', 'password', 'credential', 'authorization', 'kubeconfig', 'secretvalue', 'secret_value']);
@@ -57,7 +70,10 @@ export async function callApi({ baseUrl, token, path, method = 'GET', body, idem
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload.success === false) {
     throw new AgentToolError(payload.error || `API ${response.status}`, {
-      code: 'upstream_error', status: response.status, details: payload.data,
+      // A stable code from the server says why the request was refused.
+      code: typeof payload.code === 'string' ? payload.code : 'upstream_error',
+      status: response.status,
+      details: payload.data,
     });
   }
   return sanitizeForTransport(payload.data);

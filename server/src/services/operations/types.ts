@@ -1,4 +1,4 @@
-export type AgentClientType = 'codex' | 'zcode' | 'kimi-code' | 'generic';
+export type AgentClientType = 'codex' | 'zcode' | 'claude-code' | 'kimi-code' | 'generic';
 
 export interface BindingSessionRecord {
   id: string;
@@ -35,7 +35,7 @@ export type OperationStatus =
   | 'failed'
   | 'cancelled';
 
-export type OperationType = 'docker.inventory' | 'image.push' | 'migration.apply' | 'migration.verify';
+export type OperationType = 'docker.inventory' | 'image.build' | 'image.build.git' | 'image.push' | 'migration.apply' | 'migration.verify';
 
 export interface Operation {
   id: string;
@@ -45,6 +45,7 @@ export interface Operation {
   environmentId?: string;
   executionTarget: 'agent' | 'server';
   migrationRunId?: string;
+  deliveryRunId?: string;
   status: OperationStatus;
   request: Record<string, unknown>;
   requestHash: string;
@@ -101,7 +102,97 @@ export interface IdempotencyRecord {
   requestHash: string;
   operationId?: string;
   migrationRunId?: string;
+  deliveryRunId?: string;
   createdAt: string;
+}
+
+export interface Workspace {
+  id: string;
+  projectId: string;
+  environmentId: string;
+  name: string;
+  rootReference: string;
+  defaultDockerfile: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  revokedAt?: string;
+}
+
+export interface ApplicationEnvironment {
+  id: string;
+  workspaceId?: string;
+  projectId?: string;
+  name: string;
+  kind?: string;
+  key?: 'uat';
+  namespace?: string;
+  target?: Record<string, unknown>;
+  status?: string;
+  currentVersionId?: string;
+  desiredVersionId?: string;
+  officeHost?: string;
+  publicExposureId?: string;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnvironmentVersion {
+  id: string;
+  environmentId: string;
+  workspaceId?: string;
+  deliveryId?: string;
+  image: string;
+  imageDigest?: string;
+  tag: string;
+  sourceRevision?: string;
+  status: string;
+  target?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt?: string;
+  verifiedAt?: string;
+}
+
+/**
+ * Where a delivery builds from. Every new run records one; runs created
+ * before sources existed carry none and keep their historical persisted shape.
+ * A `git` source names a credential in the runner's local store and never
+ * holds the credential itself.
+ */
+export type DeliverySource =
+  | { kind: 'workspace'; workspaceId: string; environmentId: string; revision?: string }
+  | { kind: 'git'; repository: string; commitSha: string; credentialRef?: string };
+
+export interface DeliveryBuildInfo {
+  provider: 'agent-docker' | 'git-runner';
+  dockerfile: string;
+  target?: string;
+}
+
+export interface DeliveryRun {
+  id: string;
+  workspaceId: string;
+  environmentId: string;
+  versionId: string;
+  projectId?: string;
+  status: string;
+  stage?: string;
+  requestHash: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+  buildOperationId?: string;
+  pushOperationId?: string;
+  pushTaskId?: string;
+  tag?: string;
+  config?: Record<string, unknown>;
+  source?: DeliverySource;
+  build?: DeliveryBuildInfo;
+  /** Set when the run redeploys the version of an earlier delivery instead of building. */
+  rollbackOfDeliveryId?: string;
+  error?: { code: string; message: string; retryable: boolean };
 }
 
 export interface ReliableOperationsState {
@@ -111,4 +202,8 @@ export interface ReliableOperationsState {
   operations: Operation[];
   migrationRuns: MigrationRun[];
   idempotencyRecords: IdempotencyRecord[];
+  workspaces: Workspace[];
+  applicationEnvironments: ApplicationEnvironment[];
+  environmentVersions: EnvironmentVersion[];
+  deliveryRuns: DeliveryRun[];
 }

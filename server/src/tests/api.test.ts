@@ -1,6 +1,10 @@
 import request from 'supertest';
 import { app, shutdownServer } from '../index';
+import { loopbackServer } from './loopbackServer';
 import { store } from '../services/store';
+
+// One server for this file, bound to the loopback address only.
+const testServer = loopbackServer(app);
 
 function getCookieValue(cookies: string[] | string | undefined, name: string) {
   const prefix = `${name}=`;
@@ -18,7 +22,7 @@ describe('API Endpoints', () => {
 
   describe('Health Check', () => {
     it('should return health status', async () => {
-      const response = await request(app).get('/health');
+      const response = await request(testServer).get('/health');
       expect(response.status).toBe(200);
       expect(response.body.status).toBe('ok');
     });
@@ -26,7 +30,7 @@ describe('API Endpoints', () => {
 
   describe('Authentication', () => {
     it('should login with valid credentials', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
 
@@ -37,7 +41,7 @@ describe('API Endpoints', () => {
     });
 
     it('should reject invalid credentials', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'wrong@company.com', password: 'wrong' });
 
@@ -46,7 +50,7 @@ describe('API Endpoints', () => {
     });
 
     it('should register new user', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/auth/register')
         .send({
           name: 'Test User',
@@ -59,11 +63,11 @@ describe('API Endpoints', () => {
     });
 
     it('should return current user by token', async () => {
-      const loginResponse = await request(app)
+      const loginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
 
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/auth/me')
         .set('Authorization', `Bearer ${loginResponse.body.data.token}`);
 
@@ -73,14 +77,14 @@ describe('API Endpoints', () => {
     });
 
     it('should update current user profile', async () => {
-      const loginResponse = await request(app)
+      const loginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
       const token = loginResponse.body.data.token;
 
       const nextName = `张三-${Date.now()}`;
       const nextAvatar = `https://api.dicebear.com/7.x/avataaars/svg?seed=${Date.now()}`;
-      const updateResponse = await request(app)
+      const updateResponse = await request(testServer)
         .put('/api/users/me')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -94,7 +98,7 @@ describe('API Endpoints', () => {
       expect(updateResponse.body.data.avatar).toBe(nextAvatar);
       expect(updateResponse.body.data).not.toHaveProperty('password');
 
-      const meResponse = await request(app)
+      const meResponse = await request(testServer)
         .get('/api/users/me')
         .set('Authorization', `Bearer ${token}`);
       expect(meResponse.status).toBe(200);
@@ -104,14 +108,14 @@ describe('API Endpoints', () => {
     });
 
     it('should refresh access token with valid refresh token and rotate refresh token', async () => {
-      const loginResponse = await request(app)
+      const loginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
 
       const initialRefreshToken = getCookieValue(loginResponse.headers['set-cookie'], 'auth_refresh_token');
       expect(typeof initialRefreshToken).toBe('string');
 
-      const refreshResponse = await request(app)
+      const refreshResponse = await request(testServer)
         .post('/api/auth/refresh')
         .set('Cookie', [`auth_refresh_token=${initialRefreshToken}`])
         .send({});
@@ -127,13 +131,13 @@ describe('API Endpoints', () => {
 
   describe('Dashboard', () => {
     it('should return dashboard stats', async () => {
-      const loginResponse = await request(app)
+      const loginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
 
       const token = loginResponse.body.data.token;
 
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/monitor/dashboard')
         .set('Authorization', `Bearer ${token}`);
 
@@ -163,19 +167,19 @@ describe('API Endpoints', () => {
     let developerToken: string;
 
     beforeAll(async () => {
-      const loginResponse = await request(app)
+      const loginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
       token = loginResponse.body.data.token;
 
-      const developerLoginResponse = await request(app)
+      const developerLoginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'lisi@company.com', password: 'demo123' });
       developerToken = developerLoginResponse.body.data.token;
     });
 
     it('should list images', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/images')
         .set('Authorization', `Bearer ${token}`);
 
@@ -185,13 +189,13 @@ describe('API Endpoints', () => {
     });
 
     it('should get single image', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/images')
         .set('Authorization', `Bearer ${token}`);
 
       const imageId = response.body.data[0].id;
 
-      const imageResponse = await request(app)
+      const imageResponse = await request(testServer)
         .get(`/api/images/${imageId}`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -200,7 +204,7 @@ describe('API Endpoints', () => {
     });
 
     it('should create and fetch image push task', async () => {
-      const createResponse = await request(app)
+      const createResponse = await request(testServer)
         .post('/api/images/push')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -217,13 +221,13 @@ describe('API Endpoints', () => {
 
       const taskId = createResponse.body.data.id;
 
-      let taskResponse = await request(app)
+      let taskResponse = await request(testServer)
         .get(`/api/images/push-tasks/${taskId}`)
         .set('Authorization', `Bearer ${token}`);
 
       for (let attempt = 0; attempt < 10 && ['queued', 'running'].includes(taskResponse.body.data.status); attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 50));
-        taskResponse = await request(app)
+        taskResponse = await request(testServer)
           .get(`/api/images/push-tasks/${taskId}`)
           .set('Authorization', `Bearer ${token}`);
       }
@@ -235,7 +239,7 @@ describe('API Endpoints', () => {
     });
 
     it('should list image push tasks', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/images/push-tasks')
         .set('Authorization', `Bearer ${token}`);
 
@@ -245,7 +249,7 @@ describe('API Endpoints', () => {
     });
 
     it('should run image push precheck', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/images/push/precheck')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -271,13 +275,13 @@ describe('API Endpoints', () => {
         targetTag: 'v9.9.10',
       };
 
-      const firstResponse = await request(app)
+      const firstResponse = await request(testServer)
         .post('/api/images/push')
         .set('Authorization', `Bearer ${token}`)
         .set('Idempotency-Key', idempotencyKey)
         .send(payload);
 
-      const secondResponse = await request(app)
+      const secondResponse = await request(testServer)
         .post('/api/images/push')
         .set('Authorization', `Bearer ${token}`)
         .set('Idempotency-Key', idempotencyKey)
@@ -290,7 +294,7 @@ describe('API Endpoints', () => {
     });
 
     it('should complete image push approval workflow from developer request to admin approve', async () => {
-      const createRequestResponse = await request(app)
+      const createRequestResponse = await request(testServer)
         .post('/api/images/push-requests')
         .set('Authorization', `Bearer ${developerToken}`)
         .send({
@@ -306,7 +310,7 @@ describe('API Endpoints', () => {
       expect(createRequestResponse.body.data.status).toBe('pending');
 
       const requestId = createRequestResponse.body.data.id;
-      const approveResponse = await request(app)
+      const approveResponse = await request(testServer)
         .post(`/api/images/push-requests/${requestId}/approve`)
         .set('Authorization', `Bearer ${token}`)
         .send({ comment: 'ok' });
@@ -323,19 +327,19 @@ describe('API Endpoints', () => {
     let developerToken: string;
 
     beforeAll(async () => {
-      const loginResponse = await request(app)
+      const loginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
       token = loginResponse.body.data.token;
 
-      const developerLoginResponse = await request(app)
+      const developerLoginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'lisi@company.com', password: 'demo123' });
       developerToken = developerLoginResponse.body.data.token;
     });
 
     it('should list deployments', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
 
@@ -345,7 +349,7 @@ describe('API Endpoints', () => {
     });
 
     it('should create deployment', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/deployments')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -365,7 +369,7 @@ describe('API Endpoints', () => {
     });
 
     it('should auto-generate office ingress host when ingress is enabled without host', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/deployments')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -387,7 +391,7 @@ describe('API Endpoints', () => {
     });
 
     it('should reject non-office ingress host', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/deployments')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -420,13 +424,13 @@ describe('API Endpoints', () => {
         env: {},
       };
 
-      const firstResponse = await request(app)
+      const firstResponse = await request(testServer)
         .post('/api/deployments')
         .set('Authorization', `Bearer ${token}`)
         .set('Idempotency-Key', idempotencyKey)
         .send(payload);
 
-      const secondResponse = await request(app)
+      const secondResponse = await request(testServer)
         .post('/api/deployments')
         .set('Authorization', `Bearer ${token}`)
         .set('Idempotency-Key', idempotencyKey)
@@ -439,13 +443,13 @@ describe('API Endpoints', () => {
     });
 
     it('should restart deployment', async () => {
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
 
       const deploymentId = listResponse.body.data[0].id;
 
-      const response = await request(app)
+      const response = await request(testServer)
         .post(`/api/deployments/${deploymentId}/restart`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -454,12 +458,12 @@ describe('API Endpoints', () => {
     });
 
     it('should return deployment events', async () => {
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
 
       const deploymentId = listResponse.body.data[0].id;
-      const response = await request(app)
+      const response = await request(testServer)
         .get(`/api/deployments/${deploymentId}/events`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -472,20 +476,20 @@ describe('API Endpoints', () => {
     });
 
     it('should run deployment release precheck', async () => {
-      const deploymentList = await request(app)
+      const deploymentList = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
       const deploymentId = deploymentList.body.data[0].id;
       const currentImage = deploymentList.body.data[0].image;
 
-      const imagesResponse = await request(app)
+      const imagesResponse = await request(testServer)
         .get('/api/images')
         .set('Authorization', `Bearer ${token}`);
       const candidateImage =
         imagesResponse.body.data.find((item: { fullName: string }) => item.fullName !== currentImage)?.fullName
         || `${currentImage}-missing`;
 
-      const response = await request(app)
+      const response = await request(testServer)
         .post(`/api/deployments/${deploymentId}/release-precheck`)
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -499,12 +503,12 @@ describe('API Endpoints', () => {
     });
 
     it('should evaluate deployment anomalies with suggested actions', async () => {
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
 
       const deploymentId = listResponse.body.data[0].id;
-      const response = await request(app)
+      const response = await request(testServer)
         .get(`/api/monitor/anomalies/${deploymentId}`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -517,13 +521,13 @@ describe('API Endpoints', () => {
     });
 
     it('should complete deployment governance flow (request, approve, changelog, rollback)', async () => {
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
 
       const deploymentId = listResponse.body.data[0].id;
       const currentImage = listResponse.body.data[0].image;
-      const imagesResponse = await request(app)
+      const imagesResponse = await request(testServer)
         .get('/api/images')
         .set('Authorization', `Bearer ${token}`);
       const targetImage =
@@ -531,7 +535,7 @@ describe('API Endpoints', () => {
 
       expect(targetImage).toBeTruthy();
 
-      const requestResponse = await request(app)
+      const requestResponse = await request(testServer)
         .post(`/api/deployments/${deploymentId}/release-requests`)
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -545,7 +549,7 @@ describe('API Endpoints', () => {
 
       const releaseRequestId = requestResponse.body.data.id;
 
-      const approveResponse = await request(app)
+      const approveResponse = await request(testServer)
         .post(`/api/deployments/release-requests/${releaseRequestId}/approve`)
         .set('Authorization', `Bearer ${token}`)
         .send({ comment: 'ok' });
@@ -555,7 +559,7 @@ describe('API Endpoints', () => {
       expect(approveResponse.body.data.request.status).toBe('approved');
       expect(approveResponse.body.data.deployment.image).toBe(targetImage);
 
-      const observationResponse = await request(app)
+      const observationResponse = await request(testServer)
         .get(`/api/deployments/${deploymentId}/release-observation`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -564,7 +568,7 @@ describe('API Endpoints', () => {
       expect(observationResponse.body.data).toHaveProperty('status');
       expect(['in_progress', 'stable', 'unstable', 'rolled_back']).toContain(observationResponse.body.data.status);
 
-      const changeLogResponse = await request(app)
+      const changeLogResponse = await request(testServer)
         .get(`/api/deployments/${deploymentId}/change-log`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -578,7 +582,7 @@ describe('API Endpoints', () => {
       expect(Array.isArray(changeLogResponse.body.data.items)).toBe(true);
       expect(changeLogResponse.body.data.items.length).toBeGreaterThan(0);
 
-      const rollbackCandidatesResponse = await request(app)
+      const rollbackCandidatesResponse = await request(testServer)
         .get(`/api/deployments/${deploymentId}/rollback-candidates`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -586,7 +590,7 @@ describe('API Endpoints', () => {
       expect(rollbackCandidatesResponse.body.success).toBe(true);
       expect(Array.isArray(rollbackCandidatesResponse.body.data)).toBe(true);
 
-      const rollbackResponse = await request(app)
+      const rollbackResponse = await request(testServer)
         .post(`/api/deployments/${deploymentId}/rollback`)
         .set('Authorization', `Bearer ${token}`)
         .send({});
@@ -597,14 +601,14 @@ describe('API Endpoints', () => {
     });
 
     it('should reject release request with same target image as current image', async () => {
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
 
       const deploymentId = listResponse.body.data[0].id;
       const currentImage = listResponse.body.data[0].image;
 
-      const response = await request(app)
+      const response = await request(testServer)
         .post(`/api/deployments/${deploymentId}/release-requests`)
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -618,20 +622,20 @@ describe('API Endpoints', () => {
     });
 
     it('should forbid non-admin to approve release request', async () => {
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
 
       const deploymentId = listResponse.body.data[0].id;
       const currentImage = listResponse.body.data[0].image;
-      const imagesResponse = await request(app)
+      const imagesResponse = await request(testServer)
         .get('/api/images')
         .set('Authorization', `Bearer ${token}`);
       const targetImage =
         imagesResponse.body.data.find((item: { fullName: string }) => item.fullName !== currentImage)?.fullName;
       expect(targetImage).toBeTruthy();
 
-      const requestResponse = await request(app)
+      const requestResponse = await request(testServer)
         .post(`/api/deployments/${deploymentId}/release-requests`)
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -642,7 +646,7 @@ describe('API Endpoints', () => {
       expect(requestResponse.status).toBe(201);
 
       const releaseRequestId = requestResponse.body.data.id;
-      const approveResponse = await request(app)
+      const approveResponse = await request(testServer)
         .post(`/api/deployments/release-requests/${releaseRequestId}/approve`)
         .set('Authorization', `Bearer ${developerToken}`)
         .send({ comment: 'attempt by developer' });
@@ -652,12 +656,12 @@ describe('API Endpoints', () => {
     });
 
     it('should forbid non-admin to rollback deployment', async () => {
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
 
       const deploymentId = listResponse.body.data[0].id;
-      const rollbackResponse = await request(app)
+      const rollbackResponse = await request(testServer)
         .post(`/api/deployments/${deploymentId}/rollback`)
         .set('Authorization', `Bearer ${developerToken}`)
         .send({});
@@ -667,12 +671,12 @@ describe('API Endpoints', () => {
     });
 
     it('should support change-log filtering and pagination from server side', async () => {
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
 
       const deploymentId = listResponse.body.data[0].id;
-      const response = await request(app)
+      const response = await request(testServer)
         .get(`/api/deployments/${deploymentId}/change-log`)
         .query({
           operator: '张三',
@@ -694,12 +698,12 @@ describe('API Endpoints', () => {
     });
 
     it('should support release request filtering and pagination from server side', async () => {
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
 
       const deploymentId = listResponse.body.data[0].id;
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/deployments/release-requests')
         .query({
           deploymentId,
@@ -720,12 +724,12 @@ describe('API Endpoints', () => {
     });
 
     it('should create deployment audit export task and download artifact', async () => {
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
 
       const deploymentId = listResponse.body.data[0].id;
-      const createResponse = await request(app)
+      const createResponse = await request(testServer)
         .post(`/api/deployments/${deploymentId}/audit-export-tasks`)
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -739,13 +743,13 @@ describe('API Endpoints', () => {
       expect(createResponse.body.data.filters.template).toBe('summary');
 
       const taskId = createResponse.body.data.id;
-      let taskResponse = await request(app)
+      let taskResponse = await request(testServer)
         .get(`/api/deployments/audit-export-tasks/${taskId}`)
         .set('Authorization', `Bearer ${token}`);
 
       for (let attempt = 0; attempt < 10 && ['queued', 'running'].includes(taskResponse.body.data.status); attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 30));
-        taskResponse = await request(app)
+        taskResponse = await request(testServer)
           .get(`/api/deployments/audit-export-tasks/${taskId}`)
           .set('Authorization', `Bearer ${token}`);
       }
@@ -758,7 +762,7 @@ describe('API Endpoints', () => {
       expect(taskResponse.body.data.artifactDigest).toHaveLength(64);
       expect(typeof taskResponse.body.data.artifactSizeBytes).toBe('number');
 
-      const downloadResponse = await request(app)
+      const downloadResponse = await request(testServer)
         .get(`/api/deployments/audit-export-tasks/${taskId}/download`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -768,7 +772,7 @@ describe('API Endpoints', () => {
       expect(downloadResponse.text).toContain('# deployment-ops-audits');
       expect(downloadResponse.headers['x-audit-artifact-sha256']).toBe(taskResponse.body.data.artifactDigest);
 
-      const taskListResponse = await request(app)
+      const taskListResponse = await request(testServer)
         .get('/api/deployments/audit-export-tasks')
         .query({
           deploymentId,
@@ -790,14 +794,14 @@ describe('API Endpoints', () => {
     let token: string;
 
     beforeAll(async () => {
-      const loginResponse = await request(app)
+      const loginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
       token = loginResponse.body.data.token;
     });
 
     it('should return cluster info', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/k8s/cluster')
         .set('Authorization', `Bearer ${token}`);
 
@@ -808,7 +812,7 @@ describe('API Endpoints', () => {
     });
 
     it('should return namespaces', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/k8s/namespaces')
         .set('Authorization', `Bearer ${token}`);
 
@@ -818,7 +822,7 @@ describe('API Endpoints', () => {
     });
 
     it('should return pods for a namespace', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/k8s/namespaces/production/pods')
         .set('Authorization', `Bearer ${token}`);
 
@@ -828,12 +832,12 @@ describe('API Endpoints', () => {
     });
 
     it('should return pod logs for a namespace pod', async () => {
-      const podsResponse = await request(app)
+      const podsResponse = await request(testServer)
         .get('/api/k8s/namespaces/production/pods')
         .set('Authorization', `Bearer ${token}`);
 
       const podName = podsResponse.body.data[0].name;
-      const response = await request(app)
+      const response = await request(testServer)
         .get(`/api/k8s/namespaces/production/pods/${podName}/logs`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -844,7 +848,7 @@ describe('API Endpoints', () => {
     });
 
     it('should return k8s diagnostics', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/k8s/diagnostics')
         .set('Authorization', `Bearer ${token}`);
 
@@ -860,14 +864,14 @@ describe('API Endpoints', () => {
     let token: string;
 
     beforeAll(async () => {
-      const loginResponse = await request(app)
+      const loginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
       token = loginResponse.body.data.token;
     });
 
     it('should create environment binding package', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/environments/binding-package')
         .set('Authorization', `Bearer ${token}`)
         .send({ deviceName: 'MacBook-Pro-zhangsan' });
@@ -880,12 +884,12 @@ describe('API Endpoints', () => {
     });
 
     it('should bind environment with token', async () => {
-      const packageResponse = await request(app)
+      const packageResponse = await request(testServer)
         .post('/api/environments/binding-package')
         .set('Authorization', `Bearer ${token}`)
         .send({ deviceName: 'DESKTOP-LISI' });
 
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/environments/bind-with-token')
         .send({
           token: packageResponse.body.data.token,
@@ -904,12 +908,12 @@ describe('API Endpoints', () => {
     });
 
     it('should accept environment heartbeat', async () => {
-      const packageResponse = await request(app)
+      const packageResponse = await request(testServer)
         .post('/api/environments/binding-package')
         .set('Authorization', `Bearer ${token}`)
         .send({ deviceName: 'WORKSTATION-01' });
 
-      const bindResponse = await request(app)
+      const bindResponse = await request(testServer)
         .post('/api/environments/bind-with-token')
         .send({
           token: packageResponse.body.data.token,
@@ -917,7 +921,7 @@ describe('API Endpoints', () => {
           ipAddress: '192.168.1.189',
         });
 
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/environments/heartbeat')
         .send({
           environmentId: bindResponse.body.data.environment.id,
@@ -958,12 +962,12 @@ describe('API Endpoints', () => {
     });
 
     it('should redact existing heartbeat credentials and rotate them explicitly', async () => {
-      const packageResponse = await request(app)
+      const packageResponse = await request(testServer)
         .post('/api/environments/binding-package')
         .set('Authorization', `Bearer ${token}`)
         .send({ deviceName: 'GUIDE-ENV-01' });
 
-      const bindResponse = await request(app)
+      const bindResponse = await request(testServer)
         .post('/api/environments/bind-with-token')
         .send({
           token: packageResponse.body.data.token,
@@ -972,7 +976,7 @@ describe('API Endpoints', () => {
         });
 
       const environmentId = bindResponse.body.data.environment.id;
-      const response = await request(app)
+      const response = await request(testServer)
         .get(`/api/environments/${environmentId}/heartbeat-guide`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -990,7 +994,7 @@ describe('API Endpoints', () => {
       expect(response.body.data.agentCommand).toBe('');
       expect(JSON.stringify(response.body.data)).not.toContain(bindResponse.body.data.heartbeat.token);
 
-      const rotated = await request(app)
+      const rotated = await request(testServer)
         .post(`/api/environments/${environmentId}/agent-token/rotate`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -1000,12 +1004,12 @@ describe('API Endpoints', () => {
     });
 
     it('should run heartbeat diagnostics for environment', async () => {
-      const packageResponse = await request(app)
+      const packageResponse = await request(testServer)
         .post('/api/environments/binding-package')
         .set('Authorization', `Bearer ${token}`)
         .send({ deviceName: 'DIAG-ENV-01' });
 
-      const bindResponse = await request(app)
+      const bindResponse = await request(testServer)
         .post('/api/environments/bind-with-token')
         .send({
           token: packageResponse.body.data.token,
@@ -1014,7 +1018,7 @@ describe('API Endpoints', () => {
         });
 
       const environmentId = bindResponse.body.data.environment.id;
-      const response = await request(app)
+      const response = await request(testServer)
         .post(`/api/environments/${environmentId}/heartbeat-diagnostics`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -1032,14 +1036,14 @@ describe('API Endpoints', () => {
     let token: string;
 
     beforeAll(async () => {
-      const loginResponse = await request(app)
+      const loginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
       token = loginResponse.body.data.token;
     });
 
     it('should return harbor projects', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/harbor/projects')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1049,12 +1053,12 @@ describe('API Endpoints', () => {
     });
 
     it('should return repositories for a harbor project', async () => {
-      const projectsResponse = await request(app)
+      const projectsResponse = await request(testServer)
         .get('/api/harbor/projects')
         .set('Authorization', `Bearer ${token}`);
 
       const projectId = projectsResponse.body.data[0].id;
-      const response = await request(app)
+      const response = await request(testServer)
         .get(`/api/harbor/projects/${projectId}/repositories`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -1064,7 +1068,7 @@ describe('API Endpoints', () => {
     });
 
     it('should return harbor diagnostics', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/harbor/diagnostics')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1080,14 +1084,14 @@ describe('API Endpoints', () => {
     let token: string;
 
     beforeAll(async () => {
-      const loginResponse = await request(app)
+      const loginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
       token = loginResponse.body.data.token;
     });
 
     it('should return runtime provider status', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/platform/runtime')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1101,7 +1105,7 @@ describe('API Endpoints', () => {
     });
 
     it('should run provider self-check', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/platform/self-check')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1113,7 +1117,7 @@ describe('API Endpoints', () => {
     });
 
     it('should run platform preflight', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/platform/preflight')
         .set('Authorization', `Bearer ${token}`)
         .send({ enableWrite: false });
@@ -1127,12 +1131,12 @@ describe('API Endpoints', () => {
     });
 
     it('should list and download platform preflight history', async () => {
-      await request(app)
+      await request(testServer)
         .post('/api/platform/preflight')
         .set('Authorization', `Bearer ${token}`)
         .send({ enableWrite: false });
 
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/platform/preflight-history?limit=5&status=passed&requestedBy=%E5%BC%A0%E4%B8%89')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1142,7 +1146,7 @@ describe('API Endpoints', () => {
       expect(listResponse.body.data.length).toBeGreaterThan(0);
 
       const recordId = listResponse.body.data[0].id;
-      const downloadResponse = await request(app)
+      const downloadResponse = await request(testServer)
         .get(`/api/platform/preflight-history/${recordId}/download`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -1152,16 +1156,16 @@ describe('API Endpoints', () => {
     });
 
     it('should compare two platform preflight history records', async () => {
-      await request(app)
+      await request(testServer)
         .post('/api/platform/preflight')
         .set('Authorization', `Bearer ${token}`)
         .send({ enableWrite: false });
-      await request(app)
+      await request(testServer)
         .post('/api/platform/preflight')
         .set('Authorization', `Bearer ${token}`)
         .send({ enableWrite: false });
 
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/platform/preflight-history?limit=2')
         .set('Authorization', `Bearer ${token}`);
       expect(listResponse.status).toBe(200);
@@ -1169,7 +1173,7 @@ describe('API Endpoints', () => {
 
       const leftId = listResponse.body.data[1].id;
       const rightId = listResponse.body.data[0].id;
-      const compareResponse = await request(app)
+      const compareResponse = await request(testServer)
         .get(`/api/platform/preflight-history/compare?leftId=${leftId}&rightId=${rightId}`)
         .set('Authorization', `Bearer ${token}`);
 
@@ -1182,18 +1186,18 @@ describe('API Endpoints', () => {
     });
 
     it('should create and update preflight remediation ticket', async () => {
-      await request(app)
+      await request(testServer)
         .post('/api/platform/preflight')
         .set('Authorization', `Bearer ${token}`)
         .send({ enableWrite: false });
 
-      const historyResponse = await request(app)
+      const historyResponse = await request(testServer)
         .get('/api/platform/preflight-history?limit=1')
         .set('Authorization', `Bearer ${token}`);
       expect(historyResponse.status).toBe(200);
       const preflightRecordId = historyResponse.body.data[0].id;
 
-      const createResponse = await request(app)
+      const createResponse = await request(testServer)
         .post('/api/platform/preflight-tickets')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -1209,14 +1213,14 @@ describe('API Endpoints', () => {
       expect(createResponse.body.data.status).toBe('open');
       const ticketId = createResponse.body.data.id;
 
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/platform/preflight-tickets?status=open')
         .set('Authorization', `Bearer ${token}`);
       expect(listResponse.status).toBe(200);
       expect(Array.isArray(listResponse.body.data)).toBe(true);
       expect(listResponse.body.data.some((item: { id: string }) => item.id === ticketId)).toBe(true);
 
-      const updateResponse = await request(app)
+      const updateResponse = await request(testServer)
         .patch(`/api/platform/preflight-tickets/${ticketId}/status`)
         .set('Authorization', `Bearer ${token}`)
         .send({ status: 'done' });
@@ -1224,7 +1228,7 @@ describe('API Endpoints', () => {
       expect(updateResponse.body.data.status).toBe('done');
       expect(Array.isArray(updateResponse.body.data.activities)).toBe(true);
 
-      const commentResponse = await request(app)
+      const commentResponse = await request(testServer)
         .post(`/api/platform/preflight-tickets/${ticketId}/comments`)
         .set('Authorization', `Bearer ${token}`)
         .send({ comment: '已完成验证，待复测' });
@@ -1232,7 +1236,7 @@ describe('API Endpoints', () => {
       expect(commentResponse.body.data.activities[0].action).toBe('commented');
       expect(commentResponse.body.data.activities[0].comment).toContain('待复测');
 
-      const slaResponse = await request(app)
+      const slaResponse = await request(testServer)
         .get('/api/platform/preflight-tickets/sla')
         .set('Authorization', `Bearer ${token}`);
       expect(slaResponse.status).toBe(200);
@@ -1243,7 +1247,7 @@ describe('API Endpoints', () => {
     });
 
     it('should return network closure report', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/platform/network-closure')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1255,7 +1259,7 @@ describe('API Endpoints', () => {
     });
 
     it('should return network audit report', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/platform/network-audit')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1266,7 +1270,7 @@ describe('API Endpoints', () => {
     });
 
     it('should download office-only platform ingress manifest', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/platform/office-ingress-manifest/download')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1278,7 +1282,7 @@ describe('API Endpoints', () => {
     });
 
     it('should apply office-only platform ingress resources', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/platform/office-ingress/deploy')
         .set('Authorization', `Bearer ${token}`)
         .send({});
@@ -1294,7 +1298,7 @@ describe('API Endpoints', () => {
     });
 
     it('should verify office-only platform ingress resources', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/platform/office-ingress/verify')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1310,14 +1314,14 @@ describe('API Endpoints', () => {
     let token: string;
 
     beforeAll(async () => {
-      const loginResponse = await request(app)
+      const loginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
       token = loginResponse.body.data.token;
     });
 
     it('should return team projects', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/permissions/projects')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1327,7 +1331,7 @@ describe('API Endpoints', () => {
 
     it('should create and delete a team project', async () => {
       const suffix = Date.now();
-      const createResponse = await request(app)
+      const createResponse = await request(testServer)
         .post('/api/permissions/projects')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -1341,7 +1345,7 @@ describe('API Endpoints', () => {
       expect(createResponse.body.data.name).toBe(`测试项目-${suffix}`);
       expect(createResponse.body.data.harborProjectId).toBe(`perm-proj-${suffix}`);
 
-      const deleteResponse = await request(app)
+      const deleteResponse = await request(testServer)
         .delete(`/api/permissions/projects/${createResponse.body.data.id}`)
         .set('Authorization', `Bearer ${token}`);
       expect(deleteResponse.status).toBe(200);
@@ -1349,7 +1353,7 @@ describe('API Endpoints', () => {
     });
 
     it('should return role definitions', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/permissions/roles')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1361,7 +1365,7 @@ describe('API Endpoints', () => {
     });
 
     it('should return harbor access report', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/permissions/harbor-access')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1373,14 +1377,14 @@ describe('API Endpoints', () => {
     });
 
     it('should evaluate harbor access by user/project/action', async () => {
-      const projectsResponse = await request(app)
+      const projectsResponse = await request(testServer)
         .get('/api/permissions/projects')
         .set('Authorization', `Bearer ${token}`);
 
       const targetProject = projectsResponse.body.data[0];
       const targetUserId = targetProject.members[0];
 
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/permissions/harbor-access/check')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -1397,12 +1401,12 @@ describe('API Endpoints', () => {
     });
 
     it('should invite user and add to project with invite mail workflow', async () => {
-      const projectsResponse = await request(app)
+      const projectsResponse = await request(testServer)
         .get('/api/permissions/projects')
         .set('Authorization', `Bearer ${token}`);
       const targetProject = projectsResponse.body.data[0];
 
-      const inviteResponse = await request(app)
+      const inviteResponse = await request(testServer)
         .post('/api/permissions/users')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -1421,20 +1425,20 @@ describe('API Endpoints', () => {
       expect(['smtp', 'mock']).toContain(inviteResponse.body.data.mailMode);
       expect(typeof inviteResponse.body.message).toBe('string');
 
-      const projectDetailResponse = await request(app)
+      const projectDetailResponse = await request(testServer)
         .get(`/api/permissions/projects/${targetProject.id}`)
         .set('Authorization', `Bearer ${token}`);
       expect(projectDetailResponse.status).toBe(200);
       expect(projectDetailResponse.body.success).toBe(true);
       expect(projectDetailResponse.body.data.members.includes(inviteResponse.body.data.id)).toBe(true);
 
-      const invitationDetailResponse = await request(app)
+      const invitationDetailResponse = await request(testServer)
         .get(`/api/auth/invitations/${inviteResponse.body.data.inviteToken}`);
       expect(invitationDetailResponse.status).toBe(200);
       expect(invitationDetailResponse.body.success).toBe(true);
       expect(invitationDetailResponse.body.data.email).toBe(inviteResponse.body.data.email);
 
-      const acceptResponse = await request(app)
+      const acceptResponse = await request(testServer)
         .post(`/api/auth/invitations/${inviteResponse.body.data.inviteToken}/accept`)
         .send({
           name: inviteResponse.body.data.name,
@@ -1444,7 +1448,7 @@ describe('API Endpoints', () => {
       expect(acceptResponse.body.success).toBe(true);
       expect(acceptResponse.body.data).toHaveProperty('token');
 
-      const loginWithInvitePasswordResponse = await request(app)
+      const loginWithInvitePasswordResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: inviteResponse.body.data.email, password: 'Invite1234!!' });
       expect(loginWithInvitePasswordResponse.status).toBe(200);
@@ -1453,10 +1457,10 @@ describe('API Endpoints', () => {
 
     it('should add and remove project member', async () => {
       const [projectsResponse, usersResponse] = await Promise.all([
-        request(app)
+        request(testServer)
           .get('/api/permissions/projects')
           .set('Authorization', `Bearer ${token}`),
-        request(app)
+        request(testServer)
           .get('/api/users')
           .set('Authorization', `Bearer ${token}`),
       ]);
@@ -1469,7 +1473,7 @@ describe('API Endpoints', () => {
       );
       expect(nonMember).toBeDefined();
 
-      const addResponse = await request(app)
+      const addResponse = await request(testServer)
         .post(`/api/permissions/projects/${targetProject.id}/members`)
         .set('Authorization', `Bearer ${token}`)
         .send({ userId: nonMember.id });
@@ -1477,7 +1481,7 @@ describe('API Endpoints', () => {
       expect(addResponse.body.success).toBe(true);
       expect(addResponse.body.data.members.includes(nonMember.id)).toBe(true);
 
-      const removeResponse = await request(app)
+      const removeResponse = await request(testServer)
         .delete(`/api/permissions/projects/${targetProject.id}/members/${nonMember.id}`)
         .set('Authorization', `Bearer ${token}`);
       expect(removeResponse.status).toBe(200);
@@ -1491,12 +1495,12 @@ describe('API Endpoints', () => {
     let deploymentId: string;
 
     beforeAll(async () => {
-      const loginResponse = await request(app)
+      const loginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
       token = loginResponse.body.data.token;
 
-      const deploymentsResponse = await request(app)
+      const deploymentsResponse = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
       deploymentId = deploymentsResponse.body.data[0].id;
@@ -1513,7 +1517,7 @@ describe('API Endpoints', () => {
     }
 
     it('should return activity logs', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/monitor/activities')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1523,7 +1527,7 @@ describe('API Endpoints', () => {
     });
 
     it('should reject client-created activity logs', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/monitor/activities')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -1546,7 +1550,7 @@ describe('API Endpoints', () => {
         type: 'warning',
       });
 
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/monitor/activities?limit=10&resource=platform-ingress&type=warning')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1568,7 +1572,7 @@ describe('API Endpoints', () => {
         type: 'warning',
       });
 
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/monitor/ops-audits')
         .query({
           deploymentId,
@@ -1585,7 +1589,7 @@ describe('API Endpoints', () => {
       expect(listResponse.body.data.items.length).toBeGreaterThan(0);
       expect(listResponse.body.data.items[0].actionType).toBe('restart');
 
-      const exportResponse = await request(app)
+      const exportResponse = await request(testServer)
         .get('/api/monitor/ops-audits/export')
         .query({
           deploymentId,
@@ -1609,7 +1613,7 @@ describe('API Endpoints', () => {
         type: 'warning',
       });
 
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/monitor/audit-digest-verifications')
         .query({
           deploymentId,
@@ -1628,7 +1632,7 @@ describe('API Endpoints', () => {
       expect(listResponse.body.data.items[0].result).toBe('failed');
       expect(listResponse.body.data.items[0].taskId).toBe(taskId);
 
-      const exportResponse = await request(app)
+      const exportResponse = await request(testServer)
         .get('/api/monitor/audit-digest-verifications/export')
         .query({
           deploymentId,
@@ -1665,7 +1669,7 @@ describe('API Endpoints', () => {
         type: 'warning',
       });
 
-      const dashboardResponse = await request(app)
+      const dashboardResponse = await request(testServer)
         .get('/api/monitor/dashboard')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1698,7 +1702,7 @@ describe('API Endpoints', () => {
         type: 'warning',
       });
 
-      const listResponse = await request(app)
+      const listResponse = await request(testServer)
         .get('/api/monitor/audit-digest-alerts?status=open&limit=10')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1708,14 +1712,14 @@ describe('API Endpoints', () => {
       expect(listResponse.body.data.length).toBeGreaterThan(0);
       const alertId = listResponse.body.data[0].id;
 
-      const handleResponse = await request(app)
+      const handleResponse = await request(testServer)
         .post(`/api/monitor/audit-digest-alerts/${alertId}/handle`)
         .set('Authorization', `Bearer ${token}`);
       expect(handleResponse.status).toBe(200);
       expect(handleResponse.body.success).toBe(true);
       expect(handleResponse.body.data.status).toBe('handled');
 
-      const handledListResponse = await request(app)
+      const handledListResponse = await request(testServer)
         .get('/api/monitor/audit-digest-alerts?status=handled&limit=10')
         .set('Authorization', `Bearer ${token}`);
       expect(handledListResponse.status).toBe(200);
@@ -1724,7 +1728,7 @@ describe('API Endpoints', () => {
         item.id === alertId && item.status === 'handled'
       )).toBe(true);
 
-      const reopenResponse = await request(app)
+      const reopenResponse = await request(testServer)
         .post(`/api/monitor/audit-digest-alerts/${alertId}/reopen`)
         .set('Authorization', `Bearer ${token}`);
       expect(reopenResponse.status).toBe(200);
@@ -1738,19 +1742,19 @@ describe('API Endpoints', () => {
     let deploymentId: string;
 
     beforeAll(async () => {
-      const loginResponse = await request(app)
+      const loginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhangsan@company.com', password: 'demo123' });
       token = loginResponse.body.data.token;
 
-      const deploymentsResponse = await request(app)
+      const deploymentsResponse = await request(testServer)
         .get('/api/deployments')
         .set('Authorization', `Bearer ${token}`);
       deploymentId = deploymentsResponse.body.data[0].id;
     });
 
     it('should return notifications', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/monitor/notifications')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1761,7 +1765,7 @@ describe('API Endpoints', () => {
     });
 
     it('should aggregate release rollback alerts by deployment', async () => {
-      await request(app)
+      await request(testServer)
         .post('/api/monitor/activities')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -1772,7 +1776,7 @@ describe('API Endpoints', () => {
           type: 'warning',
         });
 
-      await request(app)
+      await request(testServer)
         .post('/api/monitor/activities')
         .set('Authorization', `Bearer ${token}`)
         .send({
@@ -1783,7 +1787,7 @@ describe('API Endpoints', () => {
           type: 'warning',
         });
 
-      const response = await request(app)
+      const response = await request(testServer)
         .get('/api/monitor/release-alerts?limit=5')
         .set('Authorization', `Bearer ${token}`);
 
@@ -1802,19 +1806,19 @@ describe('API Endpoints', () => {
     let developerToken: string;
 
     beforeAll(async () => {
-      const viewerLoginResponse = await request(app)
+      const viewerLoginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'zhaoliu@company.com', password: 'demo123' });
       viewerToken = viewerLoginResponse.body.data.token;
 
-      const developerLoginResponse = await request(app)
+      const developerLoginResponse = await request(testServer)
         .post('/api/auth/login')
         .send({ email: 'lisi@company.com', password: 'demo123' });
       developerToken = developerLoginResponse.body.data.token;
     });
 
     it('should forbid viewer from triggering platform self-check', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/platform/self-check')
         .set('Authorization', `Bearer ${viewerToken}`);
 
@@ -1823,7 +1827,7 @@ describe('API Endpoints', () => {
     });
 
     it('should forbid viewer from creating image push task', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/images/push')
         .set('Authorization', `Bearer ${viewerToken}`)
         .send({
@@ -1838,7 +1842,7 @@ describe('API Endpoints', () => {
     });
 
     it('should allow developer to trigger platform self-check', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/platform/self-check')
         .set('Authorization', `Bearer ${developerToken}`);
 
@@ -1847,7 +1851,7 @@ describe('API Endpoints', () => {
     });
 
     it('should forbid developer from applying office ingress resources', async () => {
-      const response = await request(app)
+      const response = await request(testServer)
         .post('/api/platform/office-ingress/deploy')
         .set('Authorization', `Bearer ${developerToken}`)
         .send({});

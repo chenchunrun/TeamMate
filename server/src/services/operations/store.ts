@@ -15,6 +15,10 @@ function emptyState(): ReliableOperationsState {
     operations: [],
     migrationRuns: [],
     idempotencyRecords: [],
+    workspaces: [],
+    applicationEnvironments: [],
+    environmentVersions: [],
+    deliveryRuns: [],
   };
 }
 
@@ -38,6 +42,10 @@ function parseState(raw: string): ReliableOperationsState {
   return {
     ...state,
     bindingSessions: Array.isArray(state.bindingSessions) ? state.bindingSessions : [],
+    workspaces: Array.isArray(state.workspaces) ? state.workspaces : [],
+    applicationEnvironments: Array.isArray(state.applicationEnvironments) ? state.applicationEnvironments : [],
+    environmentVersions: Array.isArray(state.environmentVersions) ? state.environmentVersions : [],
+    deliveryRuns: Array.isArray(state.deliveryRuns) ? state.deliveryRuns : [],
   } as ReliableOperationsState;
 }
 

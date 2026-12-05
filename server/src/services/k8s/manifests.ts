@@ -217,6 +217,26 @@ export function validateDeploymentManifestBundle(
     };
   }
 
+export function resourceIdentity(document: Record<string, unknown>): string {
+  const metadata = (document.metadata || {}) as { name?: string; namespace?: string };
+  return `${document.kind}:${metadata.namespace || 'default'}:${metadata.name || ''}`;
+}
+
+export function remainingManifest(
+  manifest: string,
+  applied: Array<{ kind: string; namespace: string; name: string; action?: string }>
+): string {
+  const completed = new Set(applied.map((item) => `${item.kind}:${item.namespace}:${item.name}`));
+  const KIND_ORDER = ['Namespace', 'Secret', 'ConfigMap', 'PersistentVolumeClaim', 'Deployment', 'Service', 'Job', 'Ingress'];
+  return YAML.parseAllDocuments(manifest)
+    .map((document) => document.toJSON() as Record<string, unknown> | null)
+    .filter((document): document is Record<string, unknown> => Boolean(document))
+    .filter((document) => !completed.has(resourceIdentity(document)))
+    .sort((left, right) => KIND_ORDER.indexOf(String(left.kind)) - KIND_ORDER.indexOf(String(right.kind)))
+    .map((document) => YAML.stringify(document))
+    .join('---\n');
+}
+
 export async function runDeploymentHealthChecks(ctx: K8sContext, 
     deploymentIds: string[],
     options: { waitForReady?: boolean; timeoutMs?: number; intervalMs?: number } = {}

@@ -23,6 +23,7 @@ export interface CreateOperationInput {
   environmentId?: string;
   executionTarget: 'agent' | 'server';
   migrationRunId?: string;
+  deliveryRunId?: string;
   request: Record<string, unknown>;
   createdBy: string;
   idempotencyKey?: string;
@@ -117,6 +118,7 @@ export class OperationOrchestrator {
         environmentId: input.environmentId,
         executionTarget: input.executionTarget,
         migrationRunId: input.migrationRunId,
+        deliveryRunId: input.deliveryRunId,
         status: 'queued',
         request: clone(input.request),
         requestHash,
@@ -297,6 +299,20 @@ export class OperationOrchestrator {
         operation.status = 'recovery_pending';
         this.touch(operation);
       }
+      return clone(operation);
+    });
+  }
+
+  cancelOperation(id: string): Operation {
+    return this.store.update((state) => {
+      const operation = this.requireOperation(state.operations, id);
+      if (isTerminal(operation.status) || operation.status === 'cancelled') {
+        return clone(operation);
+      }
+      operation.status = 'cancelled';
+      operation.completedAt = new Date(this.now()).toISOString();
+      operation.leaseExpiresAt = undefined;
+      this.touch(operation);
       return clone(operation);
     });
   }

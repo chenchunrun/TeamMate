@@ -2,7 +2,15 @@ import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { join } from 'path';
 import { loadDocument, saveDocument } from './persistence/documentStore';
 import { store } from './store';
-import type { AuthUser } from '../types';
+import type { ApiTokenScope, AuthUser } from '../types';
+
+const ALLOWED_SCOPES: ApiTokenScope[] = [
+  'workspace:write',
+  'delivery:write',
+  'environment:read',
+  'environment:operate',
+  'access:request',
+];
 
 export interface ApiTokenRecord {
   id: string;
@@ -14,6 +22,9 @@ export interface ApiTokenRecord {
   createdAt: string;
   lastUsedAt?: string;
   revokedAt?: string;
+  scopes?: ApiTokenScope[];
+  projectIds?: string[];
+  clientType?: string;
 }
 
 type ApiTokenState = { version: 1; tokens: ApiTokenRecord[] };
@@ -44,11 +55,40 @@ export class ApiTokenService {
     );
   }
 
-  create(input: { userId: string; name: string; expiresInDays?: number }) {
+  create(input: {
+    userId: string;
+    name: string;
+    expiresInDays?: number;
+    scopes?: ApiTokenScope[];
+    projectIds?: string[];
+    clientType?: string;
+  }) {
     const expiresInDays = input.expiresInDays ?? 90;
     if (!input.name.trim()) throw new Error('Token name is required');
     if (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 365) {
       throw new Error('Token expiry must be between 1 and 365 days');
+    }
+    if (input.scopes !== undefined) {
+      if (!Array.isArray(input.scopes) || input.scopes.some((scope) => !ALLOWED_SCOPES.includes(scope))) {
+        throw new Error('Invalid token scopes');
+      }
+    }
+    if (input.projectIds !== undefined) {
+      if (
+        !Array.isArray(input.projectIds)
+        || input.projectIds.some((id) => typeof id !== 'string' || !id.trim())
+      ) {
+        throw new Error('Invalid project ids');
+      }
+    }
+    if (input.clientType !== undefined) {
+      if (
+        typeof input.clientType !== 'string'
+        || input.clientType.length > 64
+        || !/^[a-zA-Z0-9_-]+$/.test(input.clientType)
+      ) {
+        throw new Error('Invalid client type');
+      }
     }
     const user = store.getUserById(input.userId);
     if (!user) throw new Error('User not found');
@@ -63,6 +103,9 @@ export class ApiTokenService {
       createdAt: now.toISOString(),
       expiresAt: new Date(now.getTime() + expiresInDays * 24 * 60 * 60 * 1000).toISOString(),
     };
+    if (input.scopes !== undefined) record.scopes = input.scopes;
+    if (input.projectIds !== undefined) record.projectIds = input.projectIds;
+    if (input.clientType !== undefined) record.clientType = input.clientType;
     const state = this.load();
     state.tokens.unshift(record);
     this.save(state);
@@ -80,7 +123,7 @@ export class ApiTokenService {
       record.lastUsedAt = new Date(Date.now()).toISOString();
       this.save(state);
     }
-    return {
+    const authUser: AuthUser = {
       id: current.id,
       email: current.email,
       name: current.name,
@@ -88,6 +131,14 @@ export class ApiTokenService {
       avatar: current.avatar,
       sessionVersion: current.sessionVersion,
     };
+    if (record.scopes !== undefined || record.projectIds !== undefined || record.clientType !== undefined) {
+      authUser.apiToken = {
+        scopes: record.scopes,
+        projectIds: record.projectIds,
+        clientType: record.clientType,
+      };
+    }
+    return authUser;
   }
 
   list(): Array<Omit<ApiTokenRecord, 'tokenHash'>> {

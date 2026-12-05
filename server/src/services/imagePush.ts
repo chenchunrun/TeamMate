@@ -222,6 +222,19 @@ class ImagePushService {
     this.taskListener?.(task);
   }
 
+  /** The project as the registry knows it, when the registry is real; nothing is asked behind mocks. */
+  private async findProjectInRegistry(targetProject: string) {
+    if (harborService.getRuntimeStatus().provider !== 'real') return undefined;
+    try {
+      return (await harborService.listProjects()).find(
+        (item) => item.id === targetProject || item.name === targetProject
+      );
+    } catch {
+      // A registry that cannot answer leaves the check to the catalog's verdict.
+      return undefined;
+    }
+  }
+
   async runPushPrecheck(input: {
     sourceImage: string;
     targetProject: string;
@@ -265,9 +278,12 @@ class ImagePushService {
         : '目标标签格式不合法',
     });
 
-    const project = store.getHarborProjects().find(
+    const catalogued = store.getHarborProjects().find(
       (item) => item.id === input.targetProject || item.name === input.targetProject
     );
+    // The platform's catalog is a fixed list; a project created in the registry
+    // since is still there to push to.
+    const project = catalogued || (await this.findProjectInRegistry(input.targetProject));
     checks.push({
       id: 'target-project',
       name: 'Harbor 目标项目',

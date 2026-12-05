@@ -24,13 +24,17 @@ import harborRoutes from './routes/harbor';
 import k8sRoutes from './routes/k8s';
 import platformRoutes from './routes/platform';
 import migrationRoutes from './routes/migrations';
+import workspaceRoutes from './routes/workspaces';
+import deliveryRoutes from './routes/deliveries';
+import applicationEnvironmentRoutes from './routes/applicationEnvironments';
+import accessRoutes from './routes/access';
 import { harborService } from './services/harbor';
 import { k8sService } from './services/k8s';
 import { monitorService } from './services/monitor';
 import { imagePushService } from './services/imagePush';
 import { store } from './services/store';
 import { canAccessProject } from './services/accessControl';
-import { validateSecurityConfiguration } from './services/securityConfig';
+import { validateSecurityConfiguration, trustProxySetting } from './services/securityConfig';
 import { readinessCache } from './services/readinessCache';
 import { requestMetricsService } from './services/requestMetrics';
 import type { AuthUser } from './types';
@@ -38,11 +42,15 @@ import type { AuthUser } from './types';
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
 import { agentGateway } from './services/agentGateway';
+import { deliveryService } from './services/delivery/service';
 import { operationOrchestrator } from './services/operations/orchestrator';
 
 import { authMiddleware, verifyAccessToken } from './middleware/auth';
 
 const app = express();
+// A forwarded address is believed only for a proxy the operator named; a caller
+// that reaches the API directly cannot choose the address its limits count by.
+app.set('trust proxy', trustProxySetting(process.env.TRUST_PROXY));
 validateSecurityConfiguration(process.env);
 const server = createServer(app);
 const wss = new WebSocketServer({ server, maxPayload: 64 * 1024, perMessageDeflate: false });
@@ -50,7 +58,10 @@ const wss = new WebSocketServer({ server, maxPayload: 64 * 1024, perMessageDefla
 const PORT = process.env.PORT || 3001;
 const HOST = process.env.HOST || '0.0.0.0';
 const ENVIRONMENT_STATUS_SWEEP_INTERVAL_MS = 60 * 1000;
+// How often deliveries that are not finished are moved along by themselves.
+const DELIVERY_PROGRESS_INTERVAL_MS = Number(process.env.DELIVERY_PROGRESS_INTERVAL_MS) || 2000;
 let environmentStatusSweepTimer: NodeJS.Timeout | undefined;
+let deliveryProgressTimer: NodeJS.Timeout | undefined;
 
 function isAllowedCorsOrigin(origin: string | undefined) {
   const isProduction = process.env.NODE_ENV === 'production';
@@ -140,7 +151,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
 }));
 
 // Body parsing middleware
@@ -233,6 +244,8 @@ authRouter.use('/register', registerLimiter);
 authRouter.use('/refresh', refreshLimiter);
 authRouter.use(authRoutes);
 app.use('/api/auth', authRouter);
+// Office forward-auth authorize endpoint reads its own session before global auth middleware.
+app.use('/api/access', accessRoutes);
 app.use('/api/environments', environmentPublicRoutes);
 app.use('/api/users', authMiddleware, userRoutes);
 app.use('/api/environments', authMiddleware, environmentRoutes);
@@ -244,6 +257,9 @@ app.use('/api/harbor', authMiddleware, harborRoutes);
 app.use('/api/k8s', authMiddleware, k8sRoutes);
 app.use('/api/platform', authMiddleware, platformRoutes);
 app.use('/api/migrations', authMiddleware, migrationRoutes);
+app.use('/api/workspaces', authMiddleware, workspaceRoutes);
+app.use('/api/deliveries', authMiddleware, deliveryRoutes);
+app.use('/api/application-environments', authMiddleware, applicationEnvironmentRoutes);
 
 // WebSocket connection for real-time updates
 interface WSClient {
@@ -474,6 +490,10 @@ export async function shutdownServer() {
     clearInterval(environmentStatusSweepTimer);
     environmentStatusSweepTimer = undefined;
   }
+  if (deliveryProgressTimer) {
+    clearInterval(deliveryProgressTimer);
+    deliveryProgressTimer = undefined;
+  }
 
   clients.forEach((client) => {
     try {
@@ -508,9 +528,16 @@ if (process.env.NODE_ENV !== 'test') {
     }
   }, ENVIRONMENT_STATUS_SWEEP_INTERVAL_MS);
 
+  deliveryProgressTimer = setInterval(() => {
+    void deliveryService.progressPending();
+  }, DELIVERY_PROGRESS_INTERVAL_MS);
+
   server.listen(Number(PORT), HOST, () => {
     void operationOrchestrator.recoverOperations()
       .then(() => imagePushService.restoreOperations())
+      // Deliveries that were not finished when the process stopped continue
+      // from the stage their persisted state shows.
+      .then(() => deliveryService.progressPending())
       .catch((error) => {
         console.error(`[operations] startup recovery failed: ${error instanceof Error ? error.message : String(error)}`);
       });

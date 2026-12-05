@@ -73,7 +73,7 @@ describe('WebSocket and Agent security', () => {
       ['zhangsan@company.com', (value: string) => { adminToken = value; }],
       ['zhaoliu@company.com', (value: string) => { viewerToken = value; }],
     ] as const) {
-      const login = await request(app).post('/api/auth/login').send({ email, password: 'demo123' });
+      const login = await request(server).post('/api/auth/login').send({ email, password: 'demo123' });
       if (login.status !== 200) {
         throw new Error(`Login setup failed for ${email}: ${login.status} ${JSON.stringify(login.body)} users=${store.getUsers().map((user) => user.email).join(',')}`);
       }
@@ -91,7 +91,7 @@ describe('WebSocket and Agent security', () => {
     const environment = store.createDevEnvironment({
       userId: '1', deviceName: 'ws-security-agent', ipAddress: '10.0.0.8', associatedTools: [],
     });
-    const guide = await request(app)
+    const guide = await request(server)
       .get(`/api/environments/${environment.id}/heartbeat-guide`)
       .set('Authorization', `Bearer ${adminToken}`);
 
@@ -127,7 +127,7 @@ describe('WebSocket and Agent security', () => {
     await sleep(30);
 
     const taskPromise = waitMessage(agent, (value) => value.type === 'operation_assigned');
-    const push = await request(app)
+    const push = await request(server)
       .post('/api/images/push-requests')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
@@ -152,7 +152,7 @@ describe('WebSocket and Agent security', () => {
     }));
     await sleep(100);
 
-    let taskResponse = await request(app)
+    let taskResponse = await request(server)
       .get(`/api/images/push-tasks/${taskId}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(taskResponse.body.data.status).not.toBe('succeeded');
@@ -169,7 +169,7 @@ describe('WebSocket and Agent security', () => {
     }));
     for (let attempt = 0; attempt < 30; attempt += 1) {
       await sleep(30);
-      taskResponse = await request(app)
+      taskResponse = await request(server)
         .get(`/api/images/push-tasks/${taskId}`)
         .set('Authorization', `Bearer ${adminToken}`);
       if (taskResponse.body.data.status === 'succeeded') break;
@@ -186,7 +186,7 @@ describe('WebSocket and Agent security', () => {
       error: 'duplicate',
     }));
     await sleep(30);
-    taskResponse = await request(app)
+    taskResponse = await request(server)
       .get(`/api/images/push-tasks/${taskId}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(taskResponse.body.data.status).toBe('succeeded');
