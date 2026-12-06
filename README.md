@@ -141,7 +141,7 @@ node tools/agent-adapter.mjs \
 | 客户端 | `--client` / `TEAMWORK_AGENT_CLIENT` | 验证范围 |
 | --- | --- | --- |
 | Codex | `codex` | 协议与权限测试通过；实机操作未验证 |
-| ZCode | `zcode` | 同上 |
+| ZCode | `zcode` | 2026-12-06 实机验证通过：作为构建执行者（`--agent-type zcode` 的工作站 Agent，真实 docker build/push）与经受控接口的发起者（`client=zcode` 的 workspace_register → delivery_create → delivery_status → environment_stop），在真实 Harbor + kind 上 82 秒完成 build→push→deploy→verify 全链路 |
 | Claude Code | `claude-code` | 同上 |
 | Kimi Code | `kimi-code`（`kimi` 为别名） | 同上 |
 
@@ -204,7 +204,8 @@ node tools/delivery-uat-smoke.mjs --allow-mock --keep     # 只检查脚本自�
 | 旧版本保活、失败版本不替换当前版本 | 失败版本不替换当前版本已在真实集群验证（坏版本在 verify 阶段失败，当前版本不变，环境转为 `degraded`）；滚动更新期间的保活需要办公网地址，未验证 |
 | Git 构建 | 未验证：需要 Runner、白名单仓库和凭据 |
 | 公网 Exposure | 集群侧入口未实现，未验证 |
-| Codex / ZCode / Claude Code / Kimi Code | 协议测试通过；实机操作未验证 |
+| Codex / Claude Code / Kimi Code | 协议测试通过；实机操作未验证 |
+| ZCode | 2026-12-06 实机验证通过（真实 Harbor + kind）：工作站 Agent 以 zcode 类型真实执行构建与推送，ZCode 经受控接口（`client=zcode`）发起并跟踪交付、停止环境，82 秒走完 build→push→deploy→verify |
 
 ## 可靠性与真实迁移验收
 
@@ -609,7 +610,7 @@ ENABLE_DEMO_USERS=false
 - 后端 TypeScript 构建已通过：`npm --prefix server run build`
 - 后端 API Jest 已通过：`npm --prefix server test -- --runInBand`
 - 真实环境 readiness 仍需以 `acceptance:real-env-check`、`preflight-real`、`acceptance:real-ready*` 报告为准
-- 编码代理交付与固定 UAT 环境：服务端 Jest、前端构建与 Playwright 通过；2026-12-05 在真实 Harbor + kind 上以 `--without-ingress` 通过端到端冒烟，经办公网地址的访问、Git 构建、公网 Exposure 和厂商客户端仍未验证，范围见“编码代理交付与固定 UAT 环境 → 验收”
+- 编码代理交付与固定 UAT 环境：服务端 Jest、前端构建与 Playwright 通过；2026-12-05 在真实 Harbor + kind 上以 `--without-ingress` 通过端到端冒烟；2026-12-06 ZCode 实机验证通过（构建执行 + 受控接口发起，见“真实验证范围”）。经办公网地址的访问、Git 构建、公网 Exposure 和其余厂商客户端（Codex / Claude Code / Kimi Code）仍未验证，范围见“编码代理交付与固定 UAT 环境 → 验收”
 
 ## 联调 Checklist
 
