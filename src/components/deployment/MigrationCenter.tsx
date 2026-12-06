@@ -85,7 +85,7 @@ export function MigrationCenter({ onClose }: { onClose?: () => void }) {
               onChange={(event) => {
                 const value = event.target.value;
                 setProjectId(value);
-                setNamespace(projects.find((item) => item.id === value)?.namespaces[0] || '');
+                setNamespace(projects.find((item) => item.id === value)?.namespaces?.[0] || '');
               }}
             >
               <option value="">请选择项目</option>

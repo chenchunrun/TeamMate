@@ -217,25 +217,34 @@ function App() {
 
   return (
     <div className="min-h-screen bg-[#2a2c38] grid-pattern relative overflow-x-hidden">
-      {/* Particle Background */}
-      <ParticleBackground />
-      
-      {/* Noise Overlay */}
-      <div className="noise-overlay" />
-      
-      {/* Sidebar */}
-      <Sidebar />
-      
-      {/* Header */}
-      <Header />
-      
-      {/* Main Content */}
-      <MainContent />
-
-      {isBootstrapping && (
-        <div className="fixed bottom-6 right-6 z-[60] rounded-xl border border-[#474951] bg-[#1f2129]/95 px-4 py-3 text-sm text-white shadow-2xl">
-          正在同步平台数据...
+      {/* Nothing of the signed-in app shows until the session question is
+          answered: rendering the shell first is what made it flash before the
+          login screen covered it on a signed-out visit. */}
+      {isBootstrapping ? (
+        <div className="flex min-h-screen items-center justify-center">
+          <div className="rounded-2xl border border-[#474951] bg-[#1f2129]/80 px-6 py-4 text-sm text-[#d5d5d5]">
+            正在启动平台...
+          </div>
         </div>
+      ) : currentUser ? (
+        <>
+          {/* Particle Background */}
+          <ParticleBackground />
+
+          {/* Noise Overlay */}
+          <div className="noise-overlay" />
+
+          {/* Sidebar */}
+          <Sidebar />
+
+          {/* Header */}
+          <Header />
+
+          {/* Main Content */}
+          <MainContent />
+        </>
+      ) : (
+        <LoginScreen onLoginSuccess={() => window.location.reload()} />
       )}
 
       {bootstrapError && (
@@ -258,10 +267,6 @@ function App() {
             立即重试
           </button>
         </div>
-      ) : null}
-
-      {!isBootstrapping && !currentUser ? (
-        <LoginScreen onLoginSuccess={() => window.location.reload()} />
       ) : null}
     </div>
   );

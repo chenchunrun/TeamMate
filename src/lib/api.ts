@@ -198,7 +198,12 @@ export const api = {
     try {
       await request<User>('/auth/me');
       return 'cookie-auth';
-    } catch {
+    } catch (error) {
+      // A network failure is not "no session": masking it makes a stopped
+      // backend look like a login prompt, and swallows the cause.
+      if (error instanceof Error && error.message.includes('无法连接平台服务')) {
+        throw error;
+      }
       throw new Error('AUTH_REQUIRED');
     }
   },

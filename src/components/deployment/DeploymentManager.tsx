@@ -2953,7 +2953,7 @@ export function DeploymentManager() {
                     setFormData({
                       ...formData,
                       projectId: value,
-                      namespace: project?.namespaces[0] || '',
+                      namespace: project?.namespaces?.[0] || '',
                       imageId: '',
                       image: '',
                       tag: '',

@@ -75,14 +75,19 @@ async function loginViaApi(page: Page) {
 
 test.describe('TeamMate AI Platform E2E Tests', () => {
   test.beforeEach(async ({ page }) => {
+    // The shell renders only after the session is proven — the app no longer
+    // begins with a mock user — so the logged-in chip is awaited, not sampled
+    // in the single frame right after the load event.
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await loginViaApi(page);
       await page.goto(BASE_URL);
-      if (await page.getByRole('button', { name: /张三/ }).first().isVisible()) {
+      try {
+        await expect(page.getByRole('button', { name: /张三/ }).first()).toBeVisible({ timeout: 15_000 });
         return;
+      } catch {
+        cachedAuthCookies = null;
+        await page.context().clearCookies();
       }
-      cachedAuthCookies = null;
-      await page.context().clearCookies();
     }
     throw new Error('Unable to establish authenticated session for E2E test');
   });
@@ -432,8 +437,10 @@ test.describe('API Integration Tests', () => {
 
     await page.goto(BASE_URL);
 
-    // App should still render with mock data
-    await expect(page.locator('aside')).toBeVisible();
+    // With every API call failing the app must not pretend to be signed in
+    // on mock data: it says what failed and offers the login screen.
+    await expect(page.locator('input[type="password"]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('平台初始化失败')).toBeVisible();
   });
 });
 
@@ -450,6 +457,10 @@ test.describe('Accessibility Tests', () => {
   test('should have visible focus indicators', async ({ page }) => {
     await loginViaApi(page);
     await page.goto(BASE_URL);
+
+    // The shell appears once the session is proven; only then is there
+    // anything to focus.
+    await expect(page.locator('aside')).toBeVisible();
 
     // Tab through navigation
     await page.keyboard.press('Tab');

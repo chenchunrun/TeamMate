@@ -120,8 +120,9 @@ interface AppState {
 }
 
 export const useStore = create<AppState>((set) => ({
-  // User State
-  currentUser: mockUsers[0],
+  // User State — null until the session is proven: a signed-out visit must not
+  // begin looking logged-in (it once did, from the mock user below).
+  currentUser: null,
   users: mockUsers,
   setCurrentUser: (user) => set({ currentUser: user }),
   setUsers: (users) => set({ users }),
