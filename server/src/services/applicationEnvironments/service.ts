@@ -11,7 +11,6 @@ import type { ApplicationEnvironment, EnvironmentVersion } from '../operations/t
 import {
   buildStableManifest,
   buildCandidateManifest,
-  buildRestartPatch,
   type UatApplicationConfig,
 } from './manifests';
 import { verifyUatVersion, extractVersionConfig } from './verification';
@@ -483,7 +482,7 @@ export async function getOrCreateUat(input: GetOrCreateUatInput): Promise<Applic
 }
 
 export function createCandidateVersion(input: CreateCandidateVersionInput): EnvironmentVersion {
-  const environment = readEnvironment(input.environmentId);
+  readEnvironment(input.environmentId); // validates the environment exists
   const version: EnvironmentVersion = {
     id: uuidv4(),
     environmentId: input.environmentId,
@@ -628,6 +627,9 @@ export async function stopEnvironment(environmentId: string): Promise<Applicatio
   const namespace = environment.namespace || 'default';
   await stopDeploymentByName(environment.name, namespace);
   await stopDeploymentByName(`${environment.name}-candidate`, namespace);
+  // Draining pods stay Ready (and keep serving the ingress) until their grace
+  // period ends; dropping the service's endpoints cuts the address off at once.
+  await k8sService.detachServiceEndpoints(environment.name, namespace);
   updateEnvironment(environmentId, {
     status: 'stopped',
     desiredVersionId: undefined,
@@ -651,11 +653,22 @@ export async function startEnvironment(environmentId: string): Promise<Applicati
   const actor = systemActor(environment);
   const manifest = buildStableManifest(environment, version, config);
   await applyManifest(environment, version, config, actor, manifest);
-  await ensureDeploymentReady(environment.name, environment.namespace || 'default');
+  const namespace = environment.namespace || 'default';
+  // The manifest's selector patch merges and cannot drop the stop marker on
+  // its own; without this the endpoints stay empty and start cannot verify.
+  await k8sService.attachServiceEndpoints(environment.name, namespace);
+  await ensureDeploymentReady(environment.name, namespace);
   const previousVersion = environment.currentVersionId && environment.currentVersionId !== version.id
     ? readVersion(environment.currentVersionId)
     : undefined;
-  const verify = await verifyUatVersion(environment, version, config, previousVersion);
+  // The manifest apply has just restored the service selector a stop detached,
+  // and the endpoints repopulate a beat later. The version being started was
+  // already verified once, so a transient failure here is timing, not quality.
+  let verify = await verifyUatVersion(environment, version, config, previousVersion);
+  for (let attempt = 0; attempt < 3 && !verify.passed; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    verify = await verifyUatVersion(environment, version, config, previousVersion);
+  }
   if (!verify.passed) {
     updateEnvironment(environment.id, { status: 'blocked' });
     throw new Error(`Start verification failed for environment ${environmentId}`);

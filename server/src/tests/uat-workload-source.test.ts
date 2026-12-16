@@ -118,6 +118,29 @@ describe('where the environment service looks for a workload', () => {
     expect(apply).not.toHaveBeenCalled();
   });
 
+  it('retries the start verification while the service endpoints come back', async () => {
+    const environment = await verifiedEnvironment();
+    await applicationEnvironmentService.stopEnvironment(environment.id);
+    const verify = jest.spyOn(verification, 'verifyUatVersion')
+      .mockResolvedValueOnce({ passed: false, checks: [{ type: 'http', name: environment.name, status: 'failed', detail: 'no endpoints yet' }] })
+      .mockResolvedValue({ passed: true, checks: [] });
+
+    const started = await applicationEnvironmentService.startEnvironment(environment.id);
+
+    expect(started.status).toBe('ready');
+    expect(verify).toHaveBeenCalledTimes(2);
+  });
+
+  it('re-attaches the service endpoints a stop detached when starting again', async () => {
+    const environment = await verifiedEnvironment();
+    await applicationEnvironmentService.stopEnvironment(environment.id);
+    const attach = jest.spyOn(k8sService, 'attachServiceEndpoints').mockResolvedValue(undefined);
+
+    await applicationEnvironmentService.startEnvironment(environment.id);
+
+    expect(attach).toHaveBeenCalledWith(environment.name, environment.namespace);
+  });
+
   it('removes from the cluster the candidate of a version that was verified', async () => {
     const environment = await verifiedEnvironment();
     const v2 = candidate(environment.id, 'delivery-2', 'v2');

@@ -22,7 +22,7 @@ import { getDeploymentById as getDeploymentByIdImpl, getDeploymentEvents as getD
 import { applyPlatformOfficeIngress as applyPlatformOfficeIngressImpl, listIngresses as listIngressesImpl, verifyPlatformOfficeIngress as verifyPlatformOfficeIngressImpl } from './k8s/ingress';
 import { createDeployment as createDeploymentImpl } from './k8s/create';
 import { applyDeploymentManifestBundle as applyDeploymentManifestBundleImpl, runDeploymentHealthChecks as runDeploymentHealthChecksImpl, validateDeploymentManifestBundle as validateDeploymentManifestBundleImpl } from './k8s/manifests';
-import { deleteDeployment as deleteDeploymentImpl, restartDeployment as restartDeploymentImpl, rolloutDeploymentImage as rolloutDeploymentImageImpl, stopDeployment as stopDeploymentImpl, verifyDeploymentRollout as verifyDeploymentRolloutImpl } from './k8s/rollout';
+import { attachServiceEndpoints as attachServiceEndpointsImpl, deleteDeployment as deleteDeploymentImpl, detachServiceEndpoints as detachServiceEndpointsImpl, restartDeployment as restartDeploymentImpl, rolloutDeploymentImage as rolloutDeploymentImageImpl, stopDeployment as stopDeploymentImpl, verifyDeploymentRollout as verifyDeploymentRolloutImpl } from './k8s/rollout';
 import type { ManifestOwnership } from './k8s/policy';
 export type { PlatformOfficeIngressApplyResult, PlatformOfficeIngressVerifyResult } from './k8s/ingress';
 
@@ -128,6 +128,14 @@ class K8sService {
 
   async stopDeployment(id: string): Promise<Deployment | undefined>{
     return stopDeploymentImpl(this.ctx, id);
+  }
+
+  async detachServiceEndpoints(name: string, namespace: string): Promise<void>{
+    return detachServiceEndpointsImpl(this.ctx, name, namespace);
+  }
+
+  async attachServiceEndpoints(name: string, namespace: string): Promise<void>{
+    return attachServiceEndpointsImpl(this.ctx, name, namespace);
   }
 
   async rolloutDeploymentImage(id: string, image: string): Promise<Deployment | undefined>{

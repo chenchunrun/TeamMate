@@ -142,6 +142,24 @@ describe('Public exposure approval and one-time share credentials', () => {
     expect(authorizedResponse.body.data.environmentId).toBe(environment.id);
     expect(authorizedResponse.body.data.access).toBe('granted');
 
+    // The public ingress forwards the browser's method, which is GET, and
+    // rewrites Host to its own auth target while carrying the visitor's
+    // address in X-Original-URL.
+    const authorizedGet = await request(testServer)
+      .get('/api/access/public/authorize')
+      .set('Host', publicHost)
+      .set('Cookie', cookieHeader)
+      .send();
+    expect(authorizedGet.status).toBe(200);
+
+    const rewrittenHost = await request(testServer)
+      .get('/api/access/public/authorize')
+      .set('Host', 'auth.internal:3000')
+      .set('X-Original-URL', `http://${publicHost}/`)
+      .set('Cookie', cookieHeader)
+      .send();
+    expect(rewrittenHost.status).toBe(200);
+
     const wrongHostResponse = await request(testServer)
       .post('/api/access/public/authorize')
       .set('Host', 'other-host.example.com')

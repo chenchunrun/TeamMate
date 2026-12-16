@@ -638,11 +638,18 @@ async function main() {
       await check('the office address serves through the ingress', async () => {
         const protocol = facts.platform?.ingressProtocol === 'https' ? 'https' : 'http';
         office.protocol = protocol;
-        const denied = await ingressGet({ protocol, host: office.host, address: config.ingressAddress, path: '/health' });
-        requireThat(denied.status !== 200, `anonymous request answered ${denied.status}: the office ingress has no forward-auth (PLATFORM_ACCESS_AUTHORIZE_URL)`);
-        const allowed = await ingressGet({ protocol, host: office.host, address: config.ingressAddress, path: '/health', cookie: `auth_token=${sessions.get(config.developerEmail).token}` });
+        // The controller may still be loading the freshly created Ingress (its
+        // default backend answers 404 before that). Wait until the address
+        // really serves, then judge who may reach it.
+        let allowed = { status: 0, body: '' };
+        for (let attempt = 0; attempt < 30 && allowed.status !== 200; attempt += 1) {
+          if (attempt > 0) await sleep(2_000);
+          allowed = await ingressGet({ protocol, host: office.host, address: config.ingressAddress, path: '/health', cookie: `auth_token=${sessions.get(config.developerEmail).token}` }).catch(() => ({ status: 0, body: '' }));
+        }
         requireThat(allowed.status === 200, `request with a session answered ${allowed.status}`);
         requireThat(releaseOf(allowed.body) === first.release, `served release "${releaseOf(allowed.body)}", expected ${first.release}`);
+        const denied = await ingressGet({ protocol, host: office.host, address: config.ingressAddress, path: '/health' });
+        requireThat(denied.status !== 200, `anonymous request answered ${denied.status}: the office ingress has no forward-auth (PLATFORM_ACCESS_AUTHORIZE_URL)`);
         office.reachable = true;
         return `anonymous ${denied.status}, signed-in creator 200, release ${first.release}`;
       });
@@ -717,8 +724,15 @@ async function main() {
       const original = await must(`/deliveries/${firstDetail.id}`, { as: config.developerEmail }, { label: 'first delivery' });
       requireThat(original.status === 'succeeded' && !original.rollbackOfDeliveryId, 'the first delivery was rewritten by the rollback');
       if (!office.reachable) return `delivery ${rollbackDetail.id}; v1 current again`;
-      const answer = await ingressGet({ protocol: office.protocol, host: office.host, address: config.ingressAddress, path: '/health', cookie: `auth_token=${sessions.get(config.developerEmail).token}` });
-      requireThat(answer.status === 200 && releaseOf(answer.body) === first.release, `after the rollback the address answers ${answer.status} with release "${releaseOf(answer.body)}"`);
+      // The endpoint flips to the restored version while the old pods drain, so
+      // like the start check below: sample until the first release comes back.
+      let release = '';
+      for (let attempt = 0; attempt < 30 && release !== first.release; attempt += 1) {
+        if (attempt > 0) await sleep(2_000);
+        const answer = await ingressGet({ protocol: office.protocol, host: office.host, address: config.ingressAddress, path: '/health', cookie: `auth_token=${sessions.get(config.developerEmail).token}` }).catch(() => ({ status: 0, body: '' }));
+        release = answer.status === 200 ? releaseOf(answer.body) : '';
+      }
+      requireThat(release === first.release, `after the rollback the address did not serve ${first.release} again (last saw "${release}")`);
       return `delivery ${rollbackDetail.id}; v1 current and served again`;
     });
 
@@ -727,8 +741,14 @@ async function main() {
       const stopped = await must(`/application-environments/${created.environmentId}/stop`, { method: 'POST', as: config.developerEmail, body: {} }, { label: 'stop' });
       requireThat(stopped.status === 'stopped', `after stop the status is ${stopped.status}`);
       if (office.reachable) {
-        const answer = await ingressGet({ protocol: office.protocol, host: office.host, address: config.ingressAddress, path: '/health', cookie: `auth_token=${sessions.get(config.developerEmail).token}` });
-        requireThat(answer.status !== 200, `the office address still answers ${answer.status} while stopped`);
+        // The endpoint change reaches the balancer a beat after stop answers.
+        let code = 200;
+        for (let attempt = 0; attempt < 15 && code === 200; attempt += 1) {
+          if (attempt > 0) await sleep(1_000);
+          const answer = await ingressGet({ protocol: office.protocol, host: office.host, address: config.ingressAddress, path: '/health', cookie: `auth_token=${sessions.get(config.developerEmail).token}` }).catch(() => ({ status: 0, body: '' }));
+          code = answer.status;
+        }
+        requireThat(code !== 200, `the office address still answers ${code} while stopped`);
       }
       const started = await must(`/application-environments/${created.environmentId}/start`, { method: 'POST', as: config.developerEmail, body: {} }, { label: 'start' });
       requireThat(started.status === 'ready', `after start the status is ${started.status}`);

@@ -193,15 +193,17 @@ node tools/delivery-uat-smoke.mjs --allow-mock --keep     # 只检查脚本自�
 
 集群里没有 Ingress 控制器时加 `--without-ingress`：经办公网地址访问的那一步标为 SKIP 并写明原因，其余步骤照常执行，报告里注明“经 Ingress 的访问未检查”。它不能与 `--with-public-exposure` 同时使用。
 
+`E2E_INGRESS_ADDRESS` 支持写成 `host:port`：办公网地址按 `OFFICE_INGRESS_PROTOCOL`（默认 https）访问控制器的 443，宿主机 80/443 端口被占用或被本机代理劫持时，可以把一个空闲高位端口转发到节点 443 再指向它（本机验收 2026-12-16 用的是 `docker run --network kind -p 127.0.0.1:9443:443 alpine/socat tcp-listen:443,fork,reuseaddr tcp:<kind 节点>:443`，冒烟用 `E2E_INGRESS_ADDRESS=127.0.0.1:9443`；控制器的自签证书由冒烟忽略校验）。
+
 **真实验证范围**
 
 | 项目 | 状态 |
 | --- | --- |
-| 工作区构建 → 推送 → UAT 部署与验证（真实 Harbor + kind） | 2026-12-05 在真实 Harbor + kind 上通过（`--without-ingress`：20 步通过，1 步跳过） |
+| 工作区构建 → 推送 → UAT 部署与验证（真实 Harbor + kind） | 2026-12-16 在真实 Harbor + kind + ingress-nginx 上全量通过（21 步全过、0 跳过；2026-12-05 曾以 `--without-ingress` 通过 20 步 + 1 跳） |
 | Agent 经 WebSocket 领取并执行真实 `docker build` | 已在真实环境验证（真实 Harbor + kind，真实 Agent 与 Docker） |
-| 办公网授权判定：未登录 401、无授权 403、创建者 200 | 已在真实环境验证鉴权接口；经 Ingress 的真实访问未验证：该集群没有 Ingress 控制器 |
-| 回滚、停止/启动 | 已在真实环境验证：回滚后当前版本恢复；停止会把集群里的副本数缩到 0（运行结束时核对），启动后经端口转发的验证通过。没有经办公网地址访问 |
-| 旧版本保活、失败版本不替换当前版本 | 失败版本不替换当前版本已在真实集群验证（坏版本在 verify 阶段失败，当前版本不变，环境转为 `degraded`）；滚动更新期间的保活需要办公网地址，未验证 |
+| 办公网授权判定：未登录 401、无授权 403、创建者 200 | 2026-12-16 经真实 ingress-nginx forward-auth 验证：匿名 302 至登录页、无授权 403、创建者 200 且 release 正确。同轮修复两个 forward-auth 缺陷：authorize 只接受 POST（nginx 子请求沿用浏览器 GET）、不解析 `X-Original-URL`（nginx 会把发往鉴权服务的 Host 改写成鉴权后端地址） |
+| 回滚、停止/启动 | 2026-12-16 经办公网地址验证：回滚后旧版本恢复服务；停止会缩容并摘除 Service 端点选择器（排空中的 pod 仍 Ready，仅缩容不足以让地址下线），地址数秒内下线，启动时恢复选择器并重新验证 |
+| 旧版本保活、失败版本不替换当前版本 | 2026-12-16 在真实办公网地址验证：v2 滚动期间连续探测 0 失败；坏版本在 verify 阶段失败、当前版本不变、环境转 `degraded`，期间同样 0 失败 |
 | Git 构建 | 未验证：需要 Runner、白名单仓库和凭据 |
 | 公网 Exposure | 集群侧入口未实现，未验证 |
 | Codex / Claude Code / Kimi Code | 协议测试通过；实机操作未验证 |
@@ -610,7 +612,7 @@ ENABLE_DEMO_USERS=false
 - 后端 TypeScript 构建已通过：`npm --prefix server run build`
 - 后端 API Jest 已通过：`npm --prefix server test -- --runInBand`
 - 真实环境 readiness 仍需以 `acceptance:real-env-check`、`preflight-real`、`acceptance:real-ready*` 报告为准
-- 编码代理交付与固定 UAT 环境：服务端 Jest、前端构建与 Playwright 通过；2026-12-05 在真实 Harbor + kind 上以 `--without-ingress` 通过端到端冒烟；2026-12-06 ZCode 实机验证通过（构建执行 + 受控接口发起，见“真实验证范围”）。经办公网地址的访问、Git 构建、公网 Exposure 和其余厂商客户端（Codex / Claude Code / Kimi Code）仍未验证，范围见“编码代理交付与固定 UAT 环境 → 验收”
+- 编码代理交付与固定 UAT 环境：服务端 Jest（43 套件 / 390 测试）、前端构建与 Playwright 通过；2026-12-16 在真实 Harbor + kind + ingress-nginx 上通过全量端到端冒烟（21 步全过、0 跳过，含经办公网地址的 forward-auth、滚动保活、回滚、停止/启动）；2026-12-06 ZCode 实机验证通过（构建执行 + 受控接口发起，见“真实验证范围”）。Git 构建、公网 Exposure 和其余厂商客户端（Codex / Claude Code / Kimi Code）仍未验证，范围见“编码代理交付与固定 UAT 环境 → 验收”
 
 ## 联调 Checklist
 

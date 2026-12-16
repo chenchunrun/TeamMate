@@ -17,6 +17,17 @@ probe.get('/', (req, res) => {
 const probeServer = loopbackServer(probe);
 
 describe('trust proxy', () => {
+  // The deployment's .env sits next to the tests and may name a proxy the
+  // operator trusts; this file checks the no-proxy behavior, so it must not
+  // inherit that setting.
+  const originalTrust = app.get('trust proxy');
+  beforeAll(() => {
+    app.set('trust proxy', false);
+  });
+  afterAll(() => {
+    app.set('trust proxy', originalTrust);
+  });
+
   // The share limiter answers 429 after sixty requests from one address.
   it('limits by the connection even when the caller names other addresses', async () => {
     let last = 0;

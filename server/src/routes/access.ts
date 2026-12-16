@@ -11,7 +11,28 @@ import { resolvePublicBaseUrl } from '../services/securityConfig';
 
 const router = Router();
 
-router.post('/authorize', (req: Request, res: Response) => {
+// The address the visitor used. A direct API call carries it in x-forwarded-host;
+// an ingress forward-auth call rewrites Host to the authorize URL's own host and
+// carries it in X-Original-URL instead.
+function requestedHost(req: Request): string {
+  const forwarded = req.headers['x-forwarded-host'];
+  if (typeof forwarded === 'string' && forwarded) return forwarded;
+  if (Array.isArray(forwarded) && forwarded.length) return forwarded[0];
+  const original = req.headers['x-original-url'];
+  if (typeof original === 'string' && original) {
+    try {
+      return new URL(original).host;
+    } catch {
+      // Not a URL; fall through to Host.
+    }
+  }
+  const host = req.headers.host || '';
+  return typeof host === 'string' ? host : host[0] || '';
+}
+
+// Registered for GET as well: nginx auth_request forwards the original request's
+// method, and a browser navigating to an office address sends GET.
+const authorizeOffice = (req: Request, res: Response) => {
   const user = applicationAccessService.resolveAuthUserFromRequest(req);
   if (!user) {
     return res.status(401).json({
@@ -20,11 +41,8 @@ router.post('/authorize', (req: Request, res: Response) => {
     } as ApiResponse);
   }
 
-  const host = req.headers['x-forwarded-host']
-    || req.headers.host
-    || '';
   const result = applicationAccessService.authorizeOffice({
-    host: typeof host === 'string' ? host : host[0] || '',
+    host: requestedHost(req),
     user,
   });
 
@@ -42,7 +60,10 @@ router.post('/authorize', (req: Request, res: Response) => {
       access: 'granted',
     },
   } as ApiResponse);
-});
+};
+
+router.get('/authorize', authorizeOffice);
+router.post('/authorize', authorizeOffice);
 
 function isSafeInternalRedirect(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0) {
@@ -364,11 +385,10 @@ router.get(
   }
 );
 
-router.post('/public/authorize', (req: Request, res: Response) => {
-  const host = req.headers['x-forwarded-host']
-    || req.headers.host
-    || '';
-  const hostValue = typeof host === 'string' ? host : host[0] || '';
+// Same method story as the office endpoint above: the public ingress
+// forward-auth sends the browser's GET.
+const authorizePublic = (req: Request, res: Response) => {
+  const hostValue = requestedHost(req);
   const cookies = req.cookies || {};
 
   const environment = applicationAccessService.getEnvironmentByPublicHost(hostValue);
@@ -404,6 +424,9 @@ router.post('/public/authorize', (req: Request, res: Response) => {
       access: 'granted',
     },
   } as ApiResponse);
-});
+};
+
+router.get('/public/authorize', authorizePublic);
+router.post('/public/authorize', authorizePublic);
 
 export default router;

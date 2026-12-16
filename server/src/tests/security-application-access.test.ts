@@ -152,6 +152,42 @@ describe('Application environment access grants', () => {
     expect(badToken.status).toBe(401);
   });
 
+  it('answers forward-auth GET requests, the method nginx auth_request forwards', async () => {
+    const user = authUser('1');
+    const p = project();
+    const { environment } = await createVerifiedUat({ projectId: p.id, user });
+
+    const token = await loginToken('zhangsan@company.com');
+    const authorized = await request(testServer)
+      .get('/api/access/authorize')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Host', environment.officeHost!)
+      .send();
+    expect(authorized.status).toBe(200);
+
+    const anonymous = await request(testServer)
+      .get('/api/access/authorize')
+      .set('Host', environment.officeHost!)
+      .send();
+    expect(anonymous.status).toBe(401);
+  });
+
+  it('reads the office host from X-Original-URL, which forward-auth sends when it rewrites Host', async () => {
+    const user = authUser('1');
+    const p = project();
+    const { environment } = await createVerifiedUat({ projectId: p.id, user });
+
+    const token = await loginToken('zhangsan@company.com');
+    const response = await request(testServer)
+      .get('/api/access/authorize')
+      .set('Authorization', `Bearer ${token}`)
+      .set('Host', 'auth.internal:3000')
+      .set('X-Original-URL', `http://${environment.officeHost}/health`)
+      .send();
+    expect(response.status).toBe(200);
+    expect(response.body.data.environmentId).toBe(environment.id);
+  });
+
   it('denies access when the grant is missing, expired, revoked or belongs to another environment', async () => {
     const admin = authUser('1');
     const p = project();

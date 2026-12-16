@@ -236,6 +236,30 @@ describe('application environment fix coverage', () => {
     expect(stopped.officeHost).toBe(env.officeHost);
   });
 
+  it('detaches the service endpoints when stopping so the address stops serving at once', async () => {
+    const p = project();
+    const env = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });
+
+    const v1 = applicationEnvironmentService.createCandidateVersion({
+      environmentId: env.id,
+      deliveryId: 'delivery-1',
+      image: 'registry.example.com/app',
+      tag: 'v1.0.0',
+      imageDigest: 'sha256:v1',
+      sourceRevision: 'rev1',
+    });
+    await applicationEnvironmentService.applyAndVerifyVersion({
+      environmentId: env.id,
+      versionId: v1.id,
+      config: uatConfig(),
+      user: admin(),
+    });
+
+    const detach = jest.spyOn(k8sService, 'detachServiceEndpoints').mockResolvedValue(undefined);
+    await applicationEnvironmentService.stopEnvironment(env.id);
+    expect(detach).toHaveBeenCalledWith(env.name, env.namespace);
+  });
+
   it('restart from stopped emits recovered notification and activity audit', async () => {
     const p = project();
     const env = await applicationEnvironmentService.getOrCreateUat({ projectId: p.id, user: admin() });

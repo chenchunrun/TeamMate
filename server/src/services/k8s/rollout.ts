@@ -1,25 +1,7 @@
-import * as k8s from '@kubernetes/client-node';
-import YAML from 'yaml';
-import { runtimeConfig } from '../../config/platform';
 import { store } from '../store';
-import { buildPlatformOfficeIngressManifest, PlatformIngressManifestOptions } from '../platformIngressManifest';
 import type {
   Deployment,
-  DeploymentHealthCheckReport,
-  DeploymentManifestImportResult,
-  DeploymentManifestValidationResult,
-  DeploymentConfig,
-  K8sCluster,
-  K8sEventSummary,
-  K8sIngressSummary,
-  K8sNamespace,
-  K8sNode,
-  K8sPodLog,
-  K8sPodSummary,
-  K8sServiceSummary,
-  PortMapping,
 } from '../../types';
-import type { K8sProviderMode } from './context';
 import type { K8sContext } from './context';
 import { findDeploymentByName, getDeploymentById } from './workloads';
 import { k8sPatchOptions } from './helpers';
@@ -72,6 +54,38 @@ export async function stopDeployment(ctx: K8sContext, id: string): Promise<Deplo
       k8sPatchOptions('application/merge-patch+json')
     );
     return findDeploymentByName(ctx, deployment.namespace, deployment.name);
+  }
+
+/**
+ * Stops a service from selecting its pods at once. Stopped pods drain for up to
+ * the termination grace period while still Ready, so scaling to zero alone keeps
+ * the address serving; a selector label no pod carries empties the endpoints
+ * immediately.
+ */
+export async function detachServiceEndpoints(ctx: K8sContext, name: string, namespace: string): Promise<void> {
+    if (ctx.mode === 'mock' || !ctx.coreApi) {
+      // The mock store has no endpoint selection; its stopped replicas are already zero.
+      return;
+    }
+    await ctx.coreApi.patchNamespacedService(
+      { name, namespace, body: { spec: { selector: { 'teamwork/stopped': 'true' } } } },
+      k8sPatchOptions('application/merge-patch+json')
+    );
+  }
+
+/**
+ * Removes the label detachServiceEndpoints added. The manifest apply patches
+ * with JSON merge, which merges selector keys and cannot drop one, so the
+ * stopped marker must be deleted explicitly (null in a merge patch).
+ */
+export async function attachServiceEndpoints(ctx: K8sContext, name: string, namespace: string): Promise<void> {
+    if (ctx.mode === 'mock' || !ctx.coreApi) {
+      return;
+    }
+    await ctx.coreApi.patchNamespacedService(
+      { name, namespace, body: { spec: { selector: { 'teamwork/stopped': null } } } },
+      k8sPatchOptions('application/merge-patch+json')
+    );
   }
 
 export async function rolloutDeploymentImage(ctx: K8sContext, id: string, image: string): Promise<Deployment | undefined> {
