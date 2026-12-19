@@ -11,6 +11,7 @@ export const DOCUMENT_NAMES = [
   'platform-config-history',
   'reliable-operations-state',
   'api-access-tokens',
+  'agent-access-keys',
   'application-access-state',
   'public-exposure-state',
 ] as const;
@@ -26,6 +27,7 @@ const LEGACY_FILE_NAMES: Record<DocumentName, string> = {
   'platform-config-history': 'platform-config-history.json',
   'reliable-operations-state': 'reliable-operations-state.json',
   'api-access-tokens': 'api-access-tokens.json',
+  'agent-access-keys': 'agent-access-keys.json',
   'application-access-state': 'application-access-state.json',
   'public-exposure-state': 'public-exposure-state.json',
 };

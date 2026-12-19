@@ -12,6 +12,8 @@ const ALLOWED_SCOPES: ApiTokenScope[] = [
   'access:request',
 ];
 
+export { ALLOWED_SCOPES as ALLOWED_API_TOKEN_SCOPES };
+
 export interface ApiTokenRecord {
   id: string;
   userId: string;
@@ -142,7 +144,11 @@ export class ApiTokenService {
   }
 
   list(): Array<Omit<ApiTokenRecord, 'tokenHash'>> {
-    return this.load().tokens.map(({ tokenHash, ...record }) => ({ ...record }));
+    return this.load().tokens.map((record) => {
+      const { tokenHash, ...safe } = record;
+      void tokenHash;
+      return safe;
+    });
   }
 
   revoke(id: string): boolean {

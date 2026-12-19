@@ -65,6 +65,8 @@ npm run dev
 
 长期 Agent Token 只在绑定或显式轮换时返回一次，服务端只保存哈希。已有 Token 不在重连指引或诊断接口中回显；可通过 `POST /api/environments/:id/agent-token/rotate` 显式轮换。解绑和轮换后旧 Token 立即失效。
 
+注意区分两层凭据：上面这个每机器运行时凭据由平台在绑定时签发、只属于一台工作站；而智能体作为 API 调用方的**身份凭据**是 AK/SK（AccessKeyId + SecretKey，HMAC 请求签名），见“智能体访问密钥（AK/SK）”一节。
+
 仓库内提供 Agent 客户端：
 
 - `tools/workstation-agent.mjs`
@@ -145,7 +147,17 @@ node tools/agent-adapter.mjs \
 | Claude Code | `claude-code` | 同上 |
 | Kimi Code | `kimi-code`（`kimi` 为别名） | 同上 |
 
-`TEAMWORK_ACCESS_TOKEN` 是管理员签发的持久化 API Token（`POST /api/auth/api-tokens`），按最小 scope 授权：`workspace:write`、`delivery:write`、`environment:read`、`environment:operate`、`access:request`，可以限定项目；令牌只在创建时显示一次。权限按用户角色、项目、Token scope 和 Agent 能力判定，不因客户端不同而放宽。
+`TEAMWORK_ACCESS_TOKEN` 是管理员签发的持久化 API Token（`POST /api/auth/api-tokens`），按最小 scope 授权：`workspace:write`、`delivery:write`、`environment:read`、`environment:operate`、`access:request`，可以限定项目；令牌只在创建时显示一次。权限按用户角色、项目、Token scope 和 Agent 能力判定，不因客户端不同而放宽。**该 Bearer 令牌为过渡方案**；推荐的智能体身份凭据是下面的 AK/SK，两者并行可用。
+
+### 智能体访问密钥（AK/SK）
+
+机器客户端的签名凭据，与人类“用户名+密码”相对：AccessKeyId（`tak_` 前缀）标识身份、可出现在日志里；SecretKey（`tsk_` 前缀）只在创建与轮换时展示一次，服务端 AES-256-GCM 加密存储，请求以 HMAC 签名过线，密钥本身永不上传。
+
+- 签发/管理（管理员）：`POST /api/auth/agent-keys`（创建，返回一次性 `secretKey`）、`GET /api/auth/agent-keys`、`POST /api/auth/agent-keys/:id/rotate-secret`（换 SK 不换 AK，旧 SK 立即失效）、`DELETE /api/auth/agent-keys/:id`（吊销）。页面入口在“平台配置 → 智能体凭据（AK/SK）”。
+- 签名规范 v1：请求携带 `X-TAK-Key` / `X-TAK-Timestamp`（epoch 秒）/ `X-TAK-Nonce`（≤64）/ `X-TAK-Signature`；`stringToSign = [METHOD, 原样 path+query, sha256hex(请求体原始字节或空串), timestamp, nonce].join('\n')`，`signature = hex(HMAC-SHA256(SecretKey, stringToSign))`。
+- 防重放：时间窗 ±300 秒，nonce 单进程一次性（重启后窗口内的 nonce 记忆清空，属已知边界）。scope 与项目围栏和 `twk_` 令牌共用同一套判定（`requireScope` / 项目限定）。验签失败返回 401 与稳定代码：`unknown_key` / `key_revoked` / `key_expired` / `expired_timestamp` / `replayed_nonce` / `invalid_signature` / `user_disabled`。
+- 适配器用法：环境变量 `TEAMWORK_ACCESS_KEY_ID` + `TEAMWORK_SECRET_KEY`（或 CLI `--access-key-id` / `--secret-key`）；`tools/agent-contracts.mjs` 导出 `agentKeySignatureHeaders` 供自研客户端复用。
+- SecretKey 加密主密钥：env `AGENT_KEY_MASTER_KEY`（32 字节 base64）；未配置时开发模式自动生成 `.runtime/agent-key-master.key`（0600）；生产必须显式配置。
 
 ## 编码代理交付与固定 UAT 环境
 

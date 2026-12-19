@@ -1434,6 +1434,42 @@ export const api = {
   createShareLink(environmentId: string, host: string) {
     return request<ShareLink>('/access/public-share/links', { method: 'POST', body: JSON.stringify({ environmentId, host }) });
   },
+
+  listAgentKeys() {
+    return request<AgentKeyView[]>('/auth/agent-keys');
+  },
+
+  createAgentKey(payload: { name: string; expiresInDays?: number; scopes?: string[]; projectIds?: string[]; clientType?: string }) {
+    return request<AgentKeyView & { secretKey: string }>('/auth/agent-keys', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  rotateAgentKeySecret(id: string) {
+    return request<AgentKeyView & { secretKey: string }>(`/auth/agent-keys/${id}/rotate-secret`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
+  revokeAgentKey(id: string) {
+    return request<{ message: string }>(`/auth/agent-keys/${id}`, { method: 'DELETE' });
+  },
 };
+
+export interface AgentKeyView {
+  id: string;
+  name: string;
+  accessKeyId: string;
+  secretRotatedAt: string;
+  expiresAt: string;
+  createdAt: string;
+  lastUsedAt?: string;
+  revokedAt?: string;
+  scopes?: string[];
+  projectIds?: string[];
+  clientType?: string;
+}
 
 export { clearStoredAuth };

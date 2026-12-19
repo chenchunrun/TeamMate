@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 
 export const AGENT_CLIENTS = ['codex', 'zcode', 'claude-code', 'kimi-code', 'generic'];
 
@@ -48,18 +48,45 @@ export class AgentToolError extends Error {
   }
 }
 
-export async function callApi({ baseUrl, token, path, method = 'GET', body, idempotencyKey }) {
+/**
+ * Agent access key (AK/SK) signing, matching services/agentKeys.ts:
+ *   stringToSign = [METHOD, path-with-query, sha256hex(bodyBytes or ''), timestamp, nonce].join('\n')
+ *   signature    = hex(HMAC-SHA256(secretKey, stringToSign))
+ * The secret key never travels; only this signature does.
+ */
+export function agentKeySignatureHeaders({ accessKeyId, secretKey, method, url, body }) {
+  const target = new URL(url);
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const nonce = randomUUID();
+  const bodyBytes = body === undefined ? '' : JSON.stringify(body);
+  const bodySha256Hex = createHash('sha256').update(bodyBytes).digest('hex');
+  const stringToSign = [method.toUpperCase(), `${target.pathname}${target.search}`, bodySha256Hex, timestamp, nonce].join('\n');
+  const signature = createHmac('sha256', secretKey).update(stringToSign).digest('hex');
+  return {
+    'X-TAK-Key': accessKeyId,
+    'X-TAK-Timestamp': timestamp,
+    'X-TAK-Nonce': nonce,
+    'X-TAK-Signature': signature,
+  };
+}
+
+export async function callApi({ baseUrl, token, accessKeyId, secretKey, path, method = 'GET', body, idempotencyKey }) {
   let response;
   const normalizedBase = baseUrl.replace(/\/$/, '');
   const normalizedPath = normalizedBase.endsWith('/api') && path.startsWith('/api/') ? path.slice(4) : path;
+  const url = `${normalizedBase}${normalizedPath}`;
+  const signed = Boolean(accessKeyId && secretKey);
+  const headers = {
+    'Content-Type': 'application/json',
+    'Idempotency-Key': idempotencyKey || randomUUID(),
+    ...(signed
+      ? agentKeySignatureHeaders({ accessKeyId, secretKey, method, url, body })
+      : { Authorization: `Bearer ${token}` }),
+  };
   try {
-    response = await fetch(`${normalizedBase}${normalizedPath}`, {
+    response = await fetch(url, {
       method,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-        'Idempotency-Key': idempotencyKey || randomUUID(),
-      },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (error) {
