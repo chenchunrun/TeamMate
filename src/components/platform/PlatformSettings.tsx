@@ -3,6 +3,7 @@ import { useStore } from '@/hooks/useStore';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { AgentKeysPanel } from './AgentKeysPanel';
 import { api } from '@/lib/api';
 import { canManagePlatform, WRITE_PERMISSION_HINT } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
@@ -1117,6 +1118,8 @@ export function PlatformSettings() {
           </div>
         </div>
       </section>
+
+      <AgentKeysPanel />
 
       <Card className="min-w-0 border-[#474951] bg-[#474951]/40">
         <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">

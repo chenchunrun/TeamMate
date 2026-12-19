@@ -8,8 +8,6 @@ import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import { createServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
 
 // Import routes
 import authRoutes from './routes/auth';
@@ -45,7 +43,7 @@ import { agentGateway } from './services/agentGateway';
 import { deliveryService } from './services/delivery/service';
 import { operationOrchestrator } from './services/operations/orchestrator';
 
-import { authMiddleware, verifyAccessToken } from './middleware/auth';
+import { authMiddleware, verifyAccessToken, type AuthRequest } from './middleware/auth';
 
 const app = express();
 // A forwarded address is believed only for a proxy the operator named; a caller
@@ -151,11 +149,26 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'Idempotency-Key',
+    // Agent access key signatures (see services/agentKeys.ts).
+    'X-TAK-Key',
+    'X-TAK-Timestamp',
+    'X-TAK-Nonce',
+    'X-TAK-Signature',
+  ],
 }));
 
-// Body parsing middleware
-app.use(express.json({ limit: '10mb' }));
+// Body parsing middleware. The raw bytes are kept for the agent key
+// signature check, which hashes the body exactly as it was sent.
+app.use(express.json({
+  limit: '10mb',
+  verify: (req, _res, buf) => {
+    (req as AuthRequest).rawBody = buf;
+  },
+}));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(cookieParser());
 app.use(compression());
@@ -474,7 +487,7 @@ function canReceiveBroadcast(client: WSClient, audience: BroadcastAudience): boo
 // Broadcast function for real-time updates
 export function broadcast(
   channel: string,
-  data: any,
+  data: unknown,
   audience: BroadcastAudience = { adminOnly: true }
 ) {
   const message = JSON.stringify({ channel, data, timestamp: new Date().toISOString() });

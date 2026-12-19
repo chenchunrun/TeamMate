@@ -6,11 +6,21 @@ export { toolDefinitions } from './agent-contracts.mjs';
 
 function normalizeOptions(options) {
   const baseUrl = options.baseUrl || process.env.TEAMWORK_API_BASE_URL || 'http://127.0.0.1:3001/api';
+  // Agent access keys (AK/SK) sign each request; the legacy bearer token is
+  // the transitional path and still works.
+  const accessKeyId = options.accessKeyId || process.env.TEAMWORK_ACCESS_KEY_ID || '';
+  const secretKey = options.secretKey || process.env.TEAMWORK_SECRET_KEY || '';
   const token = options.token || process.env.TEAMWORK_ACCESS_TOKEN || '';
-  if (!token) throw new AgentToolError('TEAMWORK_ACCESS_TOKEN is required', { code: 'unauthorized', status: 401 });
+  if (!accessKeyId && !secretKey && !token) {
+    throw new AgentToolError('TEAMWORK_ACCESS_KEY_ID and TEAMWORK_SECRET_KEY (or TEAMWORK_ACCESS_TOKEN) are required', { code: 'unauthorized', status: 401 });
+  }
+  if (Boolean(accessKeyId) !== Boolean(secretKey)) {
+    throw new AgentToolError('TEAMWORK_ACCESS_KEY_ID and TEAMWORK_SECRET_KEY must be provided together', { code: 'unauthorized', status: 401 });
+  }
   return {
     baseUrl,
     token,
+    ...(accessKeyId ? { accessKeyId, secretKey } : {}),
     timeoutMs: Number(options.timeoutMs || 5000),
     pollIntervalMs: Number(options.pollIntervalMs || 250),
   };
@@ -142,6 +152,8 @@ async function main() {
     client: args.client || 'generic',
     baseUrl: args['api-base'],
     token: args.token,
+    accessKeyId: args['access-key-id'],
+    secretKey: args['secret-key'],
   });
   console.log(JSON.stringify(result, null, 2));
 }

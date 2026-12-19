@@ -6,6 +6,7 @@ import { dirname, join } from 'path';
 import { ApiResponse, AuthUser, ApiTokenScope } from '../types';
 import { store } from '../services/store';
 import { apiTokenService } from '../services/apiTokens';
+import { agentKeyService } from '../services/agentKeys';
 import { canAccessProject } from '../services/accessControl';
 
 const DEFAULT_JWT_SECRET = 'your-super-secret-jwt-key';
@@ -99,9 +100,48 @@ export function resolveRequestAuthUser(req: Request): AuthUser | null {
 
 export interface AuthRequest extends Request {
   user?: AuthUser;
+  /** The exact request bytes as received, captured by the json body parser. */
+  rawBody?: Buffer;
+  /** A signature verified earlier in this same request (routes that mount the
+   * middleware twice must not spend the nonce a second time). */
+  takVerifiedUser?: AuthUser;
+}
+
+function stringHeader(req: Request, name: string): string {
+  const value = req.headers[name];
+  return typeof value === 'string' ? value : '';
 }
 
 export const authMiddleware = (req: Request, res: Response, next: NextFunction) => {
+  // Agent access keys: the request is authenticated by an HMAC signature over
+  // its own bytes, not by any bearer secret on the wire.
+  if (typeof req.headers['x-tak-signature'] === 'string') {
+    const request = req as AuthRequest;
+    if (request.takVerifiedUser) {
+      request.user = request.takVerifiedUser;
+      return next();
+    }
+    const result = agentKeyService.verifySignedRequest({
+      accessKeyId: stringHeader(req, 'x-tak-key'),
+      timestamp: stringHeader(req, 'x-tak-timestamp'),
+      nonce: stringHeader(req, 'x-tak-nonce'),
+      signature: stringHeader(req, 'x-tak-signature'),
+      method: req.method,
+      url: req.originalUrl,
+      bodySha256Hex: crypto.createHash('sha256').update(request.rawBody ?? '').digest('hex'),
+    });
+    if (!result.user) {
+      return res.status(401).json({
+        success: false,
+        error: result.code,
+        code: result.code,
+      } as ApiResponse & { code: string });
+    }
+    request.takVerifiedUser = result.user;
+    request.user = result.user;
+    return next();
+  }
+
   const user = resolveRequestAuthUser(req);
   if (!user) {
     return res.status(401).json({

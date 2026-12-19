@@ -17,6 +17,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { invitationsService } from '../services/invitations';
 import { passwordSchema } from '../services/passwordPolicy';
 import { apiTokenService } from '../services/apiTokens';
+import { agentKeyService } from '../services/agentKeys';
 
 const router = Router();
 const REFRESH_TOKEN_EXPIRES_IN = (process.env.JWT_REFRESH_EXPIRES_IN || '30d') as jwt.SignOptions['expiresIn'];
@@ -401,7 +402,7 @@ router.post(
           token,
         },
       } as ApiResponse);
-    } catch (error) {
+    } catch {
       return res.status(500).json({
         success: false,
         error: 'Failed to accept invitation',
@@ -544,6 +545,113 @@ router.delete('/api-tokens/:id', authMiddleware, requireRole('admin'), (req: Req
     return res.status(404).json({ success: false, error: 'API token not found' } as ApiResponse);
   }
   return res.json({ success: true, message: 'API token revoked' } as ApiResponse);
+});
+
+// ---- agent access keys (AK/SK): the credential kind for machine clients.
+
+router.post(
+  '/agent-keys',
+  authMiddleware,
+  requireRole('admin'),
+  [
+    body('name').isString().notEmpty().withMessage('Key name is required'),
+    body('expiresInDays').optional().isInt({ min: 1, max: 365 }).withMessage('Key expiry must be between 1 and 365 days'),
+    body('scopes').optional().custom((value) => {
+      if (value === undefined) return true;
+      if (!Array.isArray(value)) throw new Error('scopes must be an array');
+      for (const scope of value) {
+        if (!ALLOWED_API_TOKEN_SCOPES.includes(scope)) throw new Error(`Invalid scope: ${scope}`);
+      }
+      return true;
+    }).withMessage('Invalid key scopes'),
+    body('projectIds').optional().custom((value) => {
+      if (value === undefined) return true;
+      if (!Array.isArray(value)) throw new Error('projectIds must be an array');
+      for (const id of value) {
+        if (typeof id !== 'string' || !id.trim()) throw new Error('Invalid project id');
+      }
+      return true;
+    }).withMessage('Invalid project ids'),
+    body('clientType').optional().trim().isString().isLength({ min: 1, max: 64 }).matches(/^[a-zA-Z0-9_-]+$/).withMessage('Invalid client type'),
+  ],
+  (req: Request, res: Response) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ success: false, error: errors.array()[0].msg } as ApiResponse);
+    }
+    try {
+      const created = agentKeyService.create({
+        userId: (req as AuthRequest).user!.id,
+        name: req.body.name,
+        expiresInDays: req.body.expiresInDays,
+        scopes: req.body.scopes,
+        projectIds: req.body.projectIds,
+        clientType: req.body.clientType,
+      });
+      store.addActivityLog({
+        userId: (req as AuthRequest).user!.id,
+        userName: (req as AuthRequest).user!.name,
+        action: '创建智能体访问密钥',
+        resource: '认证',
+        resourceId: created.record.id,
+        details: `创建智能体访问密钥：${created.record.name}（${created.record.accessKeyId}）`,
+        type: 'success',
+      });
+      return res.status(201).json({
+        success: true,
+        data: {
+          ...created.record,
+          secretKey: created.secretKey,
+        },
+      } as ApiResponse);
+    } catch (error) {
+      return res.status(500).json({ success: false, error: error instanceof Error ? error.message : 'Failed to create agent key' } as ApiResponse);
+    }
+  }
+);
+
+router.get('/agent-keys', authMiddleware, requireRole('admin'), (_req: Request, res: Response) => {
+  return res.json({ success: true, data: agentKeyService.list() } as ApiResponse);
+});
+
+router.post('/agent-keys/:id/rotate-secret', authMiddleware, requireRole('admin'), (req: Request, res: Response) => {
+  try {
+    const rotated = agentKeyService.rotateSecret(req.params.id);
+    store.addActivityLog({
+      userId: (req as AuthRequest).user!.id,
+      userName: (req as AuthRequest).user!.name,
+      action: '轮换智能体密钥 SecretKey',
+      resource: '认证',
+      resourceId: rotated.record.id,
+      details: `轮换智能体访问密钥 SecretKey：${rotated.record.name}（${rotated.record.accessKeyId}）`,
+      type: 'success',
+    });
+    return res.json({
+      success: true,
+      data: {
+        ...rotated.record,
+        secretKey: rotated.secretKey,
+      },
+    } as ApiResponse);
+  } catch {
+    return res.status(404).json({ success: false, error: 'Agent key not found' } as ApiResponse);
+  }
+});
+
+router.delete('/agent-keys/:id', authMiddleware, requireRole('admin'), (req: Request, res: Response) => {
+  if (!agentKeyService.revoke(req.params.id)) {
+    return res.status(404).json({ success: false, error: 'Agent key not found' } as ApiResponse);
+  }
+  store.addActivityLog({
+    userId: (req as AuthRequest).user!.id,
+    userName: (req as AuthRequest).user!.name,
+    action: '吊销智能体访问密钥',
+    resource: '认证',
+    resourceId: req.params.id,
+    details: `吊销智能体访问密钥：${req.params.id}`,
+    type: 'warning',
+  });
+  return res.json({ success: true, message: 'Agent key revoked' } as ApiResponse);
 });
 
 export default router;
